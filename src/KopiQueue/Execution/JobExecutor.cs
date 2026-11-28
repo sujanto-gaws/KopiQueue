@@ -26,6 +26,9 @@ internal sealed class JobExecutorOptions
 
     /// <summary>When a failed job runs again, unless its worker says (FR-ERR-02). Default: <see cref="DefaultRetryPolicy"/>.</summary>
     public IRetryPolicy? RetryPolicy { get; init; }
+
+    /// <summary>The worker middleware, the first outermost (FR-EXE-09). Default: none.</summary>
+    public IReadOnlyList<IWorkerMiddleware> Middleware { get; init; } = [];
 }
 
 /// <summary>
@@ -153,7 +156,8 @@ internal sealed partial class JobExecutor
 
             await using (unit.ConfigureAwait(false))
             {
-                var outcome = await WorkAsync(job, unit, startedAt, hardStop, cancel).ConfigureAwait(false);
+                var context = _options.Middleware.Count == 0 ? null : new JobContext(job, unit.Args, registration.WorkerType, scope?.ServiceProvider ?? _services);
+                var outcome = await WorkAsync(job, unit, context, startedAt, hardStop, cancel).ConfigureAwait(false);
                 return outcome.Kind == OutcomeKind.Failed ? outcome with { RetryDelay = RetryDelay(job, unit) } : outcome;
             }
         }
@@ -166,7 +170,8 @@ internal sealed partial class JobExecutor
         }
     }
 
-    private async Task<Outcome> WorkAsync(JobRow job, IWorkUnit unit, DateTimeOffset startedAt, CancellationToken hardStop, CancellationToken cancel)
+    /// <summary>Runs the worker, through the middleware when <paramref name="context"/> is set, and classifies how it ended.</summary>
+    private async Task<Outcome> WorkAsync(JobRow job, IWorkUnit unit, JobContext? context, DateTimeOffset startedAt, CancellationToken hardStop, CancellationToken cancel)
     {
         TimeSpan timeout;
         try
@@ -190,7 +195,12 @@ internal sealed partial class JobExecutor
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(timer.Token, hardStop, cancel);
         try
         {
-            await unit.WorkAsync(linked.Token).ConfigureAwait(false);
+            // The middleware runs within the timeout, and what it throws is classified as the worker's would be.
+            await (context is null
+                ? unit.WorkAsync(linked.Token)
+                : MiddlewarePipeline.RunAsync(
+                    _options.Middleware, context, static (middleware, c, next, ct) => middleware.InvokeAsync(c, next, ct), unit.WorkAsync, linked.Token))
+                .ConfigureAwait(false);
             return Outcome.Completed;
         }
         catch (Exception e) when (Find<JobCancelException>(e) is { } cancelled)

@@ -59,3 +59,7 @@ public sealed class SqlServerRescuerTests(SqlServerIntegrationFixture db)
 /// <summary>Unique inserts through the client (plan task 4.2); <see cref="SqlServerUniqueTests"/> covers the driver.</summary>
 public sealed class SqlServerClientUniqueTests(SqlServerIntegrationFixture db)
     : UniqueTests<SqlServerIntegrationFixture>(db), IClassFixture<SqlServerIntegrationFixture>;
+
+/// <summary>Insert and worker middleware (plan task 6.1).</summary>
+public sealed class SqlServerMiddlewareTests(SqlServerIntegrationFixture db)
+    : MiddlewareTests<SqlServerIntegrationFixture>(db), IClassFixture<SqlServerIntegrationFixture>;

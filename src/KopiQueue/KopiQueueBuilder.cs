@@ -117,6 +117,8 @@ public sealed class KopiQueueBuilder
     public IReadOnlyList<PeriodicJob> PeriodicJobs => _periodicJobs;
 
     private readonly List<PeriodicJob> _periodicJobs = [];
+    private readonly List<Func<IServiceProvider, IJobInsertMiddleware>> _insertMiddleware = [];
+    private readonly List<Func<IServiceProvider, IWorkerMiddleware>> _workerMiddleware = [];
 
     /// <summary>Creates the driver; set by <see cref="UseDriver"/>.</summary>
     internal Func<IServiceProvider, IKopiDriver>? DriverFactory { get; private set; }
@@ -215,6 +217,67 @@ public sealed class KopiQueueBuilder
         RetryPolicy = policy;
         return this;
     }
+
+    /// <summary>
+    /// Adds <paramref name="middleware"/> around every insert (<see cref="KopiClientOptions.InsertMiddleware"/>). The
+    /// first added is the outermost.
+    /// </summary>
+    /// <param name="middleware">The middleware, shared by every insert.</param>
+    /// <returns>This builder.</returns>
+    public KopiQueueBuilder AddInsertMiddleware(IJobInsertMiddleware middleware)
+    {
+        ArgumentNullException.ThrowIfNull(middleware);
+        _insertMiddleware.Add(_ => middleware);
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a <typeparamref name="TMiddleware"/> around every insert, taken from the application's services or created
+    /// with their help once, when the client is created. The first added is the outermost.
+    /// </summary>
+    /// <typeparam name="TMiddleware">The middleware.</typeparam>
+    /// <returns>This builder.</returns>
+    public KopiQueueBuilder AddInsertMiddleware<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMiddleware>()
+        where TMiddleware : class, IJobInsertMiddleware
+    {
+        _insertMiddleware.Add(ActivatorUtilities.GetServiceOrCreateInstance<TMiddleware>);
+        return this;
+    }
+
+    /// <summary>
+    /// Adds <paramref name="middleware"/> around every attempt (<see cref="KopiClientOptions.WorkerMiddleware"/>). The
+    /// first added is the outermost.
+    /// </summary>
+    /// <param name="middleware">The middleware, shared by every job.</param>
+    /// <returns>This builder.</returns>
+    public KopiQueueBuilder AddWorkerMiddleware(IWorkerMiddleware middleware)
+    {
+        ArgumentNullException.ThrowIfNull(middleware);
+        _workerMiddleware.Add(_ => middleware);
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a <typeparamref name="TMiddleware"/> around every attempt, taken from the application's services or created
+    /// with their help once, when the client is created. It is shared by every job, so scoped services come from
+    /// <see cref="JobContext.Services"/>. The first added is the outermost.
+    /// </summary>
+    /// <typeparam name="TMiddleware">The middleware.</typeparam>
+    /// <returns>This builder.</returns>
+    public KopiQueueBuilder AddWorkerMiddleware<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMiddleware>()
+        where TMiddleware : class, IWorkerMiddleware
+    {
+        _workerMiddleware.Add(ActivatorUtilities.GetServiceOrCreateInstance<TMiddleware>);
+        return this;
+    }
+
+    /// <summary>The insert middleware, created from <paramref name="services"/>; none without them (when only validating).</summary>
+    internal IJobInsertMiddleware[] CreateInsertMiddleware(IServiceProvider? services) =>
+        services is null ? [] : [.. _insertMiddleware.Select(create => create(services))];
+
+    /// <summary>The worker middleware, created from <paramref name="services"/>; none without them (when only validating).</summary>
+    internal IWorkerMiddleware[] CreateWorkerMiddleware(IServiceProvider? services) =>
+        services is null ? [] : [.. _workerMiddleware.Select(create => create(services))];
 
     /// <summary>Uses the driver <paramref name="factory"/> creates. Driver packages call this from their <c>Use…</c> methods.</summary>
     /// <param name="factory">Creates the driver from the application's services, once.</param>

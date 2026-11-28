@@ -179,6 +179,9 @@ internal abstract class WorkerRegistration(string kind, Type argsType, Type work
 /// <summary>One job bound to its worker, independent of the args type (design §5.2).</summary>
 internal interface IWorkUnit : IAsyncDisposable
 {
+    /// <summary>The job's deserialised args, as the worker gets them.</summary>
+    IJobArgs Args { get; }
+
     /// <summary>The worker's timeout for the job, or <c>null</c> for the client's.</summary>
     TimeSpan? Timeout();
 
@@ -217,6 +220,8 @@ internal sealed class WorkerRegistration<TArgs>(string kind, Type workerType, Fu
 
     private sealed class WorkUnit(Job<TArgs> job, IWorker<TArgs> worker, bool owned) : IWorkUnit
     {
+        public IJobArgs Args => job.Args;
+
         public TimeSpan? Timeout() => worker.Timeout(job);
 
         public TimeSpan? NextRetry() => worker.NextRetry(job);
