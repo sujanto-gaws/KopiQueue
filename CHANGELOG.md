@@ -4,6 +4,10 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.5.0-beta.1] - 2026-11-28
+
+Milestone M5: the SQL Server driver (`KopiQueue.SqlServer`, SQL Server 2019 or later), which passes the same conformance and integration suites as PostgreSQL. Configuration alone moves both samples between the two databases. PostgreSQL's schema is unchanged, so upgrading needs no migration there. `0.4.0-beta.1` was not published ([#84](https://github.com/sujanto-gaws/KopiQueue/issues/84)), so upgrading from `0.1.0-alpha.1` also brings in the changes listed under it.
+
 ### Added
 
 - SQL Server schema and migrations (FR-MIG-01, FR-MIG-02, FR-MIG-05, FR-MIG-06, FR-DB-02), the first part of the SQL Server driver (M5):
@@ -135,6 +139,7 @@ First preview (milestone M1, schema and insert): migrate a PostgreSQL database t
 - PostgreSQL: the River-compatible migration line `main`, versions 1–8, matching River v0.51.2. Every version leaves the same catalog as River's CLI, up and down, so KopiQueue and River can each continue a schema the other migrated. Works with a custom schema and table prefix. ([#12](https://github.com/sujanto-gaws/KopiQueue/issues/12))
 - Migration engine: embedded, versioned up/down SQL per migration line, a lock so concurrent runners apply each version once, and one transaction per migration together with its version row. Failures raise `KopiQueueMigrationException`. ([#11](https://github.com/sujanto-gaws/KopiQueue/issues/11))
 
-[Unreleased]: https://github.com/sujanto-gaws/KopiQueue/compare/v0.4.0-beta.1...HEAD
+[Unreleased]: https://github.com/sujanto-gaws/KopiQueue/compare/v0.5.0-beta.1...HEAD
+[0.5.0-beta.1]: https://github.com/sujanto-gaws/KopiQueue/compare/v0.4.0-beta.1...v0.5.0-beta.1
 [0.4.0-beta.1]: https://github.com/sujanto-gaws/KopiQueue/compare/v0.1.0-alpha.1...v0.4.0-beta.1
 [0.1.0-alpha.1]: https://github.com/sujanto-gaws/KopiQueue/releases/tag/v0.1.0-alpha.1
