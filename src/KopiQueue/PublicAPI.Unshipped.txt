@@ -806,3 +806,22 @@ KopiQueue.KopiQueueBuilder.AddInsertMiddleware(KopiQueue.IJobInsertMiddleware! m
 KopiQueue.KopiQueueBuilder.AddInsertMiddleware<TMiddleware>() -> KopiQueue.KopiQueueBuilder!
 KopiQueue.KopiQueueBuilder.AddWorkerMiddleware(KopiQueue.IWorkerMiddleware! middleware) -> KopiQueue.KopiQueueBuilder!
 KopiQueue.KopiQueueBuilder.AddWorkerMiddleware<TMiddleware>() -> KopiQueue.KopiQueueBuilder!
+KopiQueue.IJobErrorHandler
+KopiQueue.IJobErrorHandler.HandleErrorAsync(KopiQueue.JobErrorContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<KopiQueue.JobErrorResult?>
+KopiQueue.JobErrorContext
+KopiQueue.JobErrorContext.Exception.get -> System.Exception!
+KopiQueue.JobErrorContext.IsLastAttempt.get -> bool
+KopiQueue.JobErrorContext.Job.get -> KopiQueue.JobRow!
+KopiQueue.JobErrorContext.Source.get -> KopiQueue.JobErrorSource
+KopiQueue.JobErrorResult
+KopiQueue.JobErrorResult.Cancel.get -> bool
+KopiQueue.JobErrorResult.Cancel.init -> void
+KopiQueue.JobErrorResult.JobErrorResult() -> void
+KopiQueue.JobErrorSource
+KopiQueue.JobErrorSource.Setup = 2 -> KopiQueue.JobErrorSource
+KopiQueue.JobErrorSource.Timeout = 1 -> KopiQueue.JobErrorSource
+KopiQueue.JobErrorSource.Worker = 0 -> KopiQueue.JobErrorSource
+KopiQueue.KopiClientOptions.ErrorHandler.get -> KopiQueue.IJobErrorHandler?
+KopiQueue.KopiClientOptions.ErrorHandler.init -> void
+KopiQueue.KopiQueueBuilder.UseErrorHandler(KopiQueue.IJobErrorHandler! handler) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.UseErrorHandler<THandler>() -> KopiQueue.KopiQueueBuilder!

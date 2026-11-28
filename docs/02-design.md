@@ -534,11 +534,20 @@ catch JobCancelException     → Cancelled (reason recorded in errors)
 catch JobSnoozeException(d)  → Snoozed(d)
 catch OperationCanceledException when the hard stop fired → Interrupted
 catch OperationCanceledException when the timeout fired → Error(timeout)
-catch Exception e            → errorHandler?.HandleError(job, e) may override; else Error(e)
+catch Exception e            → Error(e)
+if Error: errorHandler?.HandleErrorAsync(job, e, source) may turn it into Cancelled  // after the scope is disposed
 outcome → completer.Enqueue(job.Id, outcome)
 ```
 
 **Worker middleware (plan task 6.1, FR-EXE-09).** `IWorkerMiddleware.InvokeAsync(JobContext, next, ct)` wraps each attempt. `JobContext` carries the fetched `JobRow`, the deserialised args (the instance the worker gets), the worker's type and the job's DI scope. The pipeline runs after the worker is created and inside the timeout, so `ct` is the worker's token and the job's timeout, an external cancel and a hard stop all reach the middleware. What a middleware throws is classified exactly as a worker's exception, so `JobControl.Cancel` and `JobControl.Snooze` work from middleware too. A middleware that returns without calling `next` skips the worker and the job completes; calling `next` a second time throws `InvalidOperationException`, which fails the attempt. An attempt that fails before the worker exists (no worker for the kind, args that do not deserialise, a worker that cannot be created) does not run the middleware. The middleware are instances shared by every job, registered with `KopiClientOptions.WorkerMiddleware` or `KopiQueueBuilder.AddWorkerMiddleware` (an instance, or a type resolved from the application's services once, when the client is created). With none registered the executor calls the worker directly, as before.
+
+**Error handler (plan task 6.2, FR-ERR-05).** `IJobErrorHandler.HandleErrorAsync(JobErrorContext, ct)` runs once for each attempt that ends in an error, after the job's scope is disposed and before the completer gets the outcome. It does not run for a job that completes, a `JobControl` cancel or snooze, an external cancel or an interrupted attempt. `JobErrorContext` carries the fetched `JobRow`, the exception, `IsLastAttempt` and `Source`:
+
+- `Worker`: the worker or a worker middleware threw.
+- `Timeout`: the attempt timed out. The exception is a `TimeoutException` with the token's `OperationCanceledException` inside.
+- `Setup`: the attempt failed before its worker ran. There is no worker for the kind (a `KopiQueueConfigurationException`), the args did not deserialise, the worker could not be created, or its `Timeout` override threw.
+
+River documents two methods, `HandleError` and `HandlePanic`. .NET has no panics: a worker reports failure by throwing, so KopiQueue has one method, and `Setup` marks the failures that escaped the worker's own handling, the second half of FR-ERR-05. Returning `null` keeps the outcome. `JobErrorResult { Cancel = true }` cancels the job for good instead of retrying or discarding it, with the error recorded, as River's documented `SetCancelled` does. A handler that throws is logged (event 2111) and the outcome stands. The token is the client's hard stop. The handler is one shared instance, set with `KopiClientOptions.ErrorHandler` or `KopiQueueBuilder.UseErrorHandler` (an instance, or a type resolved from the application's services when the client is created). Without one, failures are only logged, as before.
 
 Job control from workers uses exceptions, the idiomatic .NET way to unwind. Static helpers make the code read naturally:
 
@@ -1197,7 +1206,7 @@ As built in plan task 5.7:
 | Retry | `IRetryPolicy` | `DefaultRetryPolicy` |
 | Insert middleware | `IJobInsertMiddleware` (`InvokeAsync(InsertContext, next, ct)`) | None; tracing propagation when OTel is on (task 6.4) |
 | Worker middleware | `IWorkerMiddleware` (`InvokeAsync(JobContext, next, ct)`) | None; logging scope, tracing and metrics come in task 6.4 |
-| Errors | `IErrorHandler` (`HandleErrorAsync`, `HandlePanicAsync`) | Log only |
+| Errors | `IJobErrorHandler` (`HandleErrorAsync(JobErrorContext, ct)`, §5.2) | None: failures are logged |
 | Clock | `TimeProvider` | `TimeProvider.System` |
 
 **Middleware (plan task 6.1, FR-INS-10, FR-EXE-09).** Both pipelines have the shape River's documentation gives its middleware: the first registered is the outermost, a middleware may stop the chain by not calling `next`, insert middleware wraps a whole batch (a single insert is a batch of one), and worker middleware wraps one attempt. KopiQueue registers them on the client (`KopiClientOptions.InsertMiddleware` and `WorkerMiddleware`, or `AddInsertMiddleware` and `AddWorkerMiddleware` on the builder); there is no per-worker middleware yet. Worker middleware is described in §5.2.
