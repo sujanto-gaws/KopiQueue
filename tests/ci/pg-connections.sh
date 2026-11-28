@@ -31,11 +31,12 @@ report)
   fi
   echo "### PostgreSQL client connections during the tests"
   echo
-  echo "$(wc -l < "$file") samples, one a second. The server accepts $limit ordinary connections (superusers get the reserved slots too)."
+  echo "$(wc -l < "$file") samples, about a second apart. The server accepts $limit ordinary connections (superusers get the reserved slots too)."
   echo
   echo "| | Peak | At |"
   echo "|---|---|---|"
   awk -F, -v OFS=' | ' '
+    NR == 1 { for (c = 2; c <= 6; c++) { max[c] = $c + 0; at[c] = $1 } }
     { for (c = 2; c <= 6; c++) if ($c + 0 > max[c]) { max[c] = $c + 0; at[c] = $1 } }
     END {
       split("total,idle,idle for over 10 s,active or in a transaction,from 127.0.0.1 (PgBouncer and others)", name, ",")
