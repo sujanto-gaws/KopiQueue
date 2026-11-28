@@ -67,6 +67,16 @@ jobs:
         with:
           global-json-file: global.json
           dotnet-version: 10.0.x
+      # Both runtimes test at once, and every running test keeps its own pools: the default 100 connections left almost no
+      # headroom (a peak of 94, nearly all idle in pools still in use; #160). A service container takes no server flags,
+      # so set the limit and restart it.
+      - name: raise PostgreSQL's max_connections to 300
+        run: |
+          psql -X -q -c "ALTER SYSTEM SET max_connections = 300"
+          docker restart ${{ job.services.postgres.id }} > /dev/null
+          for _ in $(seq 1 60); do psql -X -Atc "SELECT 1" > /dev/null 2>&1 && break; sleep 1; done
+          test "$(psql -X -Atc 'SHOW max_connections')" = 300
+        env: { PGHOST: localhost, PGUSER: postgres, PGPASSWORD: kopi }
       - name: start PgBouncer (transaction and session mode)
         run: |
           sudo apt-get update -qq
