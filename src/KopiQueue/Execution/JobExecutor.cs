@@ -29,6 +29,9 @@ internal sealed class JobExecutorOptions
 
     /// <summary>The worker middleware, the first outermost (FR-EXE-09). Default: none.</summary>
     public IReadOnlyList<IWorkerMiddleware> Middleware { get; init; } = [];
+
+    /// <summary>Hears about each failed attempt and may cancel the job instead (FR-ERR-05). Default: none.</summary>
+    public IJobErrorHandler? ErrorHandler { get; init; }
 }
 
 /// <summary>
@@ -123,12 +126,46 @@ internal sealed partial class JobExecutor
         var startedAt = _time.GetUtcNow();
         var started = _time.GetTimestamp();
         var outcome = await RunAsync(job, startedAt, hardStop, cancel).ConfigureAwait(false);
-        var completion = Classify(job, outcome, _time.GetElapsedTime(started));
+        var duration = _time.GetElapsedTime(started);
+        if (outcome.Kind == OutcomeKind.Failed && _options.ErrorHandler is { } handler)
+        {
+            outcome = await HandleErrorAsync(handler, job, outcome, hardStop).ConfigureAwait(false);
+        }
+
+        var completion = Classify(job, outcome, duration);
         await _completer.CompleteAsync(completion, CancellationToken.None).ConfigureAwait(false);
     }
 
     private static AttemptError Error(JobRow job, DateTimeOffset startedAt, Exception exception) =>
         new(startedAt, job.Attempt, exception.Message, exception.ToString());
+
+    /// <summary>
+    /// Asks the error handler about a failed attempt: it may cancel the job instead. A handler that throws keeps the
+    /// outcome as it was.
+    /// </summary>
+    private async Task<Outcome> HandleErrorAsync(IJobErrorHandler handler, JobRow job, Outcome outcome, CancellationToken hardStop)
+    {
+        JobErrorResult? result;
+        try
+        {
+            result = await handler.HandleErrorAsync(new JobErrorContext(job, outcome.Exception!, outcome.Source), hardStop).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // A broken error handler must not lose the job: the usual outcome stands.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            LogErrorHandlerFailed(e, job.Id, job.Kind);
+            return outcome;
+        }
+
+        if (result is { Cancel: true })
+        {
+            LogCancelledByErrorHandler(job.Id, job.Kind);
+            return outcome with { Kind = OutcomeKind.Cancelled };
+        }
+
+        return outcome;
+    }
 
     /// <summary>Runs the worker and says how the attempt ended.</summary>
     private async Task<Outcome> RunAsync(JobRow job, DateTimeOffset startedAt, CancellationToken hardStop, CancellationToken cancel)
@@ -136,7 +173,8 @@ internal sealed partial class JobExecutor
         if (!_workers.TryGet(job.Kind, out var registration))
         {
             LogUnknownKind(job.Id, job.Kind);
-            return Outcome.Failed(new AttemptError(startedAt, job.Attempt, $"No worker is registered for kind '{job.Kind}' on this client.", null));
+            var message = $"No worker is registered for kind '{job.Kind}' on this client.";
+            return Outcome.Failed(new AttemptError(startedAt, job.Attempt, message, null), new KopiQueueConfigurationException(message), JobErrorSource.Setup);
         }
 
         var scope = _scopes?.CreateAsyncScope();
@@ -151,7 +189,7 @@ internal sealed partial class JobExecutor
             catch (Exception e)
 #pragma warning restore CA1031
             {
-                return Outcome.Failed(Error(job, startedAt, e));
+                return Outcome.Failed(Error(job, startedAt, e), e, JobErrorSource.Setup);
             }
 
             await using (unit.ConfigureAwait(false))
@@ -182,7 +220,7 @@ internal sealed partial class JobExecutor
         catch (Exception e)
 #pragma warning restore CA1031
         {
-            return Outcome.Failed(Error(job, startedAt, e));
+            return Outcome.Failed(Error(job, startedAt, e), e, JobErrorSource.Setup);
         }
 
         // A zero timeout means the client's; any negative one means no limit.
@@ -228,13 +266,14 @@ internal sealed partial class JobExecutor
         catch (OperationCanceledException e) when (timer.IsCancellationRequested)
         {
             LogTimedOut(job.Id, job.Kind, timeout);
-            return Outcome.Failed(new AttemptError(startedAt, job.Attempt, $"The job did not finish within its timeout of {timeout}.", e.ToString()));
+            var message = $"The job did not finish within its timeout of {timeout}.";
+            return Outcome.Failed(new AttemptError(startedAt, job.Attempt, message, e.ToString()), new TimeoutException(message, e), JobErrorSource.Timeout);
         }
 #pragma warning disable CA1031 // Whatever the worker throws fails the attempt, never the host (FR-EXE-08).
         catch (Exception e)
 #pragma warning restore CA1031
         {
-            return Outcome.Failed(Error(job, startedAt, e));
+            return Outcome.Failed(Error(job, startedAt, e), e, JobErrorSource.Worker);
         }
     }
 
@@ -396,14 +435,23 @@ internal sealed partial class JobExecutor
     [LoggerMessage(EventId = 2110, Level = LogLevel.Information, Message = "Job {JobId} ({Kind}) stopped after it was cancelled from outside; cancelled")]
     private partial void LogCancelledExternally(long jobId, string kind);
 
+    [LoggerMessage(EventId = 2111, Level = LogLevel.Warning, Message = "The error handler threw for job {JobId} ({Kind}); keeping the usual outcome")]
+    private partial void LogErrorHandlerFailed(Exception exception, long jobId, string kind);
+
+    [LoggerMessage(EventId = 2112, Level = LogLevel.Information, Message = "Job {JobId} ({Kind}) failed and the error handler cancelled it")]
+    private partial void LogCancelledByErrorHandler(long jobId, string kind);
+
     /// <summary>How an attempt ended, before classification.</summary>
-    private sealed record Outcome(OutcomeKind Kind, AttemptError? Error = null, TimeSpan? RetryDelay = null)
+    /// <remarks>A failure also carries its exception and where it happened, for the error handler.</remarks>
+    private sealed record Outcome(
+        OutcomeKind Kind, AttemptError? Error = null, TimeSpan? RetryDelay = null, Exception? Exception = null, JobErrorSource Source = JobErrorSource.Worker)
     {
         public static readonly Outcome Completed = new(OutcomeKind.Completed);
 
         public static readonly Outcome Interrupted = new(OutcomeKind.Interrupted);
 
-        public static Outcome Failed(AttemptError error) => new(OutcomeKind.Failed, error);
+        public static Outcome Failed(AttemptError error, Exception exception, JobErrorSource source) =>
+            new(OutcomeKind.Failed, error, Exception: exception, Source: source);
     }
 
     /// <summary>The services of a client created without DI: workers with public constructors still work.</summary>

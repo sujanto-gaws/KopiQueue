@@ -63,3 +63,7 @@ public sealed class SqlServerClientUniqueTests(SqlServerIntegrationFixture db)
 /// <summary>Insert and worker middleware (plan task 6.1).</summary>
 public sealed class SqlServerMiddlewareTests(SqlServerIntegrationFixture db)
     : MiddlewareTests<SqlServerIntegrationFixture>(db), IClassFixture<SqlServerIntegrationFixture>;
+
+/// <summary>The error handler (plan task 6.2).</summary>
+public sealed class SqlServerErrorHandlerTests(SqlServerIntegrationFixture db)
+    : ErrorHandlerTests<SqlServerIntegrationFixture>(db), IClassFixture<SqlServerIntegrationFixture>;

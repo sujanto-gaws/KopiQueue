@@ -421,6 +421,12 @@ public sealed class KopiClientOptions
     public IReadOnlyList<IWorkerMiddleware>? WorkerMiddleware { get; init; }
 
     /// <summary>
+    /// Hears about every failed attempt this client works, and may cancel the job instead of retrying it (FR-ERR-05; see
+    /// <see cref="IJobErrorHandler"/>). Default: none; failures are logged either way.
+    /// </summary>
+    public IJobErrorHandler? ErrorHandler { get; init; }
+
+    /// <summary>
     /// How often each queue looks for jobs when nothing wakes it (FR-EXE-03). Default: 1 s. In poll-only mode this bounds
     /// how long a job inserted by another process waits.
     /// </summary>

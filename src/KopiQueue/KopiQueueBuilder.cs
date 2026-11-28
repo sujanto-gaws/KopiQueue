@@ -119,6 +119,7 @@ public sealed class KopiQueueBuilder
     private readonly List<PeriodicJob> _periodicJobs = [];
     private readonly List<Func<IServiceProvider, IJobInsertMiddleware>> _insertMiddleware = [];
     private readonly List<Func<IServiceProvider, IWorkerMiddleware>> _workerMiddleware = [];
+    private Func<IServiceProvider, IJobErrorHandler>? _errorHandler;
 
     /// <summary>Creates the driver; set by <see cref="UseDriver"/>.</summary>
     internal Func<IServiceProvider, IKopiDriver>? DriverFactory { get; private set; }
@@ -270,6 +271,33 @@ public sealed class KopiQueueBuilder
         _workerMiddleware.Add(ActivatorUtilities.GetServiceOrCreateInstance<TMiddleware>);
         return this;
     }
+
+    /// <summary>Hears about every failed attempt (<see cref="KopiClientOptions.ErrorHandler"/>). A later call replaces an earlier one.</summary>
+    /// <param name="handler">The handler, shared by every job.</param>
+    /// <returns>This builder.</returns>
+    public KopiQueueBuilder UseErrorHandler(IJobErrorHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        _errorHandler = _ => handler;
+        return this;
+    }
+
+    /// <summary>
+    /// Hears about every failed attempt with a <typeparamref name="THandler"/>, taken from the application's services or
+    /// created with their help once, when the client is created. A later call replaces an earlier one.
+    /// </summary>
+    /// <typeparam name="THandler">The handler.</typeparam>
+    /// <returns>This builder.</returns>
+    public KopiQueueBuilder UseErrorHandler<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] THandler>()
+        where THandler : class, IJobErrorHandler
+    {
+        _errorHandler = ActivatorUtilities.GetServiceOrCreateInstance<THandler>;
+        return this;
+    }
+
+    /// <summary>The error handler, created from <paramref name="services"/>; none without them (when only validating).</summary>
+    internal IJobErrorHandler? CreateErrorHandler(IServiceProvider? services) =>
+        services is null || _errorHandler is null ? null : _errorHandler(services);
 
     /// <summary>The insert middleware, created from <paramref name="services"/>; none without them (when only validating).</summary>
     internal IJobInsertMiddleware[] CreateInsertMiddleware(IServiceProvider? services) =>

@@ -12,6 +12,12 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - **Registration:** `KopiClientOptions.WorkerMiddleware` and `InsertMiddleware`, or `AddWorkerMiddleware` and `AddInsertMiddleware` on the builder, as an instance or as a type created from the application's services. The first registered is the outermost.
   - Insert middleware does not run for periodic jobs (design DQ-9).
   - ([#56](https://github.com/sujanto-gaws/KopiQueue/issues/56))
+- Error handler (FR-ERR-05):
+  - **`IJobErrorHandler.HandleErrorAsync(JobErrorContext, ct)`** runs once for each failed attempt. The context has the job, the exception, whether it was the last attempt, and its source: the worker (or its middleware), a timeout (as a `TimeoutException`), or setup (no worker for the kind, args that don't deserialise, a worker that can't be created).
+  - **Overriding the outcome:** returning `new JobErrorResult { Cancel = true }` cancels the job for good instead of retrying or discarding it. Returning `null` keeps the usual outcome, and so does a handler that throws.
+  - **Not called** for completed jobs, `JobControl` cancels and snoozes, external cancels or interrupted attempts.
+  - **Registration:** `KopiClientOptions.ErrorHandler`, or `UseErrorHandler` on the builder, as an instance or as a type created from the application's services.
+  - ([#57](https://github.com/sujanto-gaws/KopiQueue/issues/57))
 
 ## [0.5.0-beta.1] - 2026-11-28
 
