@@ -1120,7 +1120,7 @@ public interface IKopiClient
     Task QueueResumeAsync(string name, QueuePauseOptions? opts = null, CancellationToken ct = default);
     Task<QueueRow> QueueUpdateAsync(string name, JsonObject metadata, CancellationToken ct = default);
 
-    IEventSubscription Subscribe(params EventKind[] kinds);               // ChannelReader<JobEvent>
+    KopiEventSubscription Subscribe(params KopiEventKind[] kinds);        // .Reader: ChannelReader<KopiEvent>; §10
 }
 ```
 
@@ -1509,6 +1509,19 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
 | `kopi.completer.batch_size` | Histogram | |
 | `kopi.leader.is_leader` | ObservableGauge | |
 
+- **Events (plan task 6.3, FR-OBS-01):** `IKopiClient.Subscribe(params KopiEventKind[])`, or `Subscribe(KopiSubscriptionOptions)` for a capacity other than 100, returns a `KopiEventSubscription`: a `ChannelReader<KopiEvent>`, the `Kinds` it delivers and a `Dropped` count. The kinds are River's documented ones, `JobCompleted`, `JobFailed`, `JobCancelled`, `JobSnoozed`, `QueuePaused` and `QueueResumed`, and at least one must be named, so a new kind never surprises a subscriber.
+  - **Job events** come from the completer's report (§3.6), so only after the write commits (NFR-REL-03), and only for jobs this client works. `KopiEvent.Job` is the row as stored, and the kind follows it:
+    - A row that ends `cancelled` is `JobCancelled`, whatever the worker did, so a job cancelled from outside while it ran reports as cancelled.
+    - A failure is `JobFailed` whether it will retry or was discarded; `Job.State` tells which.
+    - An interrupted attempt has no event, and neither has a write that changed nothing because the job was no longer running.
+  - **`JobStats`** has three durations:
+    - `QueueWaitDuration`: the fetched row's `attempted_at` minus its `scheduled_at`, both from the database's clock, and zero when negative.
+    - `RunDuration`: the executor's measure of the worker and its middleware.
+    - `CompleteDuration`: from the executor handing the outcome over to the write's commit.
+  - **Queue events** fire when one of this client's producers stops or starts fetching. That happens for a pause everywhere or a local one, and for a queue already paused when the client starts. `Job` and `JobStats` are then `null`, and `Queue` is the queue's name.
+  - **Delivery** never waits. Each subscription is a bounded channel (`DropWrite`), and an event that finds it full is dropped and counted.
+  - **Lifetime:** subscribing before `StartAsync` sees the first jobs. Disposing the subscription ends it, and so does the client's `StopAsync`, after the last outcomes are written; a client can't start again. Buffered events can still be read after that, and a subscription made after the stop is already complete.
+  - Events are for observing work, not for durable business events: those should be jobs.
 - **Tracing:** ActivitySource `KopiQueue`. Spans: `kopi.insert` (client), `kopi.process {kind}` (consumer, linked to the insert span through `metadata.traceparent`), and `kopi.maintenance.{service}`. Attributes follow the OpenTelemetry messaging semantic conventions where they apply (`messaging.system = "kopiqueue"`, `messaging.destination.name = queue`).
 
 ## 11. Testing design (library internals)

@@ -132,7 +132,7 @@ internal sealed partial class JobExecutor
             outcome = await HandleErrorAsync(handler, job, outcome, hardStop).ConfigureAwait(false);
         }
 
-        var completion = Classify(job, outcome, duration);
+        var completion = Classify(job, outcome, duration) with { CompletingTimestamp = _time.GetTimestamp() };
         await _completer.CompleteAsync(completion, CancellationToken.None).ConfigureAwait(false);
     }
 

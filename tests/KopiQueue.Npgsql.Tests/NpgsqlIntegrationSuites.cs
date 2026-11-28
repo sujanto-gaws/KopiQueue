@@ -56,3 +56,7 @@ public sealed class NpgsqlMiddlewareTests(NpgsqlIntegrationFixture db)
 /// <summary>The error handler (plan task 6.2).</summary>
 public sealed class NpgsqlErrorHandlerTests(NpgsqlIntegrationFixture db)
     : ErrorHandlerTests<NpgsqlIntegrationFixture>(db), IClassFixture<NpgsqlIntegrationFixture>;
+
+/// <summary>Event subscriptions (plan task 6.3).</summary>
+public sealed class NpgsqlEventTests(NpgsqlIntegrationFixture db)
+    : EventTests<NpgsqlIntegrationFixture>(db), IClassFixture<NpgsqlIntegrationFixture>;

@@ -18,6 +18,10 @@ namespace KopiQueue.Execution;
 /// <param name="Duration">How long the worker ran.</param>
 /// <param name="Attempt">The attempt number to store instead, for an attempt that does not count; <c>null</c> keeps it.</param>
 /// <param name="MetadataUpdates">A JSON object merged into the job's <c>metadata</c> at the top level, or <c>null</c>.</param>
+/// <param name="CompletingTimestamp">
+/// The <see cref="TimeProvider.GetTimestamp"/> at which the executor handed the completion over, for the event's
+/// <see cref="JobStatistics.CompleteDuration"/>; 0 when unknown.
+/// </param>
 internal sealed record JobCompletion(
     JobRow Job,
     JobState State,
@@ -26,7 +30,8 @@ internal sealed record JobCompletion(
     AttemptError? Error,
     TimeSpan Duration,
     int? Attempt = null,
-    string? MetadataUpdates = null);
+    string? MetadataUpdates = null,
+    long CompletingTimestamp = 0);
 
 /// <summary>
 /// Records completions in the database (design §5.3; plan task 2.6). The executor waits for

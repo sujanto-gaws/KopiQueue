@@ -34,7 +34,7 @@ public sealed partial class JobExecutorTests
         await executor.ExecuteAsync(row, Ct);
 
         var completion = Assert.Single(completer.Completions);
-        Assert.Equal(new JobCompletion(row, JobState.Completed, time.GetUtcNow(), null, null, TimeSpan.FromSeconds(2)), completion);
+        Assert.Equal(new JobCompletion(row, JobState.Completed, time.GetUtcNow(), null, null, TimeSpan.FromSeconds(2)), completion with { CompletingTimestamp = 0 });
         Assert.NotNull(seen);
         Assert.Equal(("hi", 7L, 3), (seen.Args.Text, seen.Id, seen.Attempt));
         Assert.Equal("a", seen.Metadata["tenant"]!.GetValue<string>());

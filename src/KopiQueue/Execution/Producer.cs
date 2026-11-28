@@ -29,6 +29,9 @@ internal sealed class ProducerOptions
 
     /// <summary>After a hard stop cancels the running jobs, how long to wait for them to unwind. Default: 5 s.</summary>
     public TimeSpan HardStopGrace { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Told the queue and whether it is now paused each time the queue pauses or resumes here. Must not block.</summary>
+    public Action<string, bool>? PauseChanged { get; init; }
 }
 
 /// <summary>
@@ -191,6 +194,9 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
             {
                 LogPaused(Queue);
             }
+
+            // Under the lock, so the events come in the order the pauses changed; publishing never waits.
+            _options.PauseChanged?.Invoke(Queue, !was);
         }
     }
 
