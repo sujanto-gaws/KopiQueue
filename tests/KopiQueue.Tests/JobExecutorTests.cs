@@ -12,7 +12,7 @@ namespace KopiQueue.Tests;
 /// The executor: DI scope per job, deserialisation, timeout and outcome classification (plan task 2.4: FR-DEF-03,
 /// FR-EXE-05, FR-EXE-07, FR-EXE-08; DQ-3).
 /// </summary>
-public sealed class JobExecutorTests
+public sealed partial class JobExecutorTests
 {
     private static readonly IJobArgsSerializer Serializer = new SystemTextJsonArgsSerializer(ExecutorJsonContext.Default);
 

@@ -7,7 +7,7 @@ using Microsoft.Extensions.Time.Testing;
 namespace KopiQueue.Tests;
 
 /// <summary><see cref="KopiClient.InsertAsync{TArgs}(TArgs, InsertOptions?, CancellationToken)"/> against a fake driver (plan task 1.6: FR-INS-01, FR-INS-02).</summary>
-public sealed class KopiClientTests
+public sealed partial class KopiClientTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 26, 12, 0, 0, TimeSpan.Zero);
 

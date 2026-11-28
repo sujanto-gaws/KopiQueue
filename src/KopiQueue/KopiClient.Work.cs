@@ -376,6 +376,7 @@ public sealed partial class KopiClient
         JobTimeout = options.JobTimeout,
         RetryPolicy = options.RetryPolicy,
         SchedulerInterval = options.SchedulerInterval,
+        Middleware = MiddlewarePipeline.Validate(options.WorkerMiddleware, nameof(KopiClientOptions.WorkerMiddleware)),
     };
 
     /// <summary>The leader-only maintenance services (design §5.7), which run while this client leads.</summary>

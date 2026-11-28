@@ -48,3 +48,7 @@ public sealed class NpgsqlQueuePauseTests(NpgsqlIntegrationFixture db)
 /// <summary>The admin API (plan task 4.4).</summary>
 public sealed class NpgsqlAdminTests(NpgsqlIntegrationFixture db)
     : AdminTests<NpgsqlIntegrationFixture>(db), IClassFixture<NpgsqlIntegrationFixture>;
+
+/// <summary>Insert and worker middleware (plan task 6.1).</summary>
+public sealed class NpgsqlMiddlewareTests(NpgsqlIntegrationFixture db)
+    : MiddlewareTests<NpgsqlIntegrationFixture>(db), IClassFixture<NpgsqlIntegrationFixture>;

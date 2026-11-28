@@ -769,3 +769,40 @@ KopiQueue.KopiQueueJobRunningException.KopiQueueJobRunningException(string? mess
 [KQ0001]static KopiQueue.Drivers.JobListPosition.operator ==(KopiQueue.Drivers.JobListPosition? left, KopiQueue.Drivers.JobListPosition? right) -> bool
 KopiQueue.IJobArgsWithInsertOptions
 KopiQueue.IJobArgsWithInsertOptions.GetInsertOptions() -> KopiQueue.InsertOptions?
+KopiQueue.IJobInsertMiddleware
+KopiQueue.IJobInsertMiddleware.InvokeAsync(KopiQueue.InsertContext! context, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>! next, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KopiQueue.IWorkerMiddleware
+KopiQueue.IWorkerMiddleware.InvokeAsync(KopiQueue.JobContext! context, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>! next, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KopiQueue.InsertContext
+KopiQueue.InsertContext.IsFast.get -> bool
+KopiQueue.InsertContext.Jobs.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.InsertingJob!>!
+KopiQueue.InsertContext.Results.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.InsertResult!>?
+KopiQueue.InsertContext.Transaction.get -> System.Data.Common.DbTransaction?
+KopiQueue.InsertingJob
+KopiQueue.InsertingJob.Args.get -> KopiQueue.IJobArgs!
+KopiQueue.InsertingJob.Kind.get -> string!
+KopiQueue.InsertingJob.MaxAttempts.get -> int
+KopiQueue.InsertingJob.MaxAttempts.set -> void
+KopiQueue.InsertingJob.Metadata.get -> System.Text.Json.Nodes.JsonObject!
+KopiQueue.InsertingJob.Priority.get -> int
+KopiQueue.InsertingJob.Priority.set -> void
+KopiQueue.InsertingJob.Queue.get -> string!
+KopiQueue.InsertingJob.Queue.set -> void
+KopiQueue.InsertingJob.ScheduledAt.get -> System.DateTimeOffset?
+KopiQueue.InsertingJob.ScheduledAt.set -> void
+KopiQueue.InsertingJob.Tags.get -> System.Collections.Generic.IList<string!>!
+KopiQueue.InsertingJob.Unique.get -> KopiQueue.UniqueOptions?
+KopiQueue.InsertingJob.Unique.set -> void
+KopiQueue.JobContext
+KopiQueue.JobContext.Args.get -> KopiQueue.IJobArgs!
+KopiQueue.JobContext.Job.get -> KopiQueue.JobRow!
+KopiQueue.JobContext.Services.get -> System.IServiceProvider!
+KopiQueue.JobContext.WorkerType.get -> System.Type!
+KopiQueue.KopiClientOptions.InsertMiddleware.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.IJobInsertMiddleware!>?
+KopiQueue.KopiClientOptions.InsertMiddleware.init -> void
+KopiQueue.KopiClientOptions.WorkerMiddleware.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.IWorkerMiddleware!>?
+KopiQueue.KopiClientOptions.WorkerMiddleware.init -> void
+KopiQueue.KopiQueueBuilder.AddInsertMiddleware(KopiQueue.IJobInsertMiddleware! middleware) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.AddInsertMiddleware<TMiddleware>() -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.AddWorkerMiddleware(KopiQueue.IWorkerMiddleware! middleware) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.AddWorkerMiddleware<TMiddleware>() -> KopiQueue.KopiQueueBuilder!

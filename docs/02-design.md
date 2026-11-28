@@ -528,7 +528,7 @@ worker = registry[job.Kind].Create(scope)   // from the scope, or constructed wi
 timeout = worker.Timeout(job) ?? options.JobTimeout                          // default 1 min
 using cts = CreateLinkedTokenSource(clientHardStopToken, jobCancelToken)
 cts.CancelAfter(timeout)
-try   await pipeline(middlewares..., worker.WorkAsync)(job, cts.Token)
+try   await pipeline(options.WorkerMiddleware..., worker.WorkAsync)(context, cts.Token)   // first registered outermost
       → Completed
 catch JobCancelException     → Cancelled (reason recorded in errors)
 catch JobSnoozeException(d)  → Snoozed(d)
@@ -537,6 +537,8 @@ catch OperationCanceledException when the timeout fired → Error(timeout)
 catch Exception e            → errorHandler?.HandleError(job, e) may override; else Error(e)
 outcome → completer.Enqueue(job.Id, outcome)
 ```
+
+**Worker middleware (plan task 6.1, FR-EXE-09).** `IWorkerMiddleware.InvokeAsync(JobContext, next, ct)` wraps each attempt. `JobContext` carries the fetched `JobRow`, the deserialised args (the instance the worker gets), the worker's type and the job's DI scope. The pipeline runs after the worker is created and inside the timeout, so `ct` is the worker's token and the job's timeout, an external cancel and a hard stop all reach the middleware. What a middleware throws is classified exactly as a worker's exception, so `JobControl.Cancel` and `JobControl.Snooze` work from middleware too. A middleware that returns without calling `next` skips the worker and the job completes; calling `next` a second time throws `InvalidOperationException`, which fails the attempt. An attempt that fails before the worker exists (no worker for the kind, args that do not deserialise, a worker that cannot be created) does not run the middleware. The middleware are instances shared by every job, registered with `KopiClientOptions.WorkerMiddleware` or `KopiQueueBuilder.AddWorkerMiddleware` (an instance, or a type resolved from the application's services once, when the client is created). With none registered the executor calls the worker directly, as before.
 
 Job control from workers uses exceptions, the idiomatic .NET way to unwind. Static helpers make the code read naturally:
 
@@ -1193,10 +1195,23 @@ As built in plan task 5.7:
 | Driver | `IKopiDriver` (marked `[Experimental]` until 2.0) | `NpgsqlDriver` |
 | Args serialisation | `IJobArgsSerializer` (`KopiClientOptions.ArgsSerializer`) | `SystemTextJsonArgsSerializer.Default`; or one made from a `JsonSerializerContext` |
 | Retry | `IRetryPolicy` | `DefaultRetryPolicy` |
-| Insert middleware | `IJobInsertMiddleware` | Tracing propagation (when OTel is on) |
-| Worker middleware | `IWorkerMiddleware` (`InvokeAsync(JobContext, next, ct)`) | Logging scope, tracing, metrics |
+| Insert middleware | `IJobInsertMiddleware` (`InvokeAsync(InsertContext, next, ct)`) | None; tracing propagation when OTel is on (task 6.4) |
+| Worker middleware | `IWorkerMiddleware` (`InvokeAsync(JobContext, next, ct)`) | None; logging scope, tracing and metrics come in task 6.4 |
 | Errors | `IErrorHandler` (`HandleErrorAsync`, `HandlePanicAsync`) | Log only |
 | Clock | `TimeProvider` | `TimeProvider.System` |
+
+**Middleware (plan task 6.1, FR-INS-10, FR-EXE-09).** Both pipelines have the shape River's documentation gives its middleware: the first registered is the outermost, a middleware may stop the chain by not calling `next`, insert middleware wraps a whole batch (a single insert is a batch of one), and worker middleware wraps one attempt. KopiQueue registers them on the client (`KopiClientOptions.InsertMiddleware` and `WorkerMiddleware`, or `AddInsertMiddleware` and `AddWorkerMiddleware` on the builder); there is no per-worker middleware yet. Worker middleware is described in §5.2.
+
+Insert middleware runs for `InsertAsync`, `InsertManyAsync` and `InsertManyFastAsync`, pooled or in a caller's transaction, and so for the EF Core extensions, which call them. `InsertContext` holds:
+
+- `Jobs`: one `InsertingJob` per job, in the caller's order. Each has the args and kind, read-only, and its options with `InsertDefaults` and the args' own defaults (`IJobArgsWithInsertOptions`) already applied: `Queue`, `Priority`, `ScheduledAt`, `MaxAttempts` and `Unique` can be set, and `Tags` and `Metadata` are the job's own copies to change. The caller's `InsertOptions` are never changed.
+- `Transaction`: the caller's transaction, or `null`.
+- `IsFast`: whether this is the fast path, which returns a count.
+- `Results`: the stored rows, in order, once `next` returns; always `null` on the fast path.
+
+The client validates the jobs, serialises their args and computes their unique keys inside the last `next`, from the options the middleware left, so a change is checked as caller options are and a changed queue is part of a key that includes the queue. An invalid change, or a middleware that throws, fails the insert before any SQL. A middleware that returns without calling `next` inserts nothing, and the insert throws `InvalidOperationException` (a typed `InsertResult<TArgs>` cannot be made up). In a caller's transaction, a failure after `next` leaves the inserted rows in the transaction, for the caller to roll back.
+
+Insert middleware does not run for the jobs the leader inserts for periodic jobs: the periodic enqueuer builds its inserts directly (§5.7), and there is no caller context to propagate. DQ-9 asks whether it should. With no middleware registered, inserts take exactly the path they took before.
 
 ## 7. Configuration (defaults)
 
@@ -1586,3 +1601,4 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
 | DQ-6 | ~~SQL Server batch parameters: OPENJSON (no schema objects) or table-valued parameters (faster, but need a user-defined table type and `EXECUTE` permission on it)?~~ **Closed (OPENJSON, decided 2026-11-28 by the owner after task 5.9's benchmarks, [report](benchmarks/sqlserver-m5.md)):** for a bulk insert of 1,000 jobs with args of about 60 bytes, a table-valued parameter gives about 1.4 times the jobs per second at half the server CPU, locally and on CI for SQL Server 2019, 2022 and 2025. At 100 jobs a statement there is no clear winner, and single inserts are unaffected. That does not pay for its costs. The application's login would need `EXECUTE` on the type, and without it only bulk insert would fail, at run time. A table type cannot be altered, only dropped and recreated. Bulk insert would also have two code paths, if it fell back to OPENJSON. One client works 7,000–9,000 jobs per second end to end and OPENJSON inserts at about 20,000 or more, so the gain helps only one-off backfills. ADR-014 stands. NFR-PERF-07's insert target became ≥ 20,000 jobs/s with such args. A table-valued parameter as an opt-in is in the post-1.0 backlog (plan §4) |
 | DQ-7 | ~~SQL Server `state` as `varchar(16)` (readable in ad-hoc queries) or `tinyint` (smaller indexes)?~~ **Closed (`varchar(16)`, decided 2026-11-28 in task 5.9):** on two tables that differ only in that column ([report](benchmarks/sqlserver-m5.md)), fetching costs the same, completing about the same, and tinyint saves about 8% of the table and a quarter of the finalized index, the only index with state in its key. That does not pay for state values nobody can read in an ad-hoc query |
 | DQ-8 | ~~Should the unique-key builder re-encode arg values in Go-compatible form by default?~~ **Closed (yes, decided 2026-11-27 in task 4.1):** by default each top-level value is written again as Go's `encoding/json` writes it: HTML-safe string escaping (`<`, `>`, `&`, U+2028 and U+2029 escaped, other non-ASCII as it is), short escapes for control characters, and floating-point numbers in Go's shortest `float64` form. Integer literals and nested member order are kept. So the key no longer depends on the serialiser's escaping: args written by `System.Text.Json` with its default encoder get River's key for the same values (`UniqueKeyTests`), and all 22 golden vectors match either way. The alternative, copying each value verbatim, stays available (`UniqueArgsEncoding.Verbatim`). Instead of an `IUniqueKeyEncoder` interface, the choice is these two encodings, which task 4.2 exposes as a client option; a custom encoder can follow if someone needs one |
+| DQ-9 | Should insert middleware run for the jobs the periodic enqueuer inserts? Default (task 6.1): **no**. Those inserts have no caller whose context middleware would propagate, and the enqueuer's batch spans every due periodic job. If tenancy or tagging middleware turns out to need them, it could run with an `InsertContext` flag that marks them as periodic. |

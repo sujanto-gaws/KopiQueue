@@ -4,6 +4,15 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- Worker and insert middleware (FR-EXE-09, FR-INS-10):
+  - **Worker middleware:** `IWorkerMiddleware.InvokeAsync(JobContext, next, ct)` wraps each attempt. It runs in the job's DI scope, within its timeout, and gets the job row, the deserialised args, the worker's type and the scope's services. What it throws counts as the worker's, so `JobControl.Cancel` and `JobControl.Snooze` work from it. One that doesn't call `next` skips the worker and the job completes.
+  - **Insert middleware:** `IJobInsertMiddleware.InvokeAsync(InsertContext, next, ct)` wraps each `InsertAsync`, `InsertManyAsync` and `InsertManyFastAsync`, the EF Core extensions included. It sees the whole batch and the caller's transaction, and may change each job's queue, priority, schedule, attempts, uniqueness, tags and metadata. The jobs are validated and get their unique keys after it runs. The stored rows are in `InsertContext.Results` once `next` returns.
+  - **Registration:** `KopiClientOptions.WorkerMiddleware` and `InsertMiddleware`, or `AddWorkerMiddleware` and `AddInsertMiddleware` on the builder, as an instance or as a type created from the application's services. The first registered is the outermost.
+  - Insert middleware does not run for periodic jobs (design DQ-9).
+  - ([#56](https://github.com/sujanto-gaws/KopiQueue/issues/56))
+
 ## [0.5.0-beta.1] - 2026-11-28
 
 Milestone M5: the SQL Server driver (`KopiQueue.SqlServer`, SQL Server 2019 or later), which passes the same conformance and integration suites as PostgreSQL. Configuration alone moves both samples between the two databases. PostgreSQL's schema is unchanged, so upgrading needs no migration there. `0.4.0-beta.1` was not published ([#84](https://github.com/sujanto-gaws/KopiQueue/issues/84)), so upgrading from `0.1.0-alpha.1` also brings in the changes listed under it.

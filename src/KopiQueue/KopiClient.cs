@@ -409,6 +409,18 @@ public sealed class KopiClientOptions
     public IRetryPolicy? RetryPolicy { get; init; }
 
     /// <summary>
+    /// Middleware around every insert through this client, the first outermost (FR-INS-10; see
+    /// <see cref="IJobInsertMiddleware"/>). Default: none.
+    /// </summary>
+    public IReadOnlyList<IJobInsertMiddleware>? InsertMiddleware { get; init; }
+
+    /// <summary>
+    /// Middleware around every attempt this client works, the first outermost (FR-EXE-09; see
+    /// <see cref="IWorkerMiddleware"/>). Default: none.
+    /// </summary>
+    public IReadOnlyList<IWorkerMiddleware>? WorkerMiddleware { get; init; }
+
+    /// <summary>
     /// How often each queue looks for jobs when nothing wakes it (FR-EXE-03). Default: 1 s. In poll-only mode this bounds
     /// how long a job inserted by another process waits.
     /// </summary>
@@ -571,6 +583,7 @@ public sealed partial class KopiClient : IKopiClient
     private readonly IJobArgsSerializer _serializer;
     private readonly TimeProvider _timeProvider;
     private readonly KopiClientOptions _options;
+    private readonly IJobInsertMiddleware[] _insertMiddleware;
     private readonly ConcurrentDictionary<Type, IReadOnlySet<string>> _uniqueMembers = new();
 
     /// <summary>Creates a client on <paramref name="driver"/>.</summary>
@@ -583,6 +596,8 @@ public sealed partial class KopiClient : IKopiClient
         _options = options ?? new KopiClientOptions();
         _serializer = _options.ArgsSerializer ?? SystemTextJsonArgsSerializer.Default;
         _timeProvider = _options.TimeProvider ?? TimeProvider.System;
+        _insertMiddleware = MiddlewarePipeline.Validate(_options.InsertMiddleware, nameof(KopiClientOptions.InsertMiddleware));
+        _ = MiddlewarePipeline.Validate(_options.WorkerMiddleware, nameof(KopiClientOptions.WorkerMiddleware)); // fail at construction, not at start
         if (!Enum.IsDefined(_options.UniqueArgsEncoding))
         {
             throw new ArgumentOutOfRangeException(
@@ -633,12 +648,50 @@ public sealed partial class KopiClient : IKopiClient
     /// <inheritdoc />
     public async Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, DbTransaction? transaction = null, CancellationToken cancellationToken = default)
     {
-        var inserts = Prepare(jobs);
-        if (inserts.Length == 0)
+        var requests = Requests(jobs);
+        if (requests.Count == 0)
         {
             return [];
         }
 
+        if (_insertMiddleware.Length == 0)
+        {
+            return await InsertManyCoreAsync(Prepare(requests), transaction, cancellationToken).ConfigureAwait(false);
+        }
+
+        var context = new InsertContext(Inserting(requests), transaction, isFast: false);
+        await RunInsertMiddlewareAsync(
+            context,
+            async ct => context.Results = await InsertManyCoreAsync(Prepare(context.Jobs), transaction, ct).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
+        return context.Results!;
+    }
+
+    /// <inheritdoc />
+    public async Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, DbTransaction? transaction = null, CancellationToken cancellationToken = default)
+    {
+        var requests = Requests(jobs);
+        if (requests.Count == 0)
+        {
+            return 0;
+        }
+
+        if (_insertMiddleware.Length == 0)
+        {
+            return await InsertFastCoreAsync(Prepare(requests), transaction, cancellationToken).ConfigureAwait(false);
+        }
+
+        var context = new InsertContext(Inserting(requests), transaction, isFast: true);
+        var count = 0L;
+        await RunInsertMiddlewareAsync(
+            context,
+            async ct => count = await InsertFastCoreAsync(Prepare(context.Jobs), transaction, ct).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
+        return count;
+    }
+
+    private async Task<IReadOnlyList<InsertResult>> InsertManyCoreAsync(JobInsertParams[] inserts, DbTransaction? transaction, CancellationToken cancellationToken)
+    {
         var results = await Executor(transaction).JobInsertManyAsync(inserts, cancellationToken).ConfigureAwait(false);
         if (results.Count != inserts.Length)
         {
@@ -649,15 +702,8 @@ public sealed partial class KopiClient : IKopiClient
         return [.. results.Select(r => new InsertResult(r.Job, r.UniqueSkippedAsDuplicate))];
     }
 
-    /// <inheritdoc />
-    public async Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, DbTransaction? transaction = null, CancellationToken cancellationToken = default)
+    private async Task<long> InsertFastCoreAsync(JobInsertParams[] inserts, DbTransaction? transaction, CancellationToken cancellationToken)
     {
-        var inserts = Prepare(jobs);
-        if (inserts.Length == 0)
-        {
-            return 0;
-        }
-
         var unique = Array.FindIndex(inserts, i => i.UniqueKey is not null);
         if (unique >= 0)
         {
@@ -939,28 +985,98 @@ public sealed partial class KopiClient : IKopiClient
     {
         ArgumentNullException.ThrowIfNull(request);
         var type = request.Args.GetType();
-        return JobValidation.ToInsertParams(
-            JobKindRegistry.GetKind(type), _serializer.Serialize(request.Args, type), InsertOptions.Resolve(request.Options, request.Args), now,
-            unique: Unique(type));
+        return ToParams(request.Args, type, JobKindRegistry.GetKind(type), InsertOptions.Resolve(request.Options, request.Args), now, index: null);
     }
 
-    /// <summary>Validates and resolves every request before any SQL runs, so an invalid job inserts nothing.</summary>
-    private JobInsertParams[] Prepare(IEnumerable<InsertRequest> jobs)
+    /// <summary>The requests of a bulk insert, checked for nulls.</summary>
+    private static IReadOnlyList<InsertRequest> Requests(IEnumerable<InsertRequest> jobs)
     {
         ArgumentNullException.ThrowIfNull(jobs);
         var requests = jobs as IReadOnlyList<InsertRequest> ?? [.. jobs];
+        for (var i = 0; i < requests.Count; i++)
+        {
+            if (requests[i] is null)
+            {
+                throw new ArgumentException($"Job {i} is null.", nameof(jobs));
+            }
+        }
+
+        return requests;
+    }
+
+    /// <summary>Validates and resolves every request before any SQL runs, so an invalid job inserts nothing.</summary>
+    private JobInsertParams[] Prepare(IReadOnlyList<InsertRequest> requests)
+    {
         var now = _timeProvider.GetUtcNow();
         var inserts = new JobInsertParams[requests.Count];
         for (var i = 0; i < inserts.Length; i++)
         {
-            var request = requests[i] ?? throw new ArgumentException($"Job {i} is null.", nameof(jobs));
+            var request = requests[i];
             var type = request.Args.GetType();
-            inserts[i] = JobValidation.ToInsertParams(
-                JobKindRegistry.GetKind(type), _serializer.Serialize(request.Args, type), InsertOptions.Resolve(request.Options, request.Args), now,
-                $"Job {i}: ", nameof(jobs), Unique(type));
+            inserts[i] = ToParams(request.Args, type, JobKindRegistry.GetKind(type), InsertOptions.Resolve(request.Options, request.Args), now, i);
         }
 
         return inserts;
+    }
+
+    /// <summary>Validates and resolves the jobs as the insert middleware left them; <paramref name="bulk"/> numbers them in messages.</summary>
+    private JobInsertParams[] Prepare(IReadOnlyList<InsertingJob> jobs, bool bulk = true)
+    {
+        var now = _timeProvider.GetUtcNow();
+        var inserts = new JobInsertParams[jobs.Count];
+        for (var i = 0; i < inserts.Length; i++)
+        {
+            var job = jobs[i];
+            inserts[i] = ToParams(job.Args, job.ArgsType, job.Kind, job.ToOptions(), now, bulk ? i : null);
+        }
+
+        return inserts;
+    }
+
+    /// <summary>The insert middleware's view of a bulk insert's requests.</summary>
+    private static InsertingJob[] Inserting(IReadOnlyList<InsertRequest> requests)
+    {
+        var jobs = new InsertingJob[requests.Count];
+        for (var i = 0; i < jobs.Length; i++)
+        {
+            var request = requests[i];
+            var type = request.Args.GetType();
+            jobs[i] = new InsertingJob(request.Args, type, JobKindRegistry.GetKind(type), InsertOptions.Resolve(request.Options, request.Args));
+        }
+
+        return jobs;
+    }
+
+    /// <summary>
+    /// Validates one job and builds its insert. <paramref name="index"/> is its place in a bulk insert, for messages, or
+    /// <c>null</c> for a single insert.
+    /// </summary>
+    private JobInsertParams ToParams(IJobArgs args, Type type, string kind, InsertOptions? options, DateTimeOffset now, int? index) =>
+        index is { } i
+            ? JobValidation.ToInsertParams(kind, _serializer.Serialize(args, type), options, now, $"Job {i}: ", "jobs", Unique(type))
+            : JobValidation.ToInsertParams(kind, _serializer.Serialize(args, type), options, now, unique: Unique(type));
+
+    /// <summary>
+    /// Runs the insert middleware around <paramref name="insert"/>, which validates and inserts the jobs as the middleware
+    /// left them.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A middleware returned without calling <c>next</c>.</exception>
+    private async Task RunInsertMiddlewareAsync(InsertContext context, Func<CancellationToken, Task> insert, CancellationToken cancellationToken)
+    {
+        await MiddlewarePipeline.RunAsync(
+            _insertMiddleware,
+            context,
+            static (middleware, c, next, ct) => middleware.InvokeAsync(c, next, ct),
+            async ct =>
+            {
+                await insert(ct).ConfigureAwait(false);
+                context.Inserted = true;
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (!context.Inserted)
+        {
+            throw new InvalidOperationException("An insert middleware returned without calling next, so nothing was inserted.");
+        }
     }
 
     private async Task<InsertResult<TArgs>> InsertAsync<TArgs>(IKopiExecutor executor, DbTransaction? transaction, TArgs args, InsertOptions? options, CancellationToken cancellationToken)
@@ -968,9 +1084,28 @@ public sealed partial class KopiClient : IKopiClient
     {
         ArgumentNullException.ThrowIfNull(args);
         var kind = JobKindRegistry.GetKind<TArgs>();
-        var insert = JobValidation.ToInsertParams(
-            kind, _serializer.Serialize(args, typeof(TArgs)), InsertOptions.Resolve(options, args), _timeProvider.GetUtcNow(), unique: Unique(typeof(TArgs)));
+        if (_insertMiddleware.Length == 0)
+        {
+            var insert = ToParams(args, typeof(TArgs), kind, InsertOptions.Resolve(options, args), _timeProvider.GetUtcNow(), index: null);
+            return await InsertOneCoreAsync(executor, transaction, args, insert, cancellationToken).ConfigureAwait(false);
+        }
 
+        var context = new InsertContext([new InsertingJob(args, typeof(TArgs), kind, InsertOptions.Resolve(options, args))], transaction, isFast: false);
+        InsertResult<TArgs>? result = null;
+        await RunInsertMiddlewareAsync(
+            context,
+            async ct =>
+            {
+                result = await InsertOneCoreAsync(executor, transaction, args, Prepare(context.Jobs, bulk: false)[0], ct).ConfigureAwait(false);
+                context.Results = [result];
+            },
+            cancellationToken).ConfigureAwait(false);
+        return result!;
+    }
+
+    private async Task<InsertResult<TArgs>> InsertOneCoreAsync<TArgs>(IKopiExecutor executor, DbTransaction? transaction, TArgs args, JobInsertParams insert, CancellationToken cancellationToken)
+        where TArgs : IJobArgs
+    {
         var results = await executor.JobInsertManyAsync([insert], cancellationToken).ConfigureAwait(false);
         var result = results.Count == 1
             ? results[0]

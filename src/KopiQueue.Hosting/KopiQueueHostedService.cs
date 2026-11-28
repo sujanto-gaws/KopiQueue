@@ -48,6 +48,8 @@ internal static class KopiQueueClientFactory
         Workers = builder.Workers,
         ArgsSerializer = builder.ArgsSerializer,
         RetryPolicy = builder.RetryPolicy,
+        InsertMiddleware = builder.CreateInsertMiddleware(services),
+        WorkerMiddleware = builder.CreateWorkerMiddleware(services),
         Services = services,
         LoggerFactory = services?.GetService<ILoggerFactory>(),
         TimeProvider = services?.GetService<TimeProvider>(),
