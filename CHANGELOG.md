@@ -44,6 +44,13 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - **`kopiqueue-producers`** is unhealthy when a queue's jobs can't be fetched, or when a client with queues and workers hasn't started or has stopped. It's degraded while the client stops. Paused queues are healthy.
   - **`kopiqueue-notifier`** is degraded while the notifier isn't connected, because the client still polls. Its data includes the number of reconnects and the time of the last one. Clients that only poll, including all SQL Server clients, are healthy.
   - ([#60](https://github.com/sujanto-gaws/KopiQueue/issues/60))
+- Test assertions (FR-TST-01): `KopiQueue.Testing` adds three extension methods on `IKopiClient`, for both databases and any test framework:
+  - **`RequireInsertedAsync<TArgs>(predicate)`** requires exactly one job of the kind that matches, and returns it as a `Job<TArgs>`.
+  - **`RequireManyInsertedAsync([ExpectedJob.Of<TArgs>(predicate), ...])`** requires exactly the expected jobs, inserted in any order, and no others of their kinds. It returns them in the order expected.
+  - **`RequireNotInsertedAsync<TArgs>(predicate)`** requires that no job of the kind matches.
+  - **Transactions:** given the caller's `DbTransaction`, they also see its uncommitted jobs.
+  - **Failures** throw `KopiAssertionException`, which lists the jobs found.
+  - ([#61](https://github.com/sujanto-gaws/KopiQueue/issues/61))
 - Log events keep their IDs, levels and names from release to release (FR-OBS-02). A test now checks this, and the design (§10) lists the ID ranges. No released ID changed. ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
 
 ### Changed

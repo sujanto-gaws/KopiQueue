@@ -1657,6 +1657,28 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
   - **Hosting:** `HostingTests` registers each schema the way an application does, through `IntegrationSchema.UseIn` (`UseNpgsql` or `UseSqlServer`). `NpgsqlHostingTests` adds `UseKeyedNpgsql`. `SqlServerHostingTests` adds `UseSqlServer` reading its connection string from configuration, and the argument checks.
   - **Still PostgreSQL-only:** the insert notification tests (`KopiClientInsertTests`), the insert-only client's sessions (`pg_stat_activity`), jsonb args formatting and `NpgsqlLeaderKillTests` (its `KopiQueue.TestNode` is built on Npgsql).
 
+### 11.1 Testing applications (`KopiQueue.Testing`)
+
+**Insertion assertions (plan task 6.6, FR-TST-01).** `KopiClientAssertions` has extension methods on `IKopiClient`, for both databases and any test framework:
+
+```csharp
+Task<Job<TArgs>> RequireInsertedAsync<TArgs>(Func<Job<TArgs>, bool>? predicate = null, DbTransaction? transaction = null, CancellationToken ct = default);
+Task<IReadOnlyList<JobRow>> RequireManyInsertedAsync(IEnumerable<ExpectedJob> expected, DbTransaction? transaction = null, CancellationToken ct = default);
+Task RequireNotInsertedAsync<TArgs>(Func<Job<TArgs>, bool>? predicate = null, DbTransaction? transaction = null, CancellationToken ct = default);
+
+ExpectedJob.Of<TArgs>(Func<Job<TArgs>, bool>? predicate = null);
+```
+
+- **One job:** exactly one job of the kind must match, and it is returned. Jobs of the kind that don't match are allowed. Several matches fail, so a job inserted twice is noticed.
+- **Many jobs:** each expected job must match a different job, and no other job of any of their kinds may exist. Jobs of other kinds are ignored. This rule and the order of the result, which is the order of `expected`, are those River documents for `RequireManyInserted`. The jobs can be inserted in any order: a bipartite matching assigns them, so a broad expectation doesn't take the only job that a narrower one can have.
+- **No job:** no job of the kind may match, or exist at all without a predicate.
+- **Predicates** replace River's options. They see the whole typed job: args, queue, priority, schedule, attempts, tags, metadata and, through `Row`, its state. Args are read with the client's own `ArgsSerializer`, so this works without reflection. Args that can't be read fail the assertion and name the job. `RequireInsertedAsync` reads the args of every job of the kind, and the others only those that a predicate checks.
+- **Transactions:** with one, the read runs inside it and sees its uncommitted jobs. Without one, only committed jobs are seen, and the failures of the first two say so. On SQL Server with READ_COMMITTED_SNAPSHOT off, a read outside the transaction waits for it instead (`SqlServerLockingAssertionTests`).
+- **What they read:** every job of the kinds in the database, in any state and whoever inserted it, 1,000 at a time. Jobs already deleted, by the job cleaner or a test, are not seen.
+- **Failures** throw `KopiAssertionException`. Its message lists up to 10 of the jobs found, with their args cut at 200 characters.
+- **They need a `KopiClient`** and refuse any other `IKopiClient`. They use its internal `ListJobsAsync` (`JobListAsync` in a caller's transaction) and its serialiser. The public `JobListAsync` still takes no transaction (§6.3). The fake client (FR-TST-03) will need its own way in.
+- **Tests:** `AssertionTests` in `KopiQueue.Tests` covers the rules, the messages, paging and the matching, which is checked against every assignment for up to 3 expected jobs and 3 jobs. The shared suite `AssertionTests` runs on both databases.
+
 ## 12. Decision log (ADRs)
 
 | ID | Decision | Rationale | Alternatives considered |

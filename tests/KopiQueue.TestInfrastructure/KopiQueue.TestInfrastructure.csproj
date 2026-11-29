@@ -18,6 +18,7 @@
     <!-- The conformance suite is written against the driver-neutral core only. -->
     <ProjectReference Include="..\..\src\KopiQueue\KopiQueue.csproj" />
     <ProjectReference Include="..\..\src\KopiQueue.Hosting\KopiQueue.Hosting.csproj" />
+    <ProjectReference Include="..\..\src\KopiQueue.Testing\KopiQueue.Testing.csproj" />
   </ItemGroup>
 
 </Project>

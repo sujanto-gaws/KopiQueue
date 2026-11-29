@@ -676,6 +676,9 @@ public sealed partial class KopiClient : IKopiClient
     /// <inheritdoc />
     public KopiEventSubscription Subscribe(KopiSubscriptionOptions options) => Events.Subscribe(options);
 
+    /// <summary>What reads and writes this client's job args, for the test assertions (FR-TST-01).</summary>
+    internal IJobArgsSerializer ArgsSerializer => _serializer;
+
     /// <summary>The client's options, as given (for tests of how they are mapped).</summary>
     internal KopiClientOptions Options => _options;
 
@@ -790,7 +793,14 @@ public sealed partial class KopiClient : IKopiClient
         _driver.GetExecutor().JobGetByIdAsync(id, cancellationToken);
 
     /// <inheritdoc/>
-    public async Task<JobListResult> JobListAsync(JobListParams? parameters = null, CancellationToken cancellationToken = default)
+    public Task<JobListResult> JobListAsync(JobListParams? parameters = null, CancellationToken cancellationToken = default) =>
+        ListJobsAsync(parameters, transaction: null, cancellationToken);
+
+    /// <summary>
+    /// <see cref="JobListAsync"/>, inside the caller's transaction when there is one, so it also sees that transaction's
+    /// own changes: for the test assertions (FR-TST-01).
+    /// </summary>
+    internal async Task<JobListResult> ListJobsAsync(JobListParams? parameters, DbTransaction? transaction, CancellationToken cancellationToken)
     {
         parameters ??= new JobListParams();
         ArgumentOutOfRangeException.ThrowIfLessThan(parameters.Limit, 1, nameof(parameters));
@@ -810,7 +820,7 @@ public sealed partial class KopiClient : IKopiClient
         }
 
         // One more than the page, to know whether a next page exists without a second query.
-        var rows = await _driver.GetExecutor().JobListAsync(
+        var rows = await Executor(transaction).JobListAsync(
             new JobListQuery { Filter = parameters, OrderBy = parameters.OrderBy, Descending = parameters.Descending, After = after, Max = parameters.Limit + 1 },
             cancellationToken).ConfigureAwait(false);
         if (rows.Count <= parameters.Limit)
