@@ -73,6 +73,39 @@ public abstract class MiddlewareTests<TFixture>(TFixture db)
         Assert.Equal(2, jobs.Count(job => job.Tags.Count == 1));
     }
 
+    [Fact]
+    public async Task Insert_middleware_runs_for_the_periodic_jobs_a_leader_inserts()
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var middleware = new PeriodicStampMiddleware();
+        var client = new KopiClient(schema.Driver, new KopiClientOptions
+        {
+            Queues = new Dictionary<string, QueueOptions> { ["unused"] = new() { MaxWorkers = 1 } },
+            Workers = new WorkerRegistry().Add(new IdleWorker()),
+            ElectInterval = TimeSpan.FromMilliseconds(500),
+            InsertMiddleware = [middleware],
+            PeriodicJobs = [new PeriodicJob(PeriodicSchedule.Every(TimeSpan.FromSeconds(1)), () => new InsertRequest(new StampedArgs(1))) { RunOnStart = true }],
+        });
+        await client.StartAsync(Ct);
+        try
+        {
+            await schema.WaitForCountAsync(j => j.Kind == "stamped", 3, TimeSpan.FromSeconds(30), Ct);
+        }
+        finally
+        {
+            await client.StopAsync(Ct);
+        }
+
+        var jobs = (await schema.JobsAsync(Ct)).Where(j => j.Kind == "stamped").ToList();
+        Assert.All(jobs, job =>
+        {
+            var metadata = JsonNode.Parse(job.MetadataJson)!;
+            Assert.Equal(("moved", true, "acme"), (job.Queue, metadata["periodic"]!.GetValue<bool>(), metadata["tenant"]!.GetValue<string>()));
+        });
+        Assert.NotEmpty(middleware.Periodic);
+        Assert.All(middleware.Periodic, Assert.True);
+    }
+
     [JobKind("stamped")]
     public sealed record StampedArgs(int N) : IJobArgs;
 
@@ -128,6 +161,28 @@ public abstract class MiddlewareTests<TFixture>(TFixture db)
             seen.Scopes[seen.MiddlewareScopes[job.Id]] = perJob.Id;
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class PeriodicStampMiddleware : IJobInsertMiddleware
+    {
+        public ConcurrentQueue<bool> Periodic { get; } = new();
+
+        public Task InvokeAsync(InsertContext context, Func<CancellationToken, Task> next, CancellationToken cancellationToken)
+        {
+            Periodic.Enqueue(context.IsPeriodic);
+            foreach (var job in context.Jobs)
+            {
+                job.Queue = "moved";
+                job.Metadata["tenant"] = "acme";
+            }
+
+            return next(cancellationToken);
+        }
+    }
+
+    private sealed class IdleWorker : Worker<StampedArgs>
+    {
+        public override Task WorkAsync(Job<StampedArgs> job, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class PriorityInsertMiddleware : IJobInsertMiddleware

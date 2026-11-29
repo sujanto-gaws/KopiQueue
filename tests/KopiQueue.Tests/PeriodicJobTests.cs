@@ -11,7 +11,7 @@ namespace KopiQueue.Tests;
 /// Periodic jobs (plan task 4.3: FR-PER-01..04, design §5.7): schedules, the runtime bundle, and the leader's enqueuer
 /// against a fake clock and driver.
 /// </summary>
-public sealed class PeriodicJobTests
+public sealed partial class PeriodicJobTests
 {
     private static readonly DateTimeOffset Start = At("2026-11-26T12:34:56Z");
 

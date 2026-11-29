@@ -775,6 +775,7 @@ KopiQueue.IWorkerMiddleware
 KopiQueue.IWorkerMiddleware.InvokeAsync(KopiQueue.JobContext! context, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>! next, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 KopiQueue.InsertContext
 KopiQueue.InsertContext.IsFast.get -> bool
+KopiQueue.InsertContext.IsPeriodic.get -> bool
 KopiQueue.InsertContext.Jobs.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.InsertingJob!>!
 KopiQueue.InsertContext.Results.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.InsertResult!>?
 KopiQueue.InsertContext.Transaction.get -> System.Data.Common.DbTransaction?

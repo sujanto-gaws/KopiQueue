@@ -319,7 +319,8 @@ public sealed partial class KopiClient
             new PeriodicEnqueuerOptions { CatchUpWindow = _options.LeaderTtl + _options.ElectInterval },
             inserted => LocalWaker.Wake(inserted.Where(i => i.State == JobState.Available).Select(i => i.Queue)),
             _timeProvider,
-            loggers.CreateLogger<PeriodicEnqueuer>());
+            loggers.CreateLogger<PeriodicEnqueuer>(),
+            PeriodicPipeline);
         var maintenance = new MaintenanceHost(
             [.. MaintenanceServices(_driver, _options, _serializer, loggers), periodic],
             timeProvider: _timeProvider,

@@ -25,6 +25,20 @@ internal sealed class PeriodicEnqueuerOptions
 }
 
 /// <summary>
+/// Runs the client's insert middleware around one batch of periodic jobs: it prepares the jobs as the middleware left
+/// them, in the same order, and passes them to <paramref name="insert"/>.
+/// </summary>
+/// <param name="requests">The jobs.</param>
+/// <param name="now">The batch's time.</param>
+/// <param name="insert">Inserts the prepared jobs.</param>
+/// <param name="cancellationToken">Cancels the insert.</param>
+internal delegate Task PeriodicInsertPipeline(
+    IReadOnlyList<InsertRequest> requests,
+    DateTimeOffset now,
+    Func<IReadOnlyList<JobInsertParams>, CancellationToken, Task<IReadOnlyList<JobInsertResult>>> insert,
+    CancellationToken cancellationToken);
+
+/// <summary>
 /// Inserts periodic jobs on the leader (plan task 4.3, FR-PER-01..04, design §5.7). Unlike the other maintenance
 /// services it has no fixed interval: it waits until the next tick, or until the periodic jobs change.
 /// </summary>
@@ -41,6 +55,12 @@ internal sealed class PeriodicEnqueuerOptions
 /// advanced after a batch is inserted; a batch that fails is tried again after the retry interval. When the enqueuer
 /// falls behind by more than one tick, it inserts the latest one and continues from now.
 /// </para>
+/// <para>
+/// The client's insert middleware wraps the batch (DQ-9). Tick keys come from the jobs as they were before it, so
+/// middleware that changes a queue cannot make two leaders insert the same tick. Middleware that fails before the
+/// insert fails the batch, which is tried again; once the batch is inserted a failure is only logged, because trying
+/// again would repeat the jobs that have no tick key.
+/// </para>
 /// </remarks>
 internal sealed partial class PeriodicEnqueuer : IMaintenanceService
 {
@@ -51,6 +71,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
     private readonly PeriodicJobBundle _jobs;
     private readonly Func<InsertRequest, DateTimeOffset, JobInsertParams> _prepare;
     private readonly Action<IReadOnlyList<JobInsertParams>>? _inserted;
+    private readonly PeriodicInsertPipeline? _pipeline;
     private readonly PeriodicEnqueuerOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
@@ -65,6 +86,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
     /// <param name="inserted">Called after each insert, to wake this client's producers.</param>
     /// <param name="timeProvider">The clock.</param>
     /// <param name="logger">Logs skipped ticks.</param>
+    /// <param name="pipeline">The client's insert middleware, or <c>null</c> when it has none.</param>
     public PeriodicEnqueuer(
         IKopiDriver driver,
         PeriodicJobBundle jobs,
@@ -72,7 +94,8 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
         PeriodicEnqueuerOptions options,
         Action<IReadOnlyList<JobInsertParams>>? inserted = null,
         TimeProvider? timeProvider = null,
-        ILogger<PeriodicEnqueuer>? logger = null)
+        ILogger<PeriodicEnqueuer>? logger = null,
+        PeriodicInsertPipeline? pipeline = null)
     {
         ArgumentNullException.ThrowIfNull(driver);
         ArgumentNullException.ThrowIfNull(jobs);
@@ -83,6 +106,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
         _prepare = prepare;
         _options = options;
         _inserted = inserted;
+        _pipeline = pipeline;
         _time = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger<PeriodicEnqueuer>.Instance;
     }
@@ -109,29 +133,28 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
         _jobs.Changed.Clear();
         Sync(_jobs.Snapshot(), now, newLeadership);
 
-        var inserts = new List<JobInsertParams>();
+        var due = new List<DueJob>();
         foreach (var (handle, state) in _states)
         {
             if (state.StartPending)
             {
-                Build(handle, tick: null, now, inserts);
+                Build(handle, tick: null, now, due);
             }
 
             if (state.CatchUp is { } missed)
             {
-                Build(handle, missed, now, inserts);
+                Build(handle, missed, now, due);
             }
 
             if (state.Next is { } next && next <= now)
             {
-                Build(handle, next, now, inserts);
+                Build(handle, next, now, due);
             }
         }
 
-        if (inserts.Count > 0)
+        if (due.Count > 0)
         {
-            await _driver.GetExecutor().JobInsertManyAsync(inserts, cancellationToken).ConfigureAwait(false);
-            _inserted?.Invoke(inserts);
+            await InsertAsync(due, now, cancellationToken).ConfigureAwait(false);
         }
 
         foreach (var (handle, state) in _states)
@@ -145,7 +168,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
             }
         }
 
-        return inserts.Count;
+        return due.Count;
     }
 
     /// <summary>Waits until the next tick, the periodic jobs change, or, with work left from a failed batch, the retry interval.</summary>
@@ -203,8 +226,64 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
         }
     }
 
+    /// <summary>Inserts the batch, through the insert middleware when there is any.</summary>
+    private async Task InsertAsync(List<DueJob> due, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var inserted = false;
+        async Task<IReadOnlyList<JobInsertResult>> InsertPreparedAsync(IReadOnlyList<JobInsertParams> prepared, CancellationToken ct)
+        {
+            JobInsertParams[] jobs = [.. prepared.Select((job, i) => AsPeriodic(job, due[i].TickKey))];
+            var results = await _driver.GetExecutor().JobInsertManyAsync(jobs, ct).ConfigureAwait(false);
+            inserted = true;
+            _inserted?.Invoke(jobs);
+            return results;
+        }
+
+        if (_pipeline is null)
+        {
+            await InsertPreparedAsync([.. due.Select(d => d.Job)], cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            await _pipeline([.. due.Select(d => d.Request)], now, InsertPreparedAsync, cancellationToken).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // The batch is committed: trying it again would repeat the jobs without a tick key.
+        catch (Exception e) when (inserted)
+#pragma warning restore CA1031
+        {
+            LogMiddlewareFailedAfterInsert(e, due.Count);
+        }
+    }
+
+    /// <summary>
+    /// Marks a prepared job as periodic, and makes it unique for its tick unless its options, or the middleware, made it
+    /// unique otherwise.
+    /// </summary>
+    private static JobInsertParams AsPeriodic(JobInsertParams job, byte[]? tickKey)
+    {
+        var metadata = JsonNode.Parse(job.MetadataJson) as JsonObject ?? [];
+        metadata["periodic"] = true;
+        var tickUnique = tickKey is not null && job.UniqueKey is null;
+        return new JobInsertParams
+        {
+            Kind = job.Kind,
+            ArgsJson = job.ArgsJson,
+            Queue = job.Queue,
+            State = job.State,
+            Priority = job.Priority,
+            MaxAttempts = job.MaxAttempts,
+            ScheduledAt = job.ScheduledAt,
+            MetadataJson = metadata.ToJsonString(),
+            Tags = job.Tags,
+            UniqueKey = tickUnique ? tickKey : job.UniqueKey,
+            UniqueStates = tickUnique ? EveryState : job.UniqueStates,
+        };
+    }
+
     /// <summary>Builds the job for one tick, or for a start insert without a tick; a failure skips it and is logged.</summary>
-    private void Build(PeriodicJobHandle handle, DateTimeOffset? tick, DateTimeOffset now, List<JobInsertParams> inserts)
+    private void Build(PeriodicJobHandle handle, DateTimeOffset? tick, DateTimeOffset now, List<DueJob> due)
     {
         try
         {
@@ -214,23 +293,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
             }
 
             var job = _prepare(request, now);
-            var metadata = JsonNode.Parse(job.MetadataJson) as JsonObject ?? [];
-            metadata["periodic"] = true;
-            var tickUnique = tick is not null && job.UniqueKey is null;
-            inserts.Add(new JobInsertParams
-            {
-                Kind = job.Kind,
-                ArgsJson = job.ArgsJson,
-                Queue = job.Queue,
-                State = job.State,
-                Priority = job.Priority,
-                MaxAttempts = job.MaxAttempts,
-                ScheduledAt = job.ScheduledAt,
-                MetadataJson = metadata.ToJsonString(),
-                Tags = job.Tags,
-                UniqueKey = tickUnique ? TickKey(job, tick!.Value) : job.UniqueKey,
-                UniqueStates = tickUnique ? EveryState : job.UniqueStates,
-            });
+            due.Add(new DueJob(request, job, tick is { } t ? TickKey(job, t) : null));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -240,6 +303,12 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
 
     [LoggerMessage(EventId = 2700, Level = LogLevel.Error, Message = "Periodic job {Job} skipped its tick {Tick}: its constructor or options failed")]
     private partial void LogSkipped(Exception exception, string job, DateTimeOffset? tick);
+
+    [LoggerMessage(EventId = 2701, Level = LogLevel.Error, Message = "An insert middleware failed after {Count} periodic jobs were inserted; they stay inserted")]
+    private partial void LogMiddlewareFailedAfterInsert(Exception exception, int count);
+
+    /// <summary>A job to insert: its request, the job as prepared before any middleware, and its tick's key, if it has a tick.</summary>
+    private sealed record DueJob(InsertRequest Request, JobInsertParams Job, byte[]? TickKey);
 
     private sealed class State
     {
