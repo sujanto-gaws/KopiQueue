@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json.Nodes;
 using KopiQueue.Drivers;
 using Xunit;
@@ -70,7 +69,7 @@ public abstract class QueuePauseTests<TFixture>(TFixture db)
             await worker.Started.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
             await admin.QueuePauseAsync(Queue, cancellationToken: Ct);
-            await WaitUntilPausedAndNotFetchingAsync(one, two);
+            await ClientWaits.UntilPausedAndNotFetchingAsync(Ct, one, two);
             for (var i = 0; i < 4; i++)
             {
                 await admin.InsertAsync(new PauseArgs("ok"), new InsertOptions { Queue = Queue }, Ct);
@@ -138,7 +137,7 @@ public abstract class QueuePauseTests<TFixture>(TFixture db)
 
             var local = new QueuePauseOptions { LocalOnly = true };
             await one.QueuePauseAsync(Queue, local, Ct);
-            await Task.Delay(200, Ct); // a poll that fired just now may still complete
+            await ClientWaits.UntilPausedAndNotFetchingAsync(Ct, one); // a later fetch than its first can be slow too
             for (var i = 0; i < 6; i++)
             {
                 await one.InsertAsync(new PauseArgs("ok"), new InsertOptions { Queue = Queue }, Ct);
@@ -149,7 +148,7 @@ public abstract class QueuePauseTests<TFixture>(TFixture db)
             Assert.Null((await one.QueueGetAsync(Queue, Ct))!.PausedAt); // nothing stored
 
             await two.QueuePauseAsync(Queue, local, Ct);
-            await Task.Delay(200, Ct);
+            await ClientWaits.UntilPausedAndNotFetchingAsync(Ct, two);
             await one.InsertAsync(new PauseArgs("ok"), new InsertOptions { Queue = Queue }, Ct);
             await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
             Assert.Equal(1, await schema.CountAsync(j => j.State == JobState.Available, Ct));
@@ -181,38 +180,6 @@ public abstract class QueuePauseTests<TFixture>(TFixture db)
         });
         await client.StartAsync(Ct);
         return client;
-    }
-
-    /// <summary>
-    /// Waits until every client has seen the pause and no fetch is in progress, so none can take a job inserted after it.
-    /// </summary>
-    /// <remarks>
-    /// A pause stops new fetches only. On SQL Server 2025, one sent before its client saw the pause took 0.9 s and took
-    /// jobs inserted after it. <c>QueueMaintainerTests</c> checks the poll interval itself with a fake clock. The limit for
-    /// the pause allows for slow reads, but is far below the one-minute refresh, which also reads the pause.
-    /// </remarks>
-    private static async Task WaitUntilPausedAndNotFetchingAsync(params KopiClient[] clients)
-    {
-        await WaitForProducersAsync(clients, p => p.IsPaused, TimeSpan.FromSeconds(5), "had not seen the pause");
-
-        // A fetch loop that checked for a pause just before it arrived may be about to fetch: let that fetch start. Only then
-        // look for fetches, as one reading of the health can be from before such a fetch and after the pause.
-        await Task.Delay(200, Ct);
-        await WaitForProducersAsync(clients, p => p.FetchingFor is null, TimeSpan.FromSeconds(15), "was still fetching");
-    }
-
-    private static async Task WaitForProducersAsync(
-        KopiClient[] clients, Func<ProducerHealth, bool> condition, TimeSpan limit, string problem)
-    {
-        var started = Stopwatch.GetTimestamp();
-        foreach (var client in clients)
-        {
-            while (!condition(Assert.Single(client.GetHealth().Producers)))
-            {
-                Assert.True(Stopwatch.GetElapsedTime(started) < limit, $"Client {client.ClientId} {problem} after {limit.TotalSeconds} s.");
-                await Task.Delay(20, Ct);
-            }
-        }
     }
 
     private static async Task<List<string>> AttemptedByAsync(IntegrationSchema schema, long? except = null) =>

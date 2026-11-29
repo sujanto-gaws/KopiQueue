@@ -50,7 +50,7 @@ public sealed class SqlServerPollOnlyTests(SqlServerFixture db) : IClassFixture<
     }
 
     [Fact]
-    public async Task A_pause_and_a_resume_reach_another_client_within_the_poll_interval()
+    public async Task A_pause_and_a_resume_reach_another_client()
     {
         var (driver, schema) = await MigratedAsync();
         var working = await StartedAsync(driver, new PollWorker(), TimeSpan.FromMilliseconds(500));
@@ -58,13 +58,13 @@ public sealed class SqlServerPollOnlyTests(SqlServerFixture db) : IClassFixture<
         {
             var admin = new KopiClient(driver);
             await admin.QueuePauseAsync(Queue, cancellationToken: Ct);
-            await Task.Delay(TimeSpan.FromSeconds(1.5), Ct); // a few polls
+            await ClientWaits.UntilPausedAndNotFetchingAsync(Ct, working);
             for (var i = 0; i < 3; i++)
             {
                 await admin.InsertAsync(new PollArgs("ok"), new InsertOptions { Queue = Queue }, Ct);
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(1.5), Ct);
+            await Task.Delay(TimeSpan.FromSeconds(1.5), Ct); // a few polls
             Assert.Equal(3, await CountAsync(schema, "available"));
 
             var clock = Stopwatch.StartNew();

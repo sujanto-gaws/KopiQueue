@@ -26,8 +26,10 @@ public abstract class MetricsTests<TFixture>(TFixture db)
             MeterFactory = metrics,
             PeriodicJobs =
             [
+                // Only the insert on start: 31 February has no ticks. With a tick shortly before or during the test, the
+                // leader would insert that too.
                 new PeriodicJob(
-                    PeriodicSchedule.Every(TimeSpan.FromHours(1)),
+                    PeriodicSchedule.Cron("0 0 31 2 *"),
                     () => new InsertRequest(new PeriodicallyMeasuredArgs(), new InsertOptions { Queue = "unworked" })) { RunOnStart = true },
             ],
         });
