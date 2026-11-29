@@ -76,3 +76,6 @@ public sealed class NpgsqlAssertionTests(NpgsqlIntegrationFixture db)
 /// <summary>The worker test harness of <c>KopiQueue.Testing</c> (plan task 6.6).</summary>
 public sealed class NpgsqlTestWorkerTests(NpgsqlIntegrationFixture db)
     : TestWorkerTests<NpgsqlIntegrationFixture>(db), IClassFixture<NpgsqlIntegrationFixture>;
+
+public sealed class NpgsqlFakeKopiClientTests(NpgsqlIntegrationFixture db)
+    : FakeKopiClientTests<NpgsqlIntegrationFixture>(db), IClassFixture<NpgsqlIntegrationFixture>;

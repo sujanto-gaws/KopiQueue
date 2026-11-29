@@ -21,7 +21,7 @@ It follows the design of [River](https://github.com/riverqueue/river), and on Po
 | `KopiQueue.Hosting` | `AddKopiQueue()` for the .NET Generic Host, and health checks |
 | `KopiQueue.EntityFrameworkCore` | Enqueue inside a `DbContext` transaction |
 | `KopiQueue.OpenTelemetry` | Tracing and metrics registration |
-| `KopiQueue.Testing` | Test assertions and worker harness |
+| `KopiQueue.Testing` | Test assertions, worker harness and fake client |
 | `KopiQueue.Cli` | The `kopi` tool for schema migrations |
 
 ## Documentation

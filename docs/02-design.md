@@ -1677,7 +1677,7 @@ ExpectedJob.Of<TArgs>(Func<Job<TArgs>, bool>? predicate = null);
 - **Transactions:** with one, the read runs inside it and sees its uncommitted jobs. Without one, only committed jobs are seen, and the failures of the first two say so. On SQL Server with READ_COMMITTED_SNAPSHOT off, a read outside the transaction waits for it instead (`SqlServerLockingAssertionTests`).
 - **What they read:** every job of the kinds in the database, in any state and whoever inserted it, 1,000 at a time. Jobs already deleted, by the job cleaner or a test, are not seen.
 - **Failures** throw `KopiAssertionException`. Its message lists up to 10 of the jobs found, with their args cut at 200 characters.
-- **They need a `KopiClient`** and refuse any other `IKopiClient`. They use its internal `ListJobsAsync` (`JobListAsync` in a caller's transaction) and its serialiser. The public `JobListAsync` still takes no transaction (§6.3). The fake client (FR-TST-03) will need its own way in.
+- **They need a `KopiClient` or a `FakeKopiClient`** (below) and refuse any other `IKopiClient`. They use the client's internal `ListJobsAsync` (`JobListAsync` in a caller's transaction) and its serialiser. For a fake, that is the real client inside it. The public `JobListAsync` still takes no transaction (§6.3).
 - **Tests:** `AssertionTests` in `KopiQueue.Tests` covers the rules, the messages, paging and the matching, which is checked against every assignment for up to 3 expected jobs and 3 jobs. The shared suite `AssertionTests` runs on both databases.
 
 **Worker harness (plan task 6.6, FR-TST-02).** `TestWorker` creates a `TestWorker<TArgs>`, which runs one job at a time through a worker:
@@ -1701,6 +1701,24 @@ Task<TestWorkResult> WorkJobAsync(JobRow job, DbTransaction transaction, Cancell
 - **Results:** `Outcome` (`Completed`, `Failed`, `Cancelled`, `Snoozed` or `Interrupted`), the row after the attempt, and the exception that failed it. The worker's exceptions don't escape. Outcomes follow the rules of the events (`EventHub.EventKindFor`), plus `Interrupted`.
 - **Cancellation:** until the worker starts, the token ends the call. After that, it acts as a hard stop and gives `Interrupted`. A test can't cancel a running job from outside (§5.8).
 - **Tests:** `TestWorkerTests` in `KopiQueue.Tests`, and a shared suite of the same name on both databases. The shared suite also checks that nine outcomes, including those of a job already asked to cancel, are the same with and without a database. Conformance cases cover `JobStartAsync`.
+
+**Fake client (plan task 6.6, FR-TST-03).** `FakeKopiClient` is an `IKopiClient` that keeps the jobs inserted through it in memory, for unit tests without a database:
+
+```csharp
+new FakeKopiClient(KopiClientOptions? options = null);
+
+IReadOnlyList<FakeInsertedJob> Inserted { get; }   // each has a Job and a Transaction
+```
+
+- **The real insert path:** the fake wraps a real `KopiClient` on the harness's `InMemoryDriver`. Insert middleware, defaults, validation, JSON, unique keys, metrics and tracing are therefore the client's. Middleware that throws simulates a failed insert. It is a separate type, not a `KopiClient`, so it can't be started.
+- **Checking jobs:** the insertion assertions accept it, and `Inserted` lists every job in the order inserted. It is a copy, and a fake can't be cleared: give each test a new one.
+- **Transactions are only recorded.** Any `DbTransaction` is accepted, even a stub or one that has ended, and `FakeInsertedJob.Transaction` is the instance given. `DbTransaction` doesn't report its commit or rollback, so the fake can't follow them. Jobs are visible at once, hold their unique keys, and stay after a rollback. The assertions see every job whatever transaction they are given, and their failures don't suggest passing one. What a commit or a rollback does needs a database.
+- **Unique jobs:** a new job is skipped if its key is already held by a job in one of that job's own unique states (§5.6), in an earlier insert or the same batch. The holder is returned. Duplicates aren't in `Inserted`. Inserts run under a lock, so only one of several concurrent duplicates is inserted. The harness still never finds a duplicate, because each call has a new store.
+- **Scope:** the inserts, `JobGetAsync` and `Subscribe`, whose subscriptions get no events because nothing runs the jobs. Every other member throws a `NotSupportedException` that names it. Code that cancels, deletes, retries or lists jobs, or manages queues, needs a database.
+- **Not simulated:** what only a database does, such as refusing text it can't store, laying out `jsonb` differently and rounding times.
+- **With the harness:** a worker can insert with a fake, but `TestWorker.Create` refuses one as its client, because it has no database. The error says to pass the options instead.
+- **With EF Core and DI:** the `DbContext` overloads (§6.3) record the context's transaction. Registered as `IKopiClient` after `AddKopiQueue`, a fake is what code that asks for `IKopiClient` gets. The hosted service, and code that asks for `KopiClient`, still use the real client. No test covers this registration.
+- **Tests:** `FakeKopiClientTests` in `KopiQueue.Tests` uses reflection to check that every unsupported member throws. A shared suite of the same name checks that the same inserts give the same jobs and duplicates as on both databases. An EF Core test on PostgreSQL covers the `DbContext` overloads.
 
 ## 12. Decision log (ADRs)
 
