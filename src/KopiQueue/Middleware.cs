@@ -20,9 +20,17 @@ namespace KopiQueue;
 /// caller's transaction, a failure after <c>next</c> leaves the jobs in that transaction, for the caller to roll back.
 /// </para>
 /// <para>
-/// Middleware runs for inserts through <see cref="IKopiClient"/>, the EF Core extensions included. It does not run for
-/// the jobs the leader inserts for <see cref="KopiClientOptions.PeriodicJobs"/>. One instance serves every insert of the
-/// client, concurrently, so it must be thread-safe.
+/// Middleware runs for inserts through <see cref="IKopiClient"/>, the EF Core extensions included, and for the jobs the
+/// leader inserts for <see cref="KopiClientOptions.PeriodicJobs"/> (<see cref="InsertContext.IsPeriodic"/>). One
+/// instance serves every insert of the client, concurrently, so it must be thread-safe.
+/// </para>
+/// <para>
+/// Periodic jobs that are due together are one batch, with no caller: ambient state such as the current request's is
+/// not there. They run through the middleware of whichever client leads, so register the same middleware on every
+/// client. A tick stays unique whatever the middleware changes, unless it sets <see cref="InsertingJob.Unique"/>, which
+/// replaces the tick's uniqueness. If the middleware throws, makes a job invalid or does not call <c>next</c>, none of
+/// the batch is inserted, the error is logged, and the batch is tried again, middleware included, after a few seconds.
+/// Once the batch is inserted, an exception is only logged.
 /// </para>
 /// </remarks>
 /// <example>
@@ -104,11 +112,12 @@ public interface IWorkerMiddleware
 /// <summary>One insert, as insert middleware sees it (<see cref="IJobInsertMiddleware"/>).</summary>
 public sealed class InsertContext
 {
-    internal InsertContext(IReadOnlyList<InsertingJob> jobs, DbTransaction? transaction, bool isFast)
+    internal InsertContext(IReadOnlyList<InsertingJob> jobs, DbTransaction? transaction, bool isFast, bool isPeriodic = false)
     {
         Jobs = jobs;
         Transaction = transaction;
         IsFast = isFast;
+        IsPeriodic = isPeriodic;
     }
 
     /// <summary>The jobs, in the order they were given. Middleware may change their options, not the list.</summary>
@@ -119,6 +128,12 @@ public sealed class InsertContext
 
     /// <summary>Whether this is <see cref="IKopiClient.InsertManyFastAsync"/>, which returns a count instead of rows.</summary>
     public bool IsFast { get; }
+
+    /// <summary>
+    /// Whether the leader is inserting periodic jobs (<see cref="KopiClientOptions.PeriodicJobs"/>), so there is no
+    /// caller. A tick that was already inserted is a duplicate in <see cref="Results"/>.
+    /// </summary>
+    public bool IsPeriodic { get; }
 
     /// <summary>
     /// The stored jobs, in the order of <see cref="Jobs"/>, once <c>next</c> has returned; <c>null</c> before then, and

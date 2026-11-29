@@ -1054,9 +1054,10 @@ public sealed partial class KopiClient : IKopiClient
     }
 
     /// <summary>Validates and resolves the jobs as the insert middleware left them; <paramref name="bulk"/> numbers them in messages.</summary>
-    private JobInsertParams[] Prepare(IReadOnlyList<InsertingJob> jobs, bool bulk = true)
+    private JobInsertParams[] Prepare(IReadOnlyList<InsertingJob> jobs, bool bulk = true) => Prepare(jobs, _timeProvider.GetUtcNow(), bulk);
+
+    private JobInsertParams[] Prepare(IReadOnlyList<InsertingJob> jobs, DateTimeOffset now, bool bulk)
     {
-        var now = _timeProvider.GetUtcNow();
         var inserts = new JobInsertParams[jobs.Count];
         for (var i = 0; i < inserts.Length; i++)
         {
@@ -1111,6 +1112,32 @@ public sealed partial class KopiClient : IKopiClient
         {
             throw new InvalidOperationException("An insert middleware returned without calling next, so nothing was inserted.");
         }
+    }
+
+    /// <summary>The insert middleware around the periodic enqueuer's batches (DQ-9), or <c>null</c> when there is none.</summary>
+    internal PeriodicInsertPipeline? PeriodicPipeline => _insertMiddleware.Length == 0 ? null : InsertPeriodicAsync;
+
+    private async Task InsertPeriodicAsync(
+        IReadOnlyList<InsertRequest> requests,
+        DateTimeOffset now,
+        Func<IReadOnlyList<JobInsertParams>, CancellationToken, Task<IReadOnlyList<JobInsertResult>>> insert,
+        CancellationToken cancellationToken)
+    {
+        var jobs = Inserting(requests);
+        foreach (var job in jobs)
+        {
+            job.Metadata["periodic"] = true; // as it will be stored
+        }
+
+        var context = new InsertContext(jobs, transaction: null, isFast: false, isPeriodic: true);
+        await RunInsertMiddlewareAsync(
+            context,
+            async ct =>
+            {
+                var results = await insert(Prepare(context.Jobs, now, bulk: true), ct).ConfigureAwait(false);
+                context.Results = [.. results.Select(r => new InsertResult(r.Job, r.UniqueSkippedAsDuplicate))];
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<InsertResult<TArgs>> InsertAsync<TArgs>(IKopiExecutor executor, DbTransaction? transaction, TArgs args, InsertOptions? options, CancellationToken cancellationToken)
