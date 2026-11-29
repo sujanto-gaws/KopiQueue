@@ -24,6 +24,10 @@ namespace KopiQueue.Testing;
 /// inserted or changed, until it times out. That includes the test's own transaction, when it isn't passed. Turn the
 /// setting on for a database that tests share in parallel.
 /// </para>
+/// <para>
+/// With a <see cref="FakeKopiClient"/>, they read the jobs inserted through it, and need no database. They see all of
+/// them, with or without a transaction, and whether or not it was rolled back.
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>
@@ -45,30 +49,32 @@ public static class KopiClientAssertions
     /// the kind that don't pass it are allowed. For several jobs, use <see cref="RequireManyInsertedAsync"/>.
     /// </summary>
     /// <typeparam name="TArgs">The job's args type, with a <see cref="JobKindAttribute"/>.</typeparam>
-    /// <param name="client">The <see cref="KopiClient"/>. It reads the args with its <see cref="KopiClientOptions.ArgsSerializer"/>.</param>
+    /// <param name="client">The <see cref="KopiClient"/> or <see cref="FakeKopiClient"/>. It reads the args with its <see cref="KopiClientOptions.ArgsSerializer"/>.</param>
     /// <param name="predicate">What the job must be like, such as its args or its queue. <c>null</c> accepts any job of the kind.</param>
     /// <param name="transaction">The transaction the job was inserted in, or <c>null</c> to see committed jobs.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <returns>The job, for further checks.</returns>
     /// <exception cref="KopiAssertionException">No job or several jobs match, or the args of a job of the kind cannot be read.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="client"/> is not a <see cref="KopiClient"/>, or <paramref name="transaction"/> belongs to another database client.
+    /// <paramref name="client"/> is neither a <see cref="KopiClient"/> nor a <see cref="FakeKopiClient"/>, or
+    /// <paramref name="transaction"/> belongs to another database client.
     /// </exception>
     public static async Task<Job<TArgs>> RequireInsertedAsync<TArgs>(
         this IKopiClient client, Func<Job<TArgs>, bool>? predicate = null, DbTransaction? transaction = null, CancellationToken cancellationToken = default)
         where TArgs : IJobArgs
     {
-        var kopi = Concrete(client);
+        var kopi = Readable(client);
         var kind = JobKindRegistry.GetKind<TArgs>();
         var found = await ListAsync(kopi, [kind], transaction, cancellationToken).ConfigureAwait(false);
         var matches = found.Select(row => ExpectedJob.Read<TArgs>(kopi.ArgsSerializer, row)).Where(job => predicate is null || predicate(job)).ToList();
         return matches.Count switch
         {
             1 => matches[0],
-            0 => throw Failure($"Expected one '{kind}' job{Matching(predicate)}, but found none.", found, transaction),
+            0 => throw Failure($"Expected one '{kind}' job{Matching(predicate)}, but found none.", found, client, transaction),
             _ => throw Failure(
                 $"Expected one '{kind}' job{Matching(predicate)}, but found {Number(matches.Count)}: {string.Join(", ", matches.Take(MaxListed).Select(j => "#" + Number(j.Id)))}{(matches.Count > MaxListed ? ", ..." : "")}.",
                 found,
+                client,
                 transaction),
         };
     }
@@ -77,15 +83,16 @@ public static class KopiClientAssertions
     /// Requires exactly the jobs of <paramref name="expected"/>, in any order: each matches a different job, and no other
     /// job of any of their kinds exists. Jobs of other kinds are ignored.
     /// </summary>
-    /// <param name="client">The <see cref="KopiClient"/>. It reads the args with its <see cref="KopiClientOptions.ArgsSerializer"/>.</param>
+    /// <param name="client">The <see cref="KopiClient"/> or <see cref="FakeKopiClient"/>. It reads the args with its <see cref="KopiClientOptions.ArgsSerializer"/>.</param>
     /// <param name="expected">The jobs, of one kind or several. Not empty.</param>
     /// <param name="transaction">The transaction the jobs were inserted in, or <c>null</c> to see committed jobs.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <returns>The jobs, in the order of <paramref name="expected"/>.</returns>
     /// <exception cref="KopiAssertionException">A job is missing or unexpected, or the args of a job that a predicate checks cannot be read.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="expected"/> is empty or has a <c>null</c>, <paramref name="client"/> is not a <see cref="KopiClient"/>,
-    /// or <paramref name="transaction"/> belongs to another database client.
+    /// <paramref name="expected"/> is empty or has a <c>null</c>, <paramref name="client"/> is neither a
+    /// <see cref="KopiClient"/> nor a <see cref="FakeKopiClient"/>, or <paramref name="transaction"/> belongs to another
+    /// database client.
     /// </exception>
     /// <example>
     /// <code>
@@ -96,7 +103,7 @@ public static class KopiClientAssertions
     public static async Task<IReadOnlyList<JobRow>> RequireManyInsertedAsync(
         this IKopiClient client, IEnumerable<ExpectedJob> expected, DbTransaction? transaction = null, CancellationToken cancellationToken = default)
     {
-        var kopi = Concrete(client);
+        var kopi = Readable(client);
         ArgumentNullException.ThrowIfNull(expected);
         ExpectedJob[] all = [.. expected];
         if (all.Length == 0 || all.Contains(null))
@@ -113,7 +120,7 @@ public static class KopiClientAssertions
             .ToList();
         if (wrong.Count > 0)
         {
-            throw Failure($"Expected {string.Join(", and ", wrong)}.", found, transaction);
+            throw Failure($"Expected {string.Join(", and ", wrong)}.", found, client, transaction);
         }
 
         var candidates = all
@@ -126,6 +133,7 @@ public static class KopiClientAssertions
                 $"Each expected job must match a different job, but that is not possible: {Number(candidates[unmatched].Length)} of them match expected job {Number(unmatched + 1)} ('{all[unmatched].Kind}')"
                 + $"{(candidates[unmatched].Length > 0 ? ", and the other expected jobs need those" : "")}.",
                 found,
+                client,
                 transaction);
     }
 
@@ -134,19 +142,20 @@ public static class KopiClientAssertions
     /// predicate, no job of the kind may exist.
     /// </summary>
     /// <typeparam name="TArgs">The job's args type, with a <see cref="JobKindAttribute"/>.</typeparam>
-    /// <param name="client">The <see cref="KopiClient"/>. It reads the args with its <see cref="KopiClientOptions.ArgsSerializer"/>.</param>
+    /// <param name="client">The <see cref="KopiClient"/> or <see cref="FakeKopiClient"/>. It reads the args with its <see cref="KopiClientOptions.ArgsSerializer"/>.</param>
     /// <param name="predicate">Which jobs must not exist. <c>null</c> means any job of the kind.</param>
     /// <param name="transaction">The transaction to look in, or <c>null</c> to see committed jobs only.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <exception cref="KopiAssertionException">A job matches, or the args of a job that the predicate checks cannot be read.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="client"/> is not a <see cref="KopiClient"/>, or <paramref name="transaction"/> belongs to another database client.
+    /// <paramref name="client"/> is neither a <see cref="KopiClient"/> nor a <see cref="FakeKopiClient"/>, or
+    /// <paramref name="transaction"/> belongs to another database client.
     /// </exception>
     public static async Task RequireNotInsertedAsync<TArgs>(
         this IKopiClient client, Func<Job<TArgs>, bool>? predicate = null, DbTransaction? transaction = null, CancellationToken cancellationToken = default)
         where TArgs : IJobArgs
     {
-        var kopi = Concrete(client);
+        var kopi = Readable(client);
         var unwanted = ExpectedJob.Of(predicate);
         var found = await ListAsync(kopi, [unwanted.Kind], transaction, cancellationToken).ConfigureAwait(false);
         var matches = found.Where(job => unwanted.Matches(kopi.ArgsSerializer, job)).ToList();
@@ -213,9 +222,19 @@ public static class KopiClientAssertions
     internal static KopiClient Concrete(IKopiClient client)
     {
         ArgumentNullException.ThrowIfNull(client);
-        return client as KopiClient
-            ?? throw new ArgumentException($"KopiQueue.Testing needs a KopiClient, not a {client.GetType().FullName}: it uses the client's driver and settings.", nameof(client));
+        return client switch
+        {
+            KopiClient kopi => kopi,
+            FakeKopiClient => throw new ArgumentException(
+                "A FakeKopiClient has no database to run a worker with. To run one without a database, give TestWorker.Create the KopiClientOptions instead of a client.",
+                nameof(client)),
+            _ => throw new ArgumentException(
+                $"KopiQueue.Testing needs a KopiClient, not a {client.GetType().FullName}: it uses the client's driver and settings.", nameof(client)),
+        };
     }
+
+    /// <summary>The client that reads the jobs: <paramref name="client"/> itself, or the one inside a fake.</summary>
+    private static KopiClient Readable(IKopiClient client) => client is FakeKopiClient fake ? fake.Client : Concrete(client);
 
     /// <summary>Every job of the kinds, in ID order.</summary>
     private static async Task<List<JobRow>> ListAsync(KopiClient client, string[] kinds, DbTransaction? transaction, CancellationToken cancellationToken)
@@ -235,9 +254,9 @@ public static class KopiClientAssertions
         return jobs;
     }
 
-    private static KopiAssertionException Failure(string problem, List<JobRow> found, DbTransaction? transaction) =>
+    private static KopiAssertionException Failure(string problem, List<JobRow> found, IKopiClient client, DbTransaction? transaction) =>
         new(problem
-            + (transaction is null ? " Without a transaction, only committed jobs are seen: to see the jobs of an open transaction, pass it." : "")
+            + (transaction is null && client is not FakeKopiClient ? " Without a transaction, only committed jobs are seen: to see the jobs of an open transaction, pass it." : "")
             + Describe(found));
 
     private static string Matching(Delegate? predicate) => predicate is null ? "" : " that matches the predicate";

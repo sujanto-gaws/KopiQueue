@@ -87,3 +87,6 @@ public sealed class SqlServerAssertionTests(SqlServerIntegrationFixture db)
 /// <summary>The worker test harness of <c>KopiQueue.Testing</c> (plan task 6.6).</summary>
 public sealed class SqlServerTestWorkerTests(SqlServerIntegrationFixture db)
     : TestWorkerTests<SqlServerIntegrationFixture>(db), IClassFixture<SqlServerIntegrationFixture>;
+
+public sealed class SqlServerFakeKopiClientTests(SqlServerIntegrationFixture db)
+    : FakeKopiClientTests<SqlServerIntegrationFixture>(db), IClassFixture<SqlServerIntegrationFixture>;

@@ -58,6 +58,12 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - **The result** has the outcome (completed, failed, cancelled, snoozed or interrupted), the job's row after the attempt, and the exception that failed it.
   - **Drivers:** the new `IKopiExecutor.JobStartAsync` (experimental, `KQ0001`) starts one job by ID. Only the harness uses it.
   - ([#61](https://github.com/sujanto-gaws/KopiQueue/issues/61))
+- Fake client (FR-TST-03): `FakeKopiClient` in `KopiQueue.Testing` is an `IKopiClient` for unit tests without a database. It keeps the jobs inserted through it in memory:
+  - **Inserts** run through a real client, with its middleware, defaults, validation, JSON and unique jobs. `new FakeKopiClient(options)` takes `KopiClientOptions`.
+  - **Checking them:** the test assertions accept a fake. `Inserted` lists its jobs, each with the `DbTransaction` it was given.
+  - **Transactions** are only recorded. Any `DbTransaction` works, but the fake can't see a commit or a rollback, so jobs are visible at once and stay after a rollback.
+  - **Not supported:** besides the inserts, only `JobGetAsync` and `Subscribe` work, and subscriptions get no events. Other members throw `NotSupportedException`.
+  - ([#61](https://github.com/sujanto-gaws/KopiQueue/issues/61))
 - Log events keep their IDs, levels and names from release to release (FR-OBS-02). A test now checks this, and the design (§10) lists the ID ranges. No released ID changed. ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
 
 ### Changed

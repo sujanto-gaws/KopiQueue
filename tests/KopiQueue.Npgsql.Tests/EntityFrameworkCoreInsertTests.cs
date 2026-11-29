@@ -1,7 +1,9 @@
 using KopiQueue.EntityFrameworkCore;
 using KopiQueue.Migrations;
 using KopiQueue.TestInfrastructure;
+using KopiQueue.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 
 namespace KopiQueue.Npgsql.Tests;
@@ -105,6 +107,25 @@ public sealed class EntityFrameworkCoreInsertTests(PostgresFixture db) : IClassF
         Assert.Equal(0L, await fixture.JobCountAsync());
         await Assert.ThrowsAsync<ArgumentNullException>(() => fixture.Client.InsertAsync(new ConfirmArgs(1), (DbContext)null!, cancellationToken: Ct));
         await Assert.ThrowsAsync<ArgumentNullException>(() => ((IKopiClient)null!).InsertAsync(new ConfirmArgs(1), context, cancellationToken: Ct));
+    }
+
+    [Fact]
+    public async Task A_fake_client_records_the_contexts_transaction()
+    {
+        db.SkipIfUnavailable();
+        await using var fixture = await Fixture.CreateAsync(db);
+        await using var context = fixture.Context();
+        var fake = new FakeKopiClient();
+
+        await using var tx = await context.Database.BeginTransactionAsync(Ct);
+        await fake.InsertAsync(new ConfirmArgs(1), context, cancellationToken: Ct);
+        await fake.InsertManyAsync([new(new ConfirmArgs(2))], context, Ct);
+        await fake.InsertManyFastAsync([new(new ConfirmArgs(3))], context, Ct);
+        await tx.CommitAsync(Ct);
+
+        Assert.Equal(3, fake.Inserted.Count);
+        Assert.All(fake.Inserted, i => Assert.Same(tx.GetDbTransaction(), i.Transaction));
+        Assert.Equal(0L, await fixture.JobCountAsync());
     }
 
     [JobKind("confirm_order")]
