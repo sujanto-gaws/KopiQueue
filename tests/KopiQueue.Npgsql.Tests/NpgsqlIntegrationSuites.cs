@@ -72,3 +72,7 @@ public sealed class NpgsqlTracingTests(NpgsqlIntegrationFixture db)
 /// <summary>The insertion assertions of <c>KopiQueue.Testing</c> (plan task 6.6).</summary>
 public sealed class NpgsqlAssertionTests(NpgsqlIntegrationFixture db)
     : AssertionTests<NpgsqlIntegrationFixture>(db), IClassFixture<NpgsqlIntegrationFixture>;
+
+/// <summary>The worker test harness of <c>KopiQueue.Testing</c> (plan task 6.6).</summary>
+public sealed class NpgsqlTestWorkerTests(NpgsqlIntegrationFixture db)
+    : TestWorkerTests<NpgsqlIntegrationFixture>(db), IClassFixture<NpgsqlIntegrationFixture>;

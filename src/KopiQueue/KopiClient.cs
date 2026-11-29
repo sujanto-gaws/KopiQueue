@@ -1040,7 +1040,7 @@ public sealed partial class KopiClient : IKopiClient
         }
     }
 
-    private IKopiExecutor Executor(DbTransaction? transaction) =>
+    internal IKopiExecutor Executor(DbTransaction? transaction) =>
         transaction is null ? _driver.GetExecutor() : _driver.GetExecutor(transaction);
 
     /// <summary>Validates and resolves one request, as an insert does: for the periodic enqueuer.</summary>

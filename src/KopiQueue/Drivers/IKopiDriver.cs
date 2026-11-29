@@ -89,6 +89,16 @@ public interface IKopiExecutor
     Task<IReadOnlyList<JobRow>> JobGetAvailableAsync(JobGetAvailableParams parameters, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Starts job <see cref="JobStartParams.Id"/> in one statement, whatever its queue and priority and whether or not it
+    /// is due, for the worker test harness (FR-TST-02): clients fetch with <see cref="JobGetAvailableAsync"/>. A job that is
+    /// <see cref="JobState.Available"/> or <see cref="JobState.Scheduled"/> changes as if it had been fetched; its
+    /// <see cref="JobRow.ScheduledAt"/> is kept. A job in any other state is left as it is. A row that another
+    /// transaction holds is waited for.
+    /// </summary>
+    /// <returns>The started job, or <c>null</c> if no job has that ID or its state does not allow it.</returns>
+    Task<JobRow?> JobStartAsync(JobStartParams parameters, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Records the outcomes of finished attempts in one statement (design §5.3), as River's
     /// <c>JobSetStateIfRunningMany</c>. Only a job that is still <see cref="JobState.Running"/> changes; a job that was
     /// rescued, cancelled or deleted meanwhile keeps its row, except that <see cref="JobSetStateParams.MetadataUpdates"/>
@@ -371,6 +381,21 @@ public sealed class JobGetAvailableParams
     public required string ClientId { get; init; }
 
     /// <summary>How many entries <see cref="JobRow.AttemptedBy"/> keeps, newest last. Default: 100, as River.</summary>
+    public int MaxAttemptedBy { get; init; } = 100;
+}
+
+/// <summary>What <see cref="IKopiExecutor.JobStartAsync"/> starts.</summary>
+/// <remarks>Experimental (<c>KQ0001</c>): see <see cref="IKopiDriver"/>.</remarks>
+[Experimental(DiagnosticIds.ExperimentalDriver)]
+public sealed class JobStartParams
+{
+    /// <summary>The job.</summary>
+    public required long Id { get; init; }
+
+    /// <summary>The client that runs it, recorded in <see cref="JobRow.AttemptedBy"/>.</summary>
+    public required string ClientId { get; init; }
+
+    /// <summary>How many entries <see cref="JobRow.AttemptedBy"/> keeps, newest last. Default: 100, as for a fetch.</summary>
     public int MaxAttemptedBy { get; init; } = 100;
 }
 

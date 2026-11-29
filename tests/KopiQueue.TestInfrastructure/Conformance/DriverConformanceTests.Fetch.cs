@@ -113,6 +113,84 @@ public abstract partial class DriverConformanceTests<TFixture>
             new JobGetAvailableParams { Queue = "default", Max = max, ClientId = "c", MaxAttemptedBy = maxAttemptedBy }, Ct));
     }
 
+    [Theory]
+    [InlineData(JobState.Available)]
+    [InlineData(JobState.Scheduled)]
+    public async Task Starting_one_job_changes_only_that_job_as_a_fetch_would_even_before_it_is_due(JobState state)
+    {
+        var schema = await MigratedAsync();
+        await using var tx = await schema.BeginTransactionAsync(Ct);
+        var executor = schema.Driver.GetExecutor(tx.Transaction);
+        var queue = UniqueQueue();
+        var kind = UniqueKind();
+        var inserted = (await executor.JobInsertManyAsync([Job(kind, queue), At(kind, queue, state, Future)], Ct)).Select(r => r.Job).ToArray();
+
+        var started = await executor.JobStartAsync(new JobStartParams { Id = inserted[1].Id, ClientId = "client-a" }, Ct);
+
+        Assert.NotNull(started);
+        Assert.Equal((inserted[1].Id, kind, queue, JobState.Running, 1), (started.Id, started.Kind, started.Queue, started.State, started.Attempt));
+        Assert.Equal((Future, (DateTimeOffset?)null), (started.ScheduledAt, started.FinalizedAt));
+        Assert.Equal(["client-a"], started.AttemptedBy);
+        Assert.InRange(started.AttemptedAt!.Value, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMinutes(5));
+        var stored = (await executor.JobGetByIdAsync(started.Id, Ct))!;
+        var other = (await executor.JobGetByIdAsync(inserted[0].Id, Ct))!;
+        Assert.Equal((JobState.Running, 1), (stored.State, stored.Attempt));
+        Assert.Equal((JobState.Available, 0), (other.State, other.Attempt));
+    }
+
+    [Theory]
+    [InlineData(JobState.Pending)]
+    [InlineData(JobState.Retryable)]
+    [InlineData(JobState.Running)]
+    [InlineData(JobState.Completed)]
+    public async Task Starting_a_job_in_another_state_or_an_unknown_one_changes_nothing(JobState state)
+    {
+        var schema = await MigratedAsync();
+        await using var tx = await schema.BeginTransactionAsync(Ct);
+        var executor = schema.Driver.GetExecutor(tx.Transaction);
+        JobRow job;
+        if (state is JobState.Running or JobState.Completed)
+        {
+            job = await StartOneAsync(executor, UniqueKind(), UniqueQueue());
+            if (state == JobState.Completed)
+            {
+                await executor.JobSetStateIfRunningManyAsync([new JobSetStateParams { Id = job.Id, State = state, FinalizedAt = DateTimeOffset.UtcNow }], Ct);
+            }
+        }
+        else
+        {
+            job = (await executor.JobInsertManyAsync([At(UniqueKind(), UniqueQueue(), state, Future)], Ct)).Single().Job;
+        }
+
+        Assert.Null(await executor.JobStartAsync(new JobStartParams { Id = job.Id, ClientId = "other" }, Ct));
+        Assert.Null(await executor.JobStartAsync(new JobStartParams { Id = long.MaxValue, ClientId = "other" }, Ct));
+
+        var stored = (await executor.JobGetByIdAsync(job.Id, Ct))!;
+        Assert.Equal((state, job.Attempt, job.AttemptedAt), (stored.State, stored.Attempt, stored.AttemptedAt));
+        Assert.DoesNotContain("other", stored.AttemptedBy);
+    }
+
+    [Fact]
+    public async Task Starting_a_job_again_keeps_the_newest_attempted_by_entries()
+    {
+        var schema = await MigratedAsync();
+        await using var tx = await schema.BeginTransactionAsync(Ct);
+        var executor = schema.Driver.GetExecutor(tx.Transaction);
+        var id = (await executor.JobInsertManyAsync([Job(UniqueKind(), UniqueQueue())], Ct)).Single().Job.Id;
+        JobRow? started = null;
+
+        foreach (var client in new[] { "c1", "c \"2\"", "c3" })
+        {
+            started = await executor.JobStartAsync(new JobStartParams { Id = id, ClientId = client, MaxAttemptedBy = 2 }, Ct);
+            await executor.JobSetStateIfRunningManyAsync([new JobSetStateParams { Id = id, State = JobState.Available }], Ct);
+        }
+
+        Assert.Equal(3, started!.Attempt);
+        Assert.Equal(["c \"2\"", "c3"], started.AttemptedBy);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => executor.JobStartAsync(new JobStartParams { Id = id, ClientId = "c", MaxAttemptedBy = 0 }, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => executor.JobStartAsync(new JobStartParams { Id = id, ClientId = "" }, Ct));
+    }
+
     /// <summary>A queue no other test uses: fetch cases share the migrated schema.</summary>
     protected static string UniqueQueue() => "q" + Guid.NewGuid().ToString("N")[..16];
 }

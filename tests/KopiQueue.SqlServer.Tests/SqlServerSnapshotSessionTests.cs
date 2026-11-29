@@ -150,6 +150,9 @@ public sealed class SqlServerSnapshotSessionTests(SqlServerFixture db) : IClassF
         Assert.Equal(2, (await executor.JobDeleteManyAsync(new JobDeleteManyQuery { Filter = new JobDeleteManyParams { Queues = ["other"] }, Max = 10 }, Ct)).Count);
         Assert.Equal([old], await executor.JobDeleteFinalizedAsync(new JobDeleteFinalizedParams { CompletedRetention = TimeSpan.FromDays(1), Max = 10 }, Ct));
 
+        var toStart = (await executor.JobInsertManyAsync([Job(JobState.Scheduled, queue: "start")], Ct))[0].Job.Id;
+        Assert.Equal(JobState.Running, (await executor.JobStartAsync(new JobStartParams { Id = toStart, ClientId = "me" }, Ct))!.State);
+
         Assert.True(await executor.LeaderResignAsync("me", Ct));
     }
 
