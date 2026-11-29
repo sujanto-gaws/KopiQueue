@@ -1520,7 +1520,7 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
 | 2700–2799 | Periodic enqueuer |
 | 4000–4999 | Migrations |
 
-- **Metrics (plan task 6.4, FR-OBS-03):** meter `KopiQueue` (`KopiQueueDiagnostics.MeterName`), with the package's version. Every instrument also has a `db.system` tag, from the driver's `DriverCapabilities.DatabaseSystem`: `postgresql` or `mssql`. A driver that doesn't set it has no such tag.
+- **Metrics (plan task 6.4, FR-OBS-03):** meter `KopiQueue` (`KopiQueueDiagnostics.MeterName`), with the package's version. Every instrument also has a `db.system.name` tag, from the driver's `DriverCapabilities.DatabaseSystem`: `postgresql` or `microsoft.sql_server`, the values OpenTelemetry defines. A driver that doesn't set it has no such tag.
 
 | Instrument | Type | Tags |
 |------------|------|------|
@@ -1555,15 +1555,16 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
   - **Delivery** never waits. Each subscription is a bounded channel (`DropWrite`), and an event that finds it full is dropped and counted.
   - **Lifetime:** subscribing before `StartAsync` sees the first jobs. Disposing the subscription ends it, and so does the client's `StopAsync`, after the last outcomes are written; a client can't start again. Buffered events can still be read after that, and a subscription made after the stop is already complete.
   - Events are for observing work, not for durable business events: those should be jobs.
-- **Tracing (plan task 6.4, FR-OBS-04):** activity source `KopiQueue` (`KopiQueueDiagnostics.ActivitySourceName`), with the package's version. Every span also has `db.system`, as the metrics do. The others follow the OpenTelemetry messaging conventions where they apply, and are set when the span starts, so samplers see them, except those marked *(end)*.
+- **Tracing (plan task 6.4, FR-OBS-04):** activity source `KopiQueue` (`KopiQueueDiagnostics.ActivitySourceName`), with the package's version. Every span also has `db.system.name`, as the metrics do. The others follow the OpenTelemetry messaging conventions where they apply, and are set when the span starts, so samplers see them, except those marked *(end)*.
 
 | Span | Kind | Attributes |
 |------|------|------------|
-| `kopi.insert` | Client | `messaging.system` (`kopiqueue`), `messaging.operation.name` (`insert`), `messaging.operation.type` (`send`); `messaging.destination.name` (the queue) and `kopi.job.kind` when all the jobs share them; `messaging.batch.message_count` for more than one job; `messaging.message.id` when one row is returned *(end)* |
+| `kopi.insert` | Producer | `messaging.system` (`kopiqueue`), `messaging.operation.name` (`insert`), `messaging.operation.type` (`send`); `messaging.destination.name` (the queue) and `kopi.job.kind` when all the jobs share them; `messaging.batch.message_count` for more than one job; `messaging.message.id` when one row is returned *(end)* |
 | `kopi.process {kind}` | Consumer | `messaging.system`, `messaging.operation.name` and `messaging.operation.type` (both `process`), `messaging.destination.name`, `messaging.message.id`, `kopi.job.kind`, `kopi.job.attempt`; `kopi.job.outcome` *(end)* |
 | `kopi.maintenance.{service}` | Internal | `kopi.maintenance.service`; `kopi.maintenance.handled`, the rows the batch handled *(end)* |
 
-  - **The insert span** covers the insert statement, on every insert path and for periodic jobs. It is inside the insert middleware, so a middleware's own span is its parent and never takes its place as the job's link. A job that fails validation has no span.
+  - **The insert span** is a producer, because its context goes with the jobs, as OpenTelemetry's messaging conventions say. Those conventions are still in development, so their `messaging.*` names may change; `db.system.name` is stable.
+  - **It covers** the insert statement, on every insert path and for periodic jobs. It is inside the insert middleware, so a middleware's own span is its parent and never takes its place as the job's link. A job that fails validation has no span.
   - **Trace context** goes into each job's metadata as W3C `traceparent`, with `tracestate` when there is one. It is the insert span's, or the caller's when the insert span isn't recorded. It is added last, so it changes neither unique keys nor tick keys. A job that already has a `traceparent`, from its options or from middleware, keeps it and its `tracestate`. Without a W3C trace, the metadata is unchanged. Baggage is not saved.
   - **The process span** covers one attempt, the error handler and handing the outcome to the completer included. It starts a new trace and *links* to the insert, because a job can run long after its insert and more than once. A missing or invalid `traceparent` means no link. Spans that a worker or its middleware starts are its children.
   - **`kopi.job.outcome`** is how the attempt ended for the executor: `completed`, `failed`, `cancelled`, `snoozed` or `interrupted`. The metrics and events report what was stored, which can differ, for example when the job is cancelled from outside as it ends.

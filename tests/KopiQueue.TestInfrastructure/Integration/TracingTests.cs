@@ -65,7 +65,7 @@ public abstract class TracingTests<TFixture>(TFixture db)
         foreach (var (kind, trace) in new[] { ("traced", (ActivityTraceId?)request), ("periodically_traced", null) })
         {
             var insert = Assert.Single(spans.Spans, s => s.OperationName == "kopi.insert" && Equals(s.GetTagItem("kopi.job.kind"), kind));
-            Assert.Equal(schema.Driver.Capabilities.DatabaseSystem, insert.GetTagItem("db.system"));
+            Assert.Equal(schema.Driver.Capabilities.DatabaseSystem, insert.GetTagItem("db.system.name"));
             Assert.Equal(trace ?? insert.TraceId, insert.TraceId);
             Assert.All(Processed(spans, kind), attempt =>
             {

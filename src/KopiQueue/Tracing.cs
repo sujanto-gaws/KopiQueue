@@ -18,14 +18,14 @@ internal sealed class KopiTracing
     /// <summary>The metadata key of the W3C <c>tracestate</c>, when there is one.</summary>
     internal const string TraceStateKey = "tracestate";
 
-    /// <summary>Spans without a <c>db.system</c>.</summary>
+    /// <summary>Spans without a <c>db.system.name</c>.</summary>
     internal static readonly KopiTracing Default = new(null);
 
     private static readonly ActivitySource Source = new(KopiQueueDiagnostics.ActivitySourceName, KopiQueueDiagnostics.Version);
 
     private readonly string? _system;
 
-    /// <param name="databaseSystem">The <c>db.system</c> attribute (<see cref="DriverCapabilities.DatabaseSystem"/>), or <c>null</c> for none.</param>
+    /// <param name="databaseSystem">The <c>db.system.name</c> attribute (<see cref="DriverCapabilities.DatabaseSystem"/>), or <c>null</c> for none.</param>
     public KopiTracing(string? databaseSystem) => _system = databaseSystem;
 
     /// <summary>
@@ -204,7 +204,8 @@ internal sealed class KopiTracing
             tags.Add("messaging.batch.message_count", jobs.Count);
         }
 
-        return Source.StartActivity("kopi.insert", ActivityKind.Client, parentContext: default, tags);
+        // A producer, not a client: this span's context is the one that goes with the jobs.
+        return Source.StartActivity("kopi.insert", ActivityKind.Producer, parentContext: default, tags);
     }
 
     /// <summary>The attributes every messaging span has when it starts, so that samplers see them.</summary>
@@ -224,7 +225,7 @@ internal sealed class KopiTracing
     {
         if (_system is not null)
         {
-            tags.Add("db.system", _system);
+            tags.Add("db.system.name", _system);
         }
     }
 }

@@ -11,7 +11,7 @@ namespace KopiQueue.Tests;
 /// <summary>The client's metrics (plan task 6.4: FR-OBS-03).</summary>
 public sealed class MetricsTests
 {
-    private const string Ping = "db.system=testdb,kind=ping,queue=default";
+    private const string Ping = "db.system.name=testdb,kind=ping,queue=default";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -29,8 +29,8 @@ public sealed class MetricsTests
         Assert.Equal(
             new Dictionary<string, double>
             {
-                ["db.system=testdb,kind=rebuild_index,queue=default"] = 5,
-                ["db.system=testdb,kind=rebuild_index,queue=slow"] = 1,
+                ["db.system.name=testdb,kind=rebuild_index,queue=default"] = 5,
+                ["db.system.name=testdb,kind=rebuild_index,queue=slow"] = 1,
             },
             metrics.Totals("kopi.jobs.inserted"));
     }
@@ -90,7 +90,7 @@ public sealed class MetricsTests
         Assert.Equal(counted, all.Where(name => recorder.Totals($"kopi.jobs.{name}").GetValueOrDefault(Ping) == 1));
         Assert.Equal(counted.Length, all.Sum(name => recorder.Of($"kopi.jobs.{name}").Count));
         Assert.Equal(
-            counted.Take(1).Select(name => (4.0, $"db.system=testdb,kind=ping,outcome={name},queue=default")),
+            counted.Take(1).Select(name => (4.0, $"db.system.name=testdb,kind=ping,outcome={name},queue=default")),
             recorder.Of("kopi.job.duration").Select(r => (r.Value, r.Tags)));
     }
 
@@ -102,7 +102,7 @@ public sealed class MetricsTests
 
         new KopiMetrics(recorder, "testdb").Completed([new(done, EventTests.Row(JobState.Completed)), new(done, null)]);
 
-        Assert.Equal(new RecordedMetric("kopi.completer.batch_size", 2, "db.system=testdb"), Assert.Single(recorder.Of("kopi.completer.batch_size")));
+        Assert.Equal(new RecordedMetric("kopi.completer.batch_size", 2, "db.system.name=testdb"), Assert.Single(recorder.Of("kopi.completer.batch_size")));
         Assert.Equal(1, recorder.Totals("kopi.jobs.completed")[Ping]);
     }
 
@@ -119,13 +119,13 @@ public sealed class MetricsTests
         using (second.Observe(() => true, () => [("default", 3)]))
         {
             Assert.Equal(
-                new Dictionary<string, double> { ["db.system=one,queue=default"] = 5, ["db.system=one,queue=slow"] = 1, ["db.system=two,queue=default"] = 7 },
+                new Dictionary<string, double> { ["db.system.name=one,queue=default"] = 5, ["db.system.name=one,queue=slow"] = 1, ["db.system.name=two,queue=default"] = 7 },
                 recorder.Observe("kopi.workers.active"));
-            Assert.Equal(new Dictionary<string, double> { ["db.system=one"] = 1, ["db.system=two"] = 0 }, recorder.Observe("kopi.leader.is_leader"));
+            Assert.Equal(new Dictionary<string, double> { ["db.system.name=one"] = 1, ["db.system.name=two"] = 0 }, recorder.Observe("kopi.leader.is_leader"));
         }
 
-        Assert.Equal(2, recorder.Observe("kopi.workers.active")["db.system=one,queue=default"]);
-        Assert.Equal(0, recorder.Observe("kopi.leader.is_leader")["db.system=one"]);
+        Assert.Equal(2, recorder.Observe("kopi.workers.active")["db.system.name=one,queue=default"]);
+        Assert.Equal(0, recorder.Observe("kopi.leader.is_leader")["db.system.name=one"]);
     }
 
     [Fact]
@@ -142,9 +142,9 @@ public sealed class MetricsTests
 
         await client.StartAsync(Ct);
         Assert.Equal(
-            new Dictionary<string, double> { ["db.system=testdb,queue=a"] = 0, ["db.system=testdb,queue=b"] = 0 },
+            new Dictionary<string, double> { ["db.system.name=testdb,queue=a"] = 0, ["db.system.name=testdb,queue=b"] = 0 },
             metrics.Observe("kopi.workers.active"));
-        Assert.Equal(new Dictionary<string, double> { ["db.system=testdb"] = 0 }, metrics.Observe("kopi.leader.is_leader"));
+        Assert.Equal(new Dictionary<string, double> { ["db.system.name=testdb"] = 0 }, metrics.Observe("kopi.leader.is_leader"));
 
         await client.StopAsync(Ct);
         Assert.Empty(metrics.Observe("kopi.workers.active"));

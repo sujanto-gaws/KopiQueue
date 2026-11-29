@@ -31,7 +31,7 @@ public abstract class MetricsTests<TFixture>(TFixture db)
                     () => new InsertRequest(new PeriodicallyMeasuredArgs(), new InsertOptions { Queue = "unworked" })) { RunOnStart = true },
             ],
         });
-        var system = $"db.system={schema.Driver.Capabilities.DatabaseSystem}";
+        var system = $"db.system.name={schema.Driver.Capabilities.DatabaseSystem}";
         var tags = $"{system},kind=measured,queue={Queue}";
         await client.StartAsync(Ct);
         try

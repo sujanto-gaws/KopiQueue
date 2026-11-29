@@ -24,7 +24,7 @@ public sealed class TracingTests
     [InlineData("fast")]
     public async Task Every_insert_path_has_a_span_whose_context_is_saved_with_its_jobs(string path)
     {
-        using var spans = new SpanRecorder("db.system", _system);
+        using var spans = new SpanRecorder("db.system.name", _system);
         using var caller = Caller();
         caller.TraceStateString = "vendor=a";
         var (driver, client) = Create();
@@ -32,7 +32,7 @@ public sealed class TracingTests
         await InsertAsync(client, path);
 
         var span = Assert.Single(spans.Spans);
-        Assert.Equal(("kopi.insert", ActivityKind.Client, caller.SpanId, caller.TraceId), (span.OperationName, span.Kind, span.ParentSpanId, span.TraceId));
+        Assert.Equal(("kopi.insert", ActivityKind.Producer, caller.SpanId, caller.TraceId), (span.OperationName, span.Kind, span.ParentSpanId, span.TraceId));
         Assert.Equal(
             ("kopiqueue", "insert", "send", "default", "rebuild_index"),
             (Tag(span, "messaging.system"), Tag(span, "messaging.operation.name"), Tag(span, "messaging.operation.type"),
@@ -51,7 +51,7 @@ public sealed class TracingTests
     [Fact]
     public async Task A_mixed_batch_names_neither_a_queue_nor_a_kind()
     {
-        using var spans = new SpanRecorder("db.system", _system);
+        using var spans = new SpanRecorder("db.system.name", _system);
         var (_, client) = Create();
 
         await client.InsertManyAsync(
@@ -105,7 +105,7 @@ public sealed class TracingTests
     [Fact]
     public async Task The_job_links_to_the_insert_even_when_middleware_has_a_span_of_its_own()
     {
-        using var spans = new SpanRecorder("db.system", _system);
+        using var spans = new SpanRecorder("db.system.name", _system);
         using var caller = Caller();
         ActivitySpanId middleware = default;
         var (driver, client) = Create(new LambdaMiddleware(async (_, next, ct) =>
@@ -143,7 +143,7 @@ public sealed class TracingTests
     [Fact]
     public async Task A_failed_insert_marks_its_span()
     {
-        using var spans = new SpanRecorder("db.system", _system);
+        using var spans = new SpanRecorder("db.system.name", _system);
         var (driver, client) = Create();
         driver.FailWith = new TimeoutException("too slow");
 
@@ -158,7 +158,7 @@ public sealed class TracingTests
     public async Task Periodic_jobs_link_to_the_leaders_insert_and_keep_their_tick_key()
     {
         var plain = await InsertTickAsync(_system);
-        using var spans = new SpanRecorder("db.system", _system);
+        using var spans = new SpanRecorder("db.system.name", _system);
 
         JobInsertParams traced;
         using (new Activity("maintenance").SetIdFormat(ActivityIdFormat.W3C).Start())
@@ -197,7 +197,7 @@ public sealed class TracingTests
     [InlineData(true)]
     public async Task Each_maintenance_batch_has_a_span_that_ends_before_the_wait(bool fails)
     {
-        using var spans = new SpanRecorder("db.system", _system);
+        using var spans = new SpanRecorder("db.system.name", _system);
         var time = new FakeTimeProvider(); // never advanced: the loop stays in its wait
         var service = new MaintenanceHostTests.FakeService(time, "cleaner") { Handles = 3, Fails = fails };
         await using var host = new MaintenanceHost([service], timeProvider: time, tracing: new KopiTracing(_system));

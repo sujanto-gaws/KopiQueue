@@ -34,7 +34,7 @@ internal sealed class KopiMetrics
     private readonly string? _system;
 
     /// <param name="factory">Creates the meter, or <c>null</c> for the one the process shares.</param>
-    /// <param name="databaseSystem">The <c>db.system</c> tag (<see cref="DriverCapabilities.DatabaseSystem"/>), or <c>null</c> for none.</param>
+    /// <param name="databaseSystem">The <c>db.system.name</c> tag (<see cref="DriverCapabilities.DatabaseSystem"/>), or <c>null</c> for none.</param>
     public KopiMetrics(IMeterFactory? factory, string? databaseSystem)
     {
         _instruments = KopiInstruments.For(factory);
@@ -124,13 +124,13 @@ internal sealed class KopiMetrics
     {
         if (_system is not null)
         {
-            tags.Add("db.system", _system);
+            tags.Add("db.system.name", _system);
         }
     }
 }
 
 /// <summary>A working client, as the observable instruments read it.</summary>
-/// <param name="System">The client's <c>db.system</c>, if its driver names one.</param>
+/// <param name="System">The client's <c>db.system.name</c>, if its driver names one.</param>
 /// <param name="IsLeader">Whether it leads now.</param>
 /// <param name="Workers">Each of its queues, with the jobs running now.</param>
 internal sealed record ObservedClient(string? System, Func<bool> IsLeader, Func<IEnumerable<(string Queue, int Active)>> Workers);
@@ -221,7 +221,7 @@ internal sealed class KopiInstruments
     }
 
     private static KeyValuePair<string, object?>[] SystemTag(string? system) =>
-        system is null ? [] : [new("db.system", system)];
+        system is null ? [] : [new("db.system.name", system)];
 
     private void Remove(ObservedClient client)
     {
