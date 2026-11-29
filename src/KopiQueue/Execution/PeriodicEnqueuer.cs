@@ -72,6 +72,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
     private readonly Func<InsertRequest, DateTimeOffset, JobInsertParams> _prepare;
     private readonly Action<IReadOnlyList<JobInsertResult>>? _inserted;
     private readonly PeriodicInsertPipeline? _pipeline;
+    private readonly KopiTracing _tracing;
     private readonly PeriodicEnqueuerOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
@@ -87,6 +88,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
     /// <param name="timeProvider">The clock.</param>
     /// <param name="logger">Logs skipped ticks.</param>
     /// <param name="pipeline">The client's insert middleware, or <c>null</c> when it has none.</param>
+    /// <param name="tracing">The client's spans.</param>
     public PeriodicEnqueuer(
         IKopiDriver driver,
         PeriodicJobBundle jobs,
@@ -95,7 +97,8 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
         Action<IReadOnlyList<JobInsertResult>>? inserted = null,
         TimeProvider? timeProvider = null,
         ILogger<PeriodicEnqueuer>? logger = null,
-        PeriodicInsertPipeline? pipeline = null)
+        PeriodicInsertPipeline? pipeline = null,
+        KopiTracing? tracing = null)
     {
         ArgumentNullException.ThrowIfNull(driver);
         ArgumentNullException.ThrowIfNull(jobs);
@@ -107,6 +110,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
         _options = options;
         _inserted = inserted;
         _pipeline = pipeline;
+        _tracing = tracing ?? KopiTracing.Default;
         _time = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger<PeriodicEnqueuer>.Instance;
     }
@@ -233,7 +237,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
         async Task<IReadOnlyList<JobInsertResult>> InsertPreparedAsync(IReadOnlyList<JobInsertParams> prepared, CancellationToken ct)
         {
             JobInsertParams[] jobs = [.. prepared.Select((job, i) => AsPeriodic(job, due[i].TickKey))];
-            var results = await _driver.GetExecutor().JobInsertManyAsync(jobs, ct).ConfigureAwait(false);
+            var results = await _tracing.InsertAsync(jobs, traced => _driver.GetExecutor().JobInsertManyAsync(traced, ct)).ConfigureAwait(false);
             inserted = true;
             _inserted?.Invoke(results);
             return results;

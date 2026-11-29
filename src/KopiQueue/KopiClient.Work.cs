@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using KopiQueue.Drivers;
 using KopiQueue.Execution;
@@ -76,6 +77,10 @@ public sealed partial class KopiClient
         {
             return; // insert-only (FR-INS-08)
         }
+
+        // The background loops inherit the current activity: without this, every job and periodic insert would join the
+        // trace that happened to start the client. The caller's own is not affected.
+        Activity.Current = null;
 
         var running = Build(queues);
         try
@@ -316,7 +321,8 @@ public sealed partial class KopiClient
             _options.Services,
             ExecutorOptions(_options),
             _timeProvider,
-            loggers.CreateLogger<JobExecutor>());
+            loggers.CreateLogger<JobExecutor>(),
+            _tracing);
         var notifier = listener is null ? null : new Notifier(listener, timeProvider: _timeProvider, logger: loggers.CreateLogger<Notifier>());
         var periodic = new PeriodicEnqueuer(
             _driver,
@@ -330,11 +336,13 @@ public sealed partial class KopiClient
             },
             _timeProvider,
             loggers.CreateLogger<PeriodicEnqueuer>(),
-            PeriodicPipeline);
+            PeriodicPipeline,
+            _tracing);
         var maintenance = new MaintenanceHost(
             [.. MaintenanceServices(_driver, _options, _serializer, loggers), periodic],
             timeProvider: _timeProvider,
-            logger: loggers.CreateLogger<MaintenanceHost>());
+            logger: loggers.CreateLogger<MaintenanceHost>(),
+            tracing: _tracing);
         var elector = new Elector(
             _driver,
             new ElectorOptions { ClientId = ClientId, ElectInterval = _options.ElectInterval, LeaderTtl = _options.LeaderTtl },

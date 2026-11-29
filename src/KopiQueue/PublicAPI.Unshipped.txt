@@ -863,4 +863,5 @@ KopiQueue.KopiClientOptions.MeterFactory.init -> void
 KopiQueue.KopiQueueDiagnostics
 [KQ0001]KopiQueue.Drivers.DriverCapabilities.DatabaseSystem.get -> string?
 [KQ0001]KopiQueue.Drivers.DriverCapabilities.DatabaseSystem.init -> void
+const KopiQueue.KopiQueueDiagnostics.ActivitySourceName = "KopiQueue" -> string!
 const KopiQueue.KopiQueueDiagnostics.MeterName = "KopiQueue" -> string!

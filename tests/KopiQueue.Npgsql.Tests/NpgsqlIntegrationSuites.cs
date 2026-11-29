@@ -64,3 +64,7 @@ public sealed class NpgsqlEventTests(NpgsqlIntegrationFixture db)
 /// <summary>Metrics (plan task 6.4).</summary>
 public sealed class NpgsqlMetricsTests(NpgsqlIntegrationFixture db)
     : MetricsTests<NpgsqlIntegrationFixture>(db), IClassFixture<NpgsqlIntegrationFixture>;
+
+/// <summary>Tracing (plan task 6.4).</summary>
+public sealed class NpgsqlTracingTests(NpgsqlIntegrationFixture db)
+    : TracingTests<NpgsqlIntegrationFixture>(db), IClassFixture<NpgsqlIntegrationFixture>;
