@@ -1,0 +1,223 @@
+diff --git a/src/KopiQueue/Execution/PauseDiag.cs b/src/KopiQueue/Execution/PauseDiag.cs
+new file mode 100644
+index 0000000..829b78e
+--- /dev/null
++++ b/src/KopiQueue/Execution/PauseDiag.cs
+@@ -0,0 +1,22 @@
++using System.Collections.Concurrent;
++using System.Globalization;
++
++namespace KopiQueue.Execution;
++
++/// <summary>TEMPORARY diagnostics for the pause test that fails on #177. Never merge. Kept in memory until the test ends.</summary>
++internal static class PauseDiag
++{
++    public const string Queue = "pausable";
++
++    private static readonly ConcurrentQueue<(DateTime At, string Who, string What, int Threads, long Pending)> Events = new();
++
++    public static void Clear() => Events.Clear();
++
++    public static void Add(string who, string what) =>
++        Events.Enqueue((DateTime.UtcNow, who, what, ThreadPool.ThreadCount, ThreadPool.PendingWorkItemCount));
++
++    public static string[] Lines() =>
++        [.. Events.Select(e => string.Create(
++            CultureInfo.InvariantCulture,
++            $"{e.At:HH:mm:ss.ffffff}\t{e.Who}\t{e.What}\tthreads={e.Threads}\tpending={e.Pending}"))];
++}
+diff --git a/src/KopiQueue/Execution/Producer.cs b/src/KopiQueue/Execution/Producer.cs
+index 0e6e97c..cec7cd8 100644
+--- a/src/KopiQueue/Execution/Producer.cs
++++ b/src/KopiQueue/Execution/Producer.cs
+@@ -123,6 +123,9 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
+     /// <summary>The queue.</summary>
+     public string Queue => _options.Queue;
+ 
++    /// <summary>TEMPORARY (PauseDiag): who this is, or null when it is not traced.</summary>
++    internal string? DiagClient => Queue == PauseDiag.Queue ? _options.ClientId : null;
++
+     /// <summary>How many jobs are running now.</summary>
+     public int RunningCount => _running.Count;
+ 
+@@ -207,6 +210,11 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
+                 return;
+             }
+ 
++            if (DiagClient is { } diag)
++            {
++                PauseDiag.Add(diag, was ? "RESUMED" : "PAUSED");
++            }
++
+             if (was)
+             {
+                 LogResumed(Queue);
+@@ -365,6 +373,11 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
+             try
+             {
+                 await _wake.WaitAsync(_options.FetchPollInterval, _time, stop).ConfigureAwait(false);
++                if (DiagClient is { } woke)
++                {
++                    PauseDiag.Add(woke, $"fetch-loop woke paused={IsPaused} running={_running.Count}");
++                }
++
+                 if (IsPaused)
+                 {
+                     // Look again after clearing, so a resume in between is not missed.
+@@ -406,9 +419,19 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
+                 _fetch = _fetch with { StartedAt = _time.GetTimestamp() };
+ 
+                 // Not the stop token: cancelling a fetch mid-statement could leave jobs marked running that never start.
++                if (DiagClient is { } before)
++                {
++                    PauseDiag.Add(before, $"fetch START limit={limit} paused={IsPaused}");
++                }
++
+                 var jobs = await _driver.GetExecutor()
+                     .JobGetAvailableAsync(new JobGetAvailableParams { Queue = Queue, Max = limit, ClientId = _options.ClientId }, _hardStop.Token)
+                     .ConfigureAwait(false);
++                if (DiagClient is { } after)
++                {
++                    PauseDiag.Add(after, $"fetch END jobs=[{string.Join(',', jobs.Select(j => j.Id))}] paused={IsPaused}");
++                }
++
+                 _fetch = FetchState.Succeeded;
+                 foreach (var job in jobs)
+                 {
+@@ -431,6 +454,11 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
+ #pragma warning restore CA1031
+             {
+                 _fetch = new FetchState(StartedAt: null, _fetch.Failures + 1, e);
++                if (DiagClient is { } failed)
++                {
++                    PauseDiag.Add(failed, $"fetch FAILED {e.GetType().Name}: {e.Message}");
++                }
++
+                 LogFetchFailed(e, Queue);
+             }
+         }
+diff --git a/src/KopiQueue/Execution/QueueMaintainer.cs b/src/KopiQueue/Execution/QueueMaintainer.cs
+index 9e42f01..85cc22b 100644
+--- a/src/KopiQueue/Execution/QueueMaintainer.cs
++++ b/src/KopiQueue/Execution/QueueMaintainer.cs
+@@ -216,6 +216,14 @@ internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposa
+         }
+     }
+ 
++    private void Diag(string what)
++    {
++        if (_producers.TryGetValue(PauseDiag.Queue, out var producer) && producer.DiagClient is { } client)
++        {
++            PauseDiag.Add(client, what);
++        }
++    }
++
+     private async Task RunAsync(CancellationToken stop)
+     {
+         var nextRefresh = _refreshed ? _time.GetUtcNow() + _options.RefreshInterval : _time.GetUtcNow();
+@@ -225,6 +233,7 @@ internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposa
+             {
+                 var asked = await _read.WaitAsync(_options.PollInterval, _time, stop).ConfigureAwait(false);
+                 _read.Clear();
++                Diag($"poll-loop woke asked={asked}");
+                 if (_time.GetUtcNow() >= nextRefresh)
+                 {
+                     await RefreshAsync(stop).ConfigureAwait(false);
+@@ -249,6 +258,7 @@ internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposa
+             catch (Exception e)
+ #pragma warning restore CA1031
+             {
++                Diag($"poll FAILED {e.GetType().Name}: {e.Message}");
+                 LogRefreshFailed(e);
+             }
+         }
+@@ -268,6 +278,7 @@ internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposa
+         var rows = await _driver.GetExecutor()
+             .QueueListAsync(new QueueListQuery { Max = _names.Length, Names = _names }, cancellationToken)
+             .ConfigureAwait(false);
++        Diag($"pause-read END paused_at={rows.FirstOrDefault(r => r.Name == PauseDiag.Queue)?.PausedAt:HH:mm:ss.ffffff}");
+         ApplyRows(rows, version);
+     }
+ 
+@@ -281,6 +292,7 @@ internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposa
+         }
+ 
+         var executor = _driver.GetExecutor();
++        Diag("cancel-read START");
+         foreach (var chunk in running.Chunk(_driver.Capabilities.MaxRowsPerStatement ?? int.MaxValue))
+         {
+             foreach (var id in await executor.JobListCancelAttemptedAsync(chunk, cancellationToken).ConfigureAwait(false))
+@@ -294,6 +306,8 @@ internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposa
+                 }
+             }
+         }
++
++        Diag("cancel-read END");
+     }
+ 
+     private void ApplyRows(IReadOnlyList<QueueRow> rows, long version)
+diff --git a/tests/KopiQueue.TestInfrastructure/Integration/QueuePauseTests.cs b/tests/KopiQueue.TestInfrastructure/Integration/QueuePauseTests.cs
+index 1402f34..4f1e683 100644
+--- a/tests/KopiQueue.TestInfrastructure/Integration/QueuePauseTests.cs
++++ b/tests/KopiQueue.TestInfrastructure/Integration/QueuePauseTests.cs
+@@ -1,5 +1,6 @@
+ using System.Text.Json.Nodes;
+ using KopiQueue.Drivers;
++using KopiQueue.Execution;
+ using Xunit;
+ 
+ namespace KopiQueue.TestInfrastructure.Integration;
+@@ -60,23 +61,36 @@ public abstract class QueuePauseTests<TFixture>(TFixture db)
+         await using var schema = await db.CreateSchemaAsync(Ct);
+         var driver = schema.Driver;
+         var worker = new PauseWorker();
++        PauseDiag.Clear();
++        PauseDiag.Add("test", "starting clients");
+         var one = await StartedAsync(driver, worker, "one", mode);
+         var two = await StartedAsync(driver, worker, "two", mode);
++        PauseDiag.Add("test", "clients started");
++        var diagAvailable = -1;
++        string[] diagJobs = [];
+         try
+         {
+             var admin = new KopiClient(driver);
+             var slow = await admin.InsertAsync(new PauseArgs("block"), new InsertOptions { Queue = Queue }, Ct);
+             await worker.Started.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+ 
++            PauseDiag.Add("test", "pause START");
+             await admin.QueuePauseAsync(Queue, cancellationToken: Ct);
++            PauseDiag.Add("test", "pause END");
+             await Task.Delay(TimeSpan.FromSeconds(1.5), Ct); // one poll interval, and some
++            PauseDiag.Add("test", "inserts START");
+             for (var i = 0; i < 4; i++)
+             {
+                 await admin.InsertAsync(new PauseArgs("ok"), new InsertOptions { Queue = Queue }, Ct);
+             }
+ 
++            PauseDiag.Add("test", "inserts END");
+             await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
+-            Assert.Equal(4, await schema.CountAsync(j => j.State == JobState.Available, Ct));
++            diagAvailable = await schema.CountAsync(j => j.State == JobState.Available, Ct);
++            PauseDiag.Add("test", $"checked available={diagAvailable}");
++            diagJobs = [.. (await schema.JobsAsync(Ct)).OrderBy(j => j.Id).Select(j =>
++                $"job {j.Id} {j.State} created={j.CreatedAt:HH:mm:ss.ffffff} attempted={j.AttemptedAt:HH:mm:ss.ffffff} by={string.Join(',', j.AttemptedBy)}")];
++            Assert.Equal(4, diagAvailable);
+ 
+             worker.Release.SetResult(); // the job running when the queue paused still finishes
+             await schema.WaitForCountAsync(j => j.State == JobState.Completed, 1, TimeSpan.FromSeconds(15), Ct);
+@@ -88,6 +102,15 @@ public abstract class QueuePauseTests<TFixture>(TFixture db)
+         }
+         finally
+         {
++            if (Environment.GetEnvironmentVariable("KOPI_DIAG_DIR") is { Length: > 0 } diagDir)
++            {
++                Directory.CreateDirectory(diagDir);
++                await File.WriteAllLinesAsync(
++                    Path.Combine(diagDir, $"net{Environment.Version.Major}-{mode}-{Guid.NewGuid():N}.txt"),
++                    [$"available={diagAvailable}", .. diagJobs, .. PauseDiag.Lines()],
++                    CancellationToken.None);
++            }
++
+             worker.Release.TrySetResult();
+             await one.StopAsync(Ct);
+             await two.StopAsync(Ct);
