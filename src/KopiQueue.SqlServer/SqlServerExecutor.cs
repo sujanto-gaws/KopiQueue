@@ -34,6 +34,7 @@ internal sealed class SqlServerStatements
         JobInsertUnique = JobUniqueLock + "\n" + Load("job_insert_unique.sql");
         JobGetById = Load("job_get_by_id.sql");
         JobGetAvailable = Load("job_get_available.sql");
+        JobStart = Load("job_start.sql");
         JobSetStateIfRunningMany = Load("job_set_state_if_running_many.sql");
         JobSchedule = Load("job_schedule.sql");
         JobListStuck = Load("job_list_stuck.sql");
@@ -85,6 +86,8 @@ internal sealed class SqlServerStatements
     public string JobGetById { get; }
 
     public string JobGetAvailable { get; }
+
+    public string JobStart { get; }
 
     public string JobSetStateIfRunningMany { get; }
 
@@ -349,6 +352,24 @@ internal sealed class SqlServerExecutor(
             cancellationToken).ConfigureAwait(false);
         rows.Sort(FetchOrder);
         return rows;
+    }
+
+    public async Task<JobRow?> JobStartAsync(JobStartParams parameters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentException.ThrowIfNullOrEmpty(parameters.ClientId, nameof(parameters));
+        ArgumentOutOfRangeException.ThrowIfLessThan(parameters.MaxAttemptedBy, 1, nameof(parameters));
+
+        var rows = await RowsAsync(
+            statements.JobStart,
+            [
+                Id(parameters.Id),
+                new SqlParameter("@client_id", SqlDbType.NVarChar, -1) { Value = parameters.ClientId },
+                new SqlParameter("@max_attempted_by", SqlDbType.Int) { Value = parameters.MaxAttemptedBy },
+            ],
+            ReadJob,
+            cancellationToken).ConfigureAwait(false);
+        return rows.Count == 0 ? null : rows[0];
     }
 
     public async Task<IReadOnlyList<JobRow>> JobSetStateIfRunningManyAsync(IReadOnlyList<JobSetStateParams> jobs, CancellationToken cancellationToken)

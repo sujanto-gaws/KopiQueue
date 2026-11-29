@@ -32,6 +32,7 @@ internal sealed class NpgsqlStatements
         JobInsertNotify = Load("job_insert_notify.sql");
         JobInsertFast = Load("job_insert_fast.sql").Trim();
         JobGetAvailable = Load("job_get_available.sql");
+        JobStart = Load("job_start.sql");
         JobSetStateIfRunningMany = Load("job_set_state_if_running_many.sql");
         JobSchedule = Load("job_schedule.sql");
         JobListStuck = Load("job_list_stuck.sql");
@@ -67,6 +68,8 @@ internal sealed class NpgsqlStatements
     public string JobInsertNotify { get; }
 
     public string JobGetAvailable { get; }
+
+    public string JobStart { get; }
 
     public string JobSetStateIfRunningMany { get; }
 
@@ -395,6 +398,24 @@ internal sealed class NpgsqlExecutor(NpgsqlStatements statements, NpgsqlDataSour
             cancellationToken).ConfigureAwait(false);
         rows.Sort(FetchOrder);
         return rows;
+    }
+
+    public async Task<JobRow?> JobStartAsync(JobStartParams parameters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentException.ThrowIfNullOrEmpty(parameters.ClientId, nameof(parameters));
+        ArgumentOutOfRangeException.ThrowIfLessThan(parameters.MaxAttemptedBy, 1, nameof(parameters));
+
+        var rows = await RowsAsync(
+            statements.JobStart,
+            [
+                new() { NpgsqlDbType = NpgsqlDbType.Bigint, Value = parameters.Id },
+                new() { NpgsqlDbType = NpgsqlDbType.Text, Value = parameters.ClientId },
+                new() { NpgsqlDbType = NpgsqlDbType.Integer, Value = parameters.MaxAttemptedBy },
+            ],
+            ReadJob,
+            cancellationToken).ConfigureAwait(false);
+        return rows.Count == 0 ? null : rows[0];
     }
 
     public async Task<IReadOnlyList<JobRow>> JobSetStateIfRunningManyAsync(IReadOnlyList<JobSetStateParams> jobs, CancellationToken cancellationToken)

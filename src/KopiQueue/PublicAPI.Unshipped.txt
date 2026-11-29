@@ -865,3 +865,12 @@ KopiQueue.KopiQueueDiagnostics
 [KQ0001]KopiQueue.Drivers.DriverCapabilities.DatabaseSystem.init -> void
 const KopiQueue.KopiQueueDiagnostics.ActivitySourceName = "KopiQueue" -> string!
 const KopiQueue.KopiQueueDiagnostics.MeterName = "KopiQueue" -> string!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobStartAsync(KopiQueue.Drivers.JobStartParams! parameters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KopiQueue.JobRow?>!
+[KQ0001]KopiQueue.Drivers.JobStartParams
+[KQ0001]KopiQueue.Drivers.JobStartParams.ClientId.get -> string!
+[KQ0001]KopiQueue.Drivers.JobStartParams.ClientId.init -> void
+[KQ0001]KopiQueue.Drivers.JobStartParams.Id.get -> long
+[KQ0001]KopiQueue.Drivers.JobStartParams.Id.init -> void
+[KQ0001]KopiQueue.Drivers.JobStartParams.JobStartParams() -> void
+[KQ0001]KopiQueue.Drivers.JobStartParams.MaxAttemptedBy.get -> int
+[KQ0001]KopiQueue.Drivers.JobStartParams.MaxAttemptedBy.init -> void

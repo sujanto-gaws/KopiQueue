@@ -51,6 +51,13 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - **Transactions:** given the caller's `DbTransaction`, they also see its uncommitted jobs.
   - **Failures** throw `KopiAssertionException`, which lists the jobs found.
   - ([#61](https://github.com/sujanto-gaws/KopiQueue/issues/61))
+- Worker test harness (FR-TST-02): `TestWorker` in `KopiQueue.Testing` runs one job through a worker as a client would. That includes insert and worker middleware, the DI scope, JSON, timeout, error handler and retry policy:
+  - **Creating one:** `TestWorker.Create(worker)`, or `TestWorker.Create<TArgs, TWorker>()` to create the worker with DI. Either takes `KopiClientOptions`, or an `IKopiClient` to use its database and settings.
+  - **`WorkAsync(args)`** runs a new job in memory. **`WorkAsync(args, transaction)`** inserts and runs it, and stores its outcome, in the caller's transaction.
+  - **`WorkJobAsync(job)`**, also with a transaction, runs an attempt of an existing job, such as the next one after a failure.
+  - **The result** has the outcome (completed, failed, cancelled, snoozed or interrupted), the job's row after the attempt, and the exception that failed it.
+  - **Drivers:** the new `IKopiExecutor.JobStartAsync` (experimental, `KQ0001`) starts one job by ID. Only the harness uses it.
+  - ([#61](https://github.com/sujanto-gaws/KopiQueue/issues/61))
 - Log events keep their IDs, levels and names from release to release (FR-OBS-02). A test now checks this, and the design (§10) lists the ID ranges. No released ID changed. ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
 
 ### Changed

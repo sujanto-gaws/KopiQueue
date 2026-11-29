@@ -354,15 +354,7 @@ public sealed partial class KopiClient
             },
             timeProvider: _timeProvider,
             logger: loggers.CreateLogger<JobCompleter>());
-        var executor = new JobExecutor(
-            workers,
-            _serializer,
-            completer,
-            _options.Services,
-            ExecutorOptions(_options),
-            _timeProvider,
-            loggers.CreateLogger<JobExecutor>(),
-            _tracing);
+        var executor = CreateExecutor(workers, completer, _options.ErrorHandler);
         var notifier = listener is null ? null : new Notifier(listener, timeProvider: _timeProvider, logger: loggers.CreateLogger<Notifier>());
         var periodic = new PeriodicEnqueuer(
             _driver,
@@ -437,13 +429,29 @@ public sealed partial class KopiClient
     /// The executor's settings. Its <see cref="JobExecutorOptions.SchedulerInterval"/> is the scheduler's own, so a retry
     /// the executor leaves to the scheduler never waits for one that runs less often than it assumes (design §5.7).
     /// </summary>
-    internal static JobExecutorOptions ExecutorOptions(KopiClientOptions options) => new()
+    internal static JobExecutorOptions ExecutorOptions(KopiClientOptions options) => ExecutorOptions(options, options.ErrorHandler);
+
+    /// <summary>
+    /// What runs this client's jobs. The worker test harness (FR-TST-02) runs a job the same way, with a worker, completer
+    /// and error handler of its own.
+    /// </summary>
+    internal JobExecutor CreateExecutor(WorkerRegistry workers, IJobCompleter completer, IJobErrorHandler? errorHandler) => new(
+        workers,
+        _serializer,
+        completer,
+        _options.Services,
+        ExecutorOptions(_options, errorHandler),
+        _timeProvider,
+        (_options.LoggerFactory ?? NullLoggerFactory.Instance).CreateLogger<JobExecutor>(),
+        _tracing);
+
+    private static JobExecutorOptions ExecutorOptions(KopiClientOptions options, IJobErrorHandler? errorHandler) => new()
     {
         JobTimeout = options.JobTimeout,
         RetryPolicy = options.RetryPolicy,
         SchedulerInterval = options.SchedulerInterval,
         Middleware = MiddlewarePipeline.Validate(options.WorkerMiddleware, nameof(KopiClientOptions.WorkerMiddleware)),
-        ErrorHandler = options.ErrorHandler,
+        ErrorHandler = errorHandler,
     };
 
     /// <summary>The leader-only maintenance services (design §5.7), which run while this client leads.</summary>

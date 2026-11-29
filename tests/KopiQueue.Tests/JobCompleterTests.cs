@@ -365,6 +365,9 @@ public sealed class JobCompleterTests
         public Task<IReadOnlyList<JobRow>> JobDeleteManyAsync(JobDeleteManyQuery query, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        public Task<JobRow?> JobStartAsync(JobStartParams parameters, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<JobRow?> JobRetryAsync(long id, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

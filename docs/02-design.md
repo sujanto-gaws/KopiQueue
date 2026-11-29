@@ -1278,6 +1278,7 @@ public interface IKopiExecutor   // typed operations; no SQL leaks to the core
     Task<long> JobInsertFastAsync(IReadOnlyList<JobInsertParams> jobs, CancellationToken ct);   // COPY; no rows read back
     Task<JobRow?> JobGetByIdAsync(long id, CancellationToken ct);
     Task<IReadOnlyList<JobRow>> JobGetAvailableAsync(JobGetAvailableParams p, CancellationToken ct);   // §5.1, SKIP LOCKED
+    Task<JobRow?> JobStartAsync(JobStartParams p, CancellationToken ct);   // one job by ID, for the test harness (§11.1)
     Task<IReadOnlyList<JobRow>> JobSetStateIfRunningManyAsync(IReadOnlyList<JobSetStateParams> jobs, CancellationToken ct);   // §5.3
     // Later: JobFetchAsync, JobSetStateManyAsync, JobScheduleAsync, LeaderAttemptElectAsync,
     // NotifyAsync, ... about 35 operations in total, mirroring the needs of the components above
@@ -1678,6 +1679,28 @@ ExpectedJob.Of<TArgs>(Func<Job<TArgs>, bool>? predicate = null);
 - **Failures** throw `KopiAssertionException`. Its message lists up to 10 of the jobs found, with their args cut at 200 characters.
 - **They need a `KopiClient`** and refuse any other `IKopiClient`. They use its internal `ListJobsAsync` (`JobListAsync` in a caller's transaction) and its serialiser. The public `JobListAsync` still takes no transaction (§6.3). The fake client (FR-TST-03) will need its own way in.
 - **Tests:** `AssertionTests` in `KopiQueue.Tests` covers the rules, the messages, paging and the matching, which is checked against every assignment for up to 3 expected jobs and 3 jobs. The shared suite `AssertionTests` runs on both databases.
+
+**Worker harness (plan task 6.6, FR-TST-02).** `TestWorker` creates a `TestWorker<TArgs>`, which runs one job at a time through a worker:
+
+```csharp
+TestWorker.Create<TArgs, TWorker>(KopiClientOptions? options = null);      // or (IKopiClient client)
+TestWorker.Create<TArgs>(IWorker<TArgs> worker, KopiClientOptions? options = null);   // or (worker, IKopiClient client)
+
+Task<TestWorkResult> WorkAsync(TArgs args, InsertOptions? options = null, CancellationToken ct = default);
+Task<TestWorkResult> WorkAsync(TArgs args, DbTransaction transaction, InsertOptions? options = null, CancellationToken ct = default);
+Task<TestWorkResult> WorkJobAsync(JobRow job, CancellationToken ct = default);
+Task<TestWorkResult> WorkJobAsync(JobRow job, DbTransaction transaction, CancellationToken ct = default);
+```
+
+- **`TArgs` as well as `TWorker`:** like `WorkerRegistry.Add<TArgs, TWorker>`, so no reflection is needed. With a worker instance, the compiler infers `TArgs`.
+- **The real pipeline:** the job goes through `KopiClient.InsertAsync`, with its insert middleware, validation and JSON. `KopiClient.CreateExecutor`, which also builds a started client's executor, then makes the `JobExecutor` that runs it. DI scope, worker middleware, timeout, error handler, retry policy, clock, logging and tracing are therefore the client's. The harness supplies only a registry with the one worker, a completer that stores the outcome at once, and a wrapper that notes the exception before it calls the error handler. Attempts publish no events and are not in the metrics, but the insert is counted.
+- **With a database:** needs a harness created with a client, and always runs in the caller's transaction, so no client can fetch the job first. The harness neither commits nor rolls back, as River documents for its own worker harness. The worker doesn't get the transaction, but may share it if the test passes it in. If a failed attempt's outcome can't be stored, for example because the failure aborted the transaction, the exception holds both errors.
+- **`JobStartAsync`** (driver operation, experimental) starts one job by ID. A fetch can't do this, because it might start another job in the queue. It changes the row as a fetch does, but only if the job is available or scheduled, due or not. Those two states and running are always among a unique job's states (§5.6), so it already holds its unique slot and starting it can't conflict. The harness first makes a retryable job available with `JobRetryAsync`, which does check for a conflict. Clients never call `JobStartAsync`.
+- **Without a database:** the same code runs on an internal `InMemoryDriver`, new for each call. It supports only what the harness needs. Job IDs differ between calls, and unique options never find a duplicate. A harness created with a client also runs this way when no transaction is given.
+- **Stored jobs and further attempts:** `WorkJobAsync` runs a job from its row, such as `TestWorkResult.Job`. With a transaction, only the row's ID and kind are used, and the rest is read again.
+- **Results:** `Outcome` (`Completed`, `Failed`, `Cancelled`, `Snoozed` or `Interrupted`), the row after the attempt, and the exception that failed it. The worker's exceptions don't escape. Outcomes follow the rules of the events (`EventHub.EventKindFor`), plus `Interrupted`.
+- **Cancellation:** until the worker starts, the token ends the call. After that, it acts as a hard stop and gives `Interrupted`. A test can't cancel a running job from outside (§5.8).
+- **Tests:** `TestWorkerTests` in `KopiQueue.Tests`, and a shared suite of the same name on both databases. The shared suite also checks that nine outcomes, including those of a job already asked to cancel, are the same with and without a database. Conformance cases cover `JobStartAsync`.
 
 ## 12. Decision log (ADRs)
 

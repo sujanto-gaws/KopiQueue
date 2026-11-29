@@ -195,7 +195,8 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
         }
     }
 
-    private static JobSetStateParams ToParams(JobCompletion c) => new()
+    /// <summary>What <paramref name="c"/> stores.</summary>
+    internal static JobSetStateParams ToParams(JobCompletion c) => new()
     {
         Id = c.Job.Id,
         State = c.State,

@@ -209,11 +209,12 @@ public static class KopiClientAssertions
         }
     }
 
-    private static KopiClient Concrete(IKopiClient client)
+    /// <summary>The client behind <paramref name="client"/>, whose driver and settings the package uses.</summary>
+    internal static KopiClient Concrete(IKopiClient client)
     {
         ArgumentNullException.ThrowIfNull(client);
         return client as KopiClient
-            ?? throw new ArgumentException($"The assertions need a KopiClient, not a {client.GetType().FullName}: they read jobs with its driver and args serialiser.", nameof(client));
+            ?? throw new ArgumentException($"KopiQueue.Testing needs a KopiClient, not a {client.GetType().FullName}: it uses the client's driver and settings.", nameof(client));
     }
 
     /// <summary>Every job of the kinds, in ID order.</summary>

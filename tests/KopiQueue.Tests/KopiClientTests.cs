@@ -394,6 +394,9 @@ public sealed partial class KopiClientTests
             return Task.FromResult<IReadOnlyList<JobRow>>([]);
         }
 
+        public Task<JobRow?> JobStartAsync(JobStartParams parameters, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<JobRow?> JobRetryAsync(long id, CancellationToken cancellationToken) =>
             Task.FromResult<JobRow?>(null);
 
