@@ -1,1 +1,12 @@
 #nullable enable
+KopiQueue.Testing.ExpectedJob
+KopiQueue.Testing.ExpectedJob.Kind.get -> string!
+KopiQueue.Testing.KopiAssertionException
+KopiQueue.Testing.KopiAssertionException.KopiAssertionException() -> void
+KopiQueue.Testing.KopiAssertionException.KopiAssertionException(string? message) -> void
+KopiQueue.Testing.KopiAssertionException.KopiAssertionException(string? message, System.Exception? innerException) -> void
+KopiQueue.Testing.KopiClientAssertions
+static KopiQueue.Testing.ExpectedJob.Of<TArgs>(System.Func<KopiQueue.Job<TArgs>!, bool>? predicate = null) -> KopiQueue.Testing.ExpectedJob!
+static KopiQueue.Testing.KopiClientAssertions.RequireInsertedAsync<TArgs>(this KopiQueue.IKopiClient! client, System.Func<KopiQueue.Job<TArgs>!, bool>? predicate = null, System.Data.Common.DbTransaction? transaction = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.Job<TArgs>!>!
+static KopiQueue.Testing.KopiClientAssertions.RequireManyInsertedAsync(this KopiQueue.IKopiClient! client, System.Collections.Generic.IEnumerable<KopiQueue.Testing.ExpectedJob!>! expected, System.Data.Common.DbTransaction? transaction = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!>!
+static KopiQueue.Testing.KopiClientAssertions.RequireNotInsertedAsync<TArgs>(this KopiQueue.IKopiClient! client, System.Func<KopiQueue.Job<TArgs>!, bool>? predicate = null, System.Data.Common.DbTransaction? transaction = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!

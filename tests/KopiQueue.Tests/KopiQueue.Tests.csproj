@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\src\KopiQueue\KopiQueue.csproj" />
     <ProjectReference Include="..\..\src\KopiQueue.Hosting\KopiQueue.Hosting.csproj" />
     <ProjectReference Include="..\..\src\KopiQueue.OpenTelemetry\KopiQueue.OpenTelemetry.csproj" />
+    <ProjectReference Include="..\..\src\KopiQueue.Testing\KopiQueue.Testing.csproj" />
   </ItemGroup>
 
   <ItemGroup>

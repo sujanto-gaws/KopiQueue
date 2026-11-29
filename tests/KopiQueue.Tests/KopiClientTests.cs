@@ -380,7 +380,8 @@ public sealed partial class KopiClientTests
         {
             Calls++;
             Lists.Add(query);
-            return Task.FromResult<IReadOnlyList<JobRow>>([.. ListResult.Take(query.Max)]);
+            var after = query.OrderBy == JobListOrderBy.Id ? query.After?.Id : null; // other sorts always give the first page
+            return Task.FromResult<IReadOnlyList<JobRow>>([.. ListResult.Where(j => after is null || j.Id > after).Take(query.Max)]);
         }
 
         public Task<JobDeleteResult?> JobDeleteAsync(long id, CancellationToken cancellationToken) =>
@@ -403,7 +404,7 @@ public sealed partial class KopiClientTests
             throw new NotSupportedException();
     }
 
-    private sealed class FakeTransaction : DbTransaction
+    internal sealed class FakeTransaction : DbTransaction
     {
         public override IsolationLevel IsolationLevel => IsolationLevel.ReadCommitted;
 

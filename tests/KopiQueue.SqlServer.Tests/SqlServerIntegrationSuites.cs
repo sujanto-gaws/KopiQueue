@@ -79,3 +79,7 @@ public sealed class SqlServerMetricsTests(SqlServerIntegrationFixture db)
 /// <summary>Tracing (plan task 6.4).</summary>
 public sealed class SqlServerTracingTests(SqlServerIntegrationFixture db)
     : TracingTests<SqlServerIntegrationFixture>(db), IClassFixture<SqlServerIntegrationFixture>;
+
+/// <summary>The insertion assertions of <c>KopiQueue.Testing</c> (plan task 6.6).</summary>
+public sealed class SqlServerAssertionTests(SqlServerIntegrationFixture db)
+    : AssertionTests<SqlServerIntegrationFixture>(db), IClassFixture<SqlServerIntegrationFixture>;
