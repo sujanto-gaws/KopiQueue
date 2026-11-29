@@ -55,6 +55,7 @@ public sealed class SqlServerDriver : IKopiDriver
         ListenNotify = false,
         BulkCopy = false,
         MaxRowsPerStatement = 1000,
+        DatabaseSystem = "mssql",
     };
 
     private readonly SqlServerMigrationDriver _migrationDriver;

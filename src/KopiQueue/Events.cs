@@ -81,6 +81,10 @@ public sealed class JobStatistics
 
     /// <summary>How long the outcome took to be stored, from the attempt's end to the write's commit.</summary>
     public TimeSpan CompleteDuration { get; }
+
+    /// <summary>How long a fetched job had been due, by the database's clock; zero when it was fetched early.</summary>
+    internal static TimeSpan QueueWait(JobRow job) =>
+        job.AttemptedAt is { } attemptedAt && attemptedAt > job.ScheduledAt ? attemptedAt - job.ScheduledAt : TimeSpan.Zero;
 }
 
 /// <summary>Settings for <see cref="IKopiClient.Subscribe(KopiSubscriptionOptions)"/>.</summary>
@@ -247,10 +251,8 @@ internal sealed class EventHub
         {
             if (row is not null && EventKindFor(completion, row) is { } kind)
             {
-                var job = completion.Job;
-                var wait = job.AttemptedAt is { } attemptedAt && attemptedAt > job.ScheduledAt ? attemptedAt - job.ScheduledAt : TimeSpan.Zero;
                 var store = completion.CompletingTimestamp == 0 ? TimeSpan.Zero : time.GetElapsedTime(completion.CompletingTimestamp);
-                Publish(KopiEvent.ForJob(kind, row, new JobStatistics(wait, completion.Duration, store)));
+                Publish(KopiEvent.ForJob(kind, row, new JobStatistics(JobStatistics.QueueWait(completion.Job), completion.Duration, store)));
             }
         }
     }

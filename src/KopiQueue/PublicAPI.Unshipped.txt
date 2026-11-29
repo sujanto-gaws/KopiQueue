@@ -858,3 +858,9 @@ KopiQueue.KopiSubscriptionOptions.Kinds.get -> System.Collections.Generic.IReadO
 KopiQueue.KopiSubscriptionOptions.Kinds.init -> void
 KopiQueue.KopiSubscriptionOptions.KopiSubscriptionOptions() -> void
 const KopiQueue.KopiSubscriptionOptions.MaxCapacity = 100000 -> int
+KopiQueue.KopiClientOptions.MeterFactory.get -> System.Diagnostics.Metrics.IMeterFactory?
+KopiQueue.KopiClientOptions.MeterFactory.init -> void
+KopiQueue.KopiQueueDiagnostics
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.DatabaseSystem.get -> string?
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.DatabaseSystem.init -> void
+const KopiQueue.KopiQueueDiagnostics.MeterName = "KopiQueue" -> string!

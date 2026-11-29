@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using KopiQueue.Drivers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -53,6 +54,7 @@ internal static class KopiQueueClientFactory
         ErrorHandler = builder.CreateErrorHandler(services),
         Services = services,
         LoggerFactory = services?.GetService<ILoggerFactory>(),
+        MeterFactory = services?.GetService<IMeterFactory>(),
         TimeProvider = services?.GetService<TimeProvider>(),
         ClientId = options.ClientId,
         JobTimeout = options.JobTimeout,

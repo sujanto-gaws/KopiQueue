@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.Metrics;
 using System.Text.Json.Nodes;
 using KopiQueue.Drivers;
 using KopiQueue.Execution;
@@ -412,6 +413,12 @@ public sealed class KopiClientOptions
     public ILoggerFactory? LoggerFactory { get; init; }
 
     /// <summary>
+    /// Creates the meter for the client's metrics (FR-OBS-03; <see cref="KopiQueueDiagnostics.MeterName"/>). Default: one
+    /// meter that the process shares. A hosted client uses the application's, if it has one.
+    /// </summary>
+    public IMeterFactory? MeterFactory { get; init; }
+
+    /// <summary>
     /// This client's name, recorded in each job it fetches (<c>attempted_by</c>) and in the leader lease: at most 127
     /// characters. Default: the machine name, the process ID and a random suffix.
     /// </summary>
@@ -605,6 +612,7 @@ public sealed partial class KopiClient : IKopiClient
     private readonly TimeProvider _timeProvider;
     private readonly KopiClientOptions _options;
     private readonly IJobInsertMiddleware[] _insertMiddleware;
+    private readonly KopiMetrics _metrics;
     private readonly ConcurrentDictionary<Type, IReadOnlySet<string>> _uniqueMembers = new();
 
     /// <summary>Creates a client on <paramref name="driver"/>.</summary>
@@ -625,6 +633,7 @@ public sealed partial class KopiClient : IKopiClient
                 nameof(options), _options.UniqueArgsEncoding, $"{nameof(KopiClientOptions.UniqueArgsEncoding)} is not a defined value.");
         }
 
+        _metrics = new KopiMetrics(_options.MeterFactory, driver.Capabilities.DatabaseSystem);
         ClientId = _options.ClientId ?? DefaultClientId();
         PeriodicJobs = new PeriodicJobBundle();
         if (_options.PeriodicJobs is { Count: > 0 } periodic)
@@ -732,6 +741,7 @@ public sealed partial class KopiClient : IKopiClient
             throw new InvalidOperationException($"The driver returned {results.Count} rows for {inserts.Length} inserts.");
         }
 
+        _metrics.Inserted(results);
         WakeAfterCommit(transaction, results.Where(r => r.Job.State == JobState.Available && !r.UniqueSkippedAsDuplicate).Select(r => r.Job.Queue));
         return [.. results.Select(r => new InsertResult(r.Job, r.UniqueSkippedAsDuplicate))];
     }
@@ -746,6 +756,7 @@ public sealed partial class KopiClient : IKopiClient
         }
 
         var count = await Executor(transaction).JobInsertFastAsync(inserts, cancellationToken).ConfigureAwait(false);
+        _metrics.Inserted(inserts);
         WakeAfterCommit(transaction, inserts.Where(i => i.State == JobState.Available).Select(i => i.Queue));
         return count;
     }
@@ -1171,6 +1182,7 @@ public sealed partial class KopiClient : IKopiClient
         var result = results.Count == 1
             ? results[0]
             : throw new InvalidOperationException($"The driver returned {results.Count} rows for one insert.");
+        _metrics.Inserted(results);
         if (result.Job.State == JobState.Available && !result.UniqueSkippedAsDuplicate)
         {
             WakeAfterCommit(transaction, [result.Job.Queue]);

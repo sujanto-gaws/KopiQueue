@@ -6,7 +6,7 @@ namespace KopiQueue.Tests;
 /// <summary>Event subscriptions (plan task 6.3: FR-OBS-01).</summary>
 public sealed class EventTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 11, 29, 12, 0, 0, TimeSpan.Zero);
+    internal static readonly DateTimeOffset Now = new(2026, 11, 29, 12, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -140,7 +140,7 @@ public sealed class EventTests
         Assert.Throws<ArgumentException>(() => client.Subscribe());
     }
 
-    private static JobRow Row(JobState state = JobState.Running, DateTimeOffset? scheduledAt = null, DateTimeOffset? attemptedAt = null) => new()
+    internal static JobRow Row(JobState state = JobState.Running, DateTimeOffset? scheduledAt = null, DateTimeOffset? attemptedAt = null) => new()
     {
         Id = 7, Kind = "ping", Queue = "default", State = state, Priority = 1, ArgsJson = "{}", MetadataJson = "{}",
         Tags = [], Attempt = 1, MaxAttempts = 25, CreatedAt = Now, ScheduledAt = scheduledAt ?? Now, AttemptedAt = attemptedAt ?? Now,
@@ -148,7 +148,7 @@ public sealed class EventTests
     };
 
     /// <summary>A completion as the executor makes it for <paramref name="outcome"/> (design §5.2).</summary>
-    private static JobCompletion Completion(string outcome, JobState state, JobRow? job = null)
+    internal static JobCompletion Completion(string outcome, JobState state, JobRow? job = null)
     {
         job ??= Row();
         var error = new AttemptError(Now, 1, "boom", null);

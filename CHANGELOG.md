@@ -25,6 +25,13 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - **Delivery never slows the client.** A full subscription drops new events and counts them in `Dropped`.
   - **Lifetime:** a subscription ends when it is disposed or the client stops.
   - ([#58](https://github.com/sujanto-gaws/KopiQueue/issues/58))
+- Metrics (FR-OBS-03):
+  - **The `KopiQueue` meter** (`KopiQueueDiagnostics.MeterName`) counts jobs inserted, started, completed, failed, cancelled, snoozed and discarded, by queue and kind. It also has histograms of job duration, queue latency and completer batch size, and reports active workers and whether this process leads.
+  - **`db.system`** is on every metric: `postgresql` or `mssql`. Drivers set it with the new `DriverCapabilities.DatabaseSystem` (experimental, `KQ0001`).
+  - **Last failures:** `kopi.jobs.failed` counts every failed attempt, and `kopi.jobs.discarded` also counts the last one, so don't add the two together.
+  - **`KopiClientOptions.MeterFactory`** sets where the meter comes from. A hosted client uses the application's `IMeterFactory`; otherwise the process shares one meter.
+  - ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
+- Log events keep their IDs, levels and names from release to release (FR-OBS-02). A test now checks this, and the design (§10) lists the ID ranges. No released ID changed. ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
 
 ## [0.5.0-beta.1] - 2026-11-28
 
