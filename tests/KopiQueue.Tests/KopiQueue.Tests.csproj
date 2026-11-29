@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <Compile Include="..\KopiQueue.TestInfrastructure\MetricsRecorder.cs" Link="MetricsRecorder.cs" />
+    <Compile Include="..\KopiQueue.TestInfrastructure\SpanRecorder.cs" Link="SpanRecorder.cs" />
   </ItemGroup>
 
   <ItemGroup>

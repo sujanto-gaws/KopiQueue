@@ -159,6 +159,9 @@ public sealed class KopiClientLifecycleTests
 
         public int Fetches => Volatile.Read(ref _fetches);
 
+        /// <summary>Whether a fetch ran inside some activity.</summary>
+        public bool FetchedInActivity { get; private set; }
+
         public int ListenerRequests => Volatile.Read(ref _listenerRequests);
 
         public System.Collections.Concurrent.ConcurrentDictionary<string, byte> QueueSet { get; } = new();
@@ -182,6 +185,7 @@ public sealed class KopiClientLifecycleTests
 
         public Task<IReadOnlyList<JobRow>> JobGetAvailableAsync(JobGetAvailableParams parameters, CancellationToken cancellationToken)
         {
+            FetchedInActivity |= System.Diagnostics.Activity.Current is not null;
             Interlocked.Increment(ref _fetches);
             QueueSet.TryAdd(parameters.Queue, 0);
             return Task.FromResult<IReadOnlyList<JobRow>>([]);

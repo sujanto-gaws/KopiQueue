@@ -15,6 +15,16 @@ public static class KopiQueueDiagnostics
     /// <c>dotnet-counters monitor --counters KopiQueue</c>.
     /// </summary>
     public const string MeterName = "KopiQueue";
+
+    /// <summary>
+    /// The name of the activity source with KopiQueue's spans (FR-OBS-04), for example for OpenTelemetry's
+    /// <c>AddSource</c>.
+    /// </summary>
+    public const string ActivitySourceName = "KopiQueue";
+
+    /// <summary>The package version, without the commit that the build appends.</summary>
+    internal static string? Version { get; } =
+        typeof(KopiQueueDiagnostics).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
 }
 
 /// <summary>One client's metrics (FR-OBS-03, design §10). Recording costs next to nothing while nobody collects them.</summary>
@@ -133,7 +143,7 @@ internal sealed class KopiInstruments
 {
     private static readonly Lock PerMeterLock = new();
     private static readonly ConditionalWeakTable<Meter, KopiInstruments> PerMeter = [];
-    private static readonly Lazy<Meter> SharedMeter = new(() => new Meter(KopiQueueDiagnostics.MeterName, Version));
+    private static readonly Lazy<Meter> SharedMeter = new(() => new Meter(KopiQueueDiagnostics.MeterName, KopiQueueDiagnostics.Version));
 
     private readonly Lock _lock = new();
     private ObservedClient[] _clients = [];
@@ -184,14 +194,10 @@ internal sealed class KopiInstruments
 
     public Histogram<int> BatchSize { get; }
 
-    /// <summary>The package version, without the commit that the build appends.</summary>
-    private static string? Version =>
-        typeof(KopiInstruments).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
-
     /// <summary>The instruments of the meter <paramref name="factory"/> creates, or of the meter the process shares.</summary>
     public static KopiInstruments For(IMeterFactory? factory)
     {
-        var meter = factory?.Create(new MeterOptions(KopiQueueDiagnostics.MeterName) { Version = Version }) ?? SharedMeter.Value;
+        var meter = factory?.Create(new MeterOptions(KopiQueueDiagnostics.MeterName) { Version = KopiQueueDiagnostics.Version }) ?? SharedMeter.Value;
         lock (PerMeterLock) // not GetValue, which may create the observable instruments twice
         {
             if (!PerMeter.TryGetValue(meter, out var instruments))

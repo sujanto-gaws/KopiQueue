@@ -613,6 +613,7 @@ public sealed partial class KopiClient : IKopiClient
     private readonly KopiClientOptions _options;
     private readonly IJobInsertMiddleware[] _insertMiddleware;
     private readonly KopiMetrics _metrics;
+    private readonly KopiTracing _tracing;
     private readonly ConcurrentDictionary<Type, IReadOnlySet<string>> _uniqueMembers = new();
 
     /// <summary>Creates a client on <paramref name="driver"/>.</summary>
@@ -634,6 +635,7 @@ public sealed partial class KopiClient : IKopiClient
         }
 
         _metrics = new KopiMetrics(_options.MeterFactory, driver.Capabilities.DatabaseSystem);
+        _tracing = new KopiTracing(driver.Capabilities.DatabaseSystem);
         ClientId = _options.ClientId ?? DefaultClientId();
         PeriodicJobs = new PeriodicJobBundle();
         if (_options.PeriodicJobs is { Count: > 0 } periodic)
@@ -735,7 +737,8 @@ public sealed partial class KopiClient : IKopiClient
 
     private async Task<IReadOnlyList<InsertResult>> InsertManyCoreAsync(JobInsertParams[] inserts, DbTransaction? transaction, CancellationToken cancellationToken)
     {
-        var results = await Executor(transaction).JobInsertManyAsync(inserts, cancellationToken).ConfigureAwait(false);
+        var results = await _tracing
+            .InsertAsync(inserts, jobs => Executor(transaction).JobInsertManyAsync(jobs, cancellationToken)).ConfigureAwait(false);
         if (results.Count != inserts.Length)
         {
             throw new InvalidOperationException($"The driver returned {results.Count} rows for {inserts.Length} inserts.");
@@ -755,7 +758,8 @@ public sealed partial class KopiClient : IKopiClient
                 $"Job {unique} is unique, which the fast insert does not support: it cannot return or skip duplicates. Use InsertManyAsync.");
         }
 
-        var count = await Executor(transaction).JobInsertFastAsync(inserts, cancellationToken).ConfigureAwait(false);
+        var count = await _tracing
+            .InsertAsync(inserts, jobs => Executor(transaction).JobInsertFastAsync(jobs, cancellationToken)).ConfigureAwait(false);
         _metrics.Inserted(inserts);
         WakeAfterCommit(transaction, inserts.Where(i => i.State == JobState.Available).Select(i => i.Queue));
         return count;
@@ -1178,7 +1182,8 @@ public sealed partial class KopiClient : IKopiClient
     private async Task<InsertResult<TArgs>> InsertOneCoreAsync<TArgs>(IKopiExecutor executor, DbTransaction? transaction, TArgs args, JobInsertParams insert, CancellationToken cancellationToken)
         where TArgs : IJobArgs
     {
-        var results = await executor.JobInsertManyAsync([insert], cancellationToken).ConfigureAwait(false);
+        var results = await _tracing
+            .InsertAsync([insert], jobs => executor.JobInsertManyAsync(jobs, cancellationToken)).ConfigureAwait(false);
         var result = results.Count == 1
             ? results[0]
             : throw new InvalidOperationException($"The driver returned {results.Count} rows for one insert.");

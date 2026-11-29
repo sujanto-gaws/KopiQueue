@@ -31,6 +31,13 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - **Last failures:** `kopi.jobs.failed` counts every failed attempt, and `kopi.jobs.discarded` also counts the last one, so don't add the two together.
   - **`KopiClientOptions.MeterFactory`** sets where the meter comes from. A hosted client uses the application's `IMeterFactory`; otherwise the process shares one meter.
   - ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
+- Tracing (FR-OBS-04):
+  - **The `KopiQueue` activity source** (`KopiQueueDiagnostics.ActivitySourceName`) has `kopi.insert`, `kopi.process {kind}` and `kopi.maintenance.{service}` spans. They have `db.system`, and messaging attributes where those apply.
+  - **From insert to execution:** an insert saves its W3C trace context in each job's metadata, as `traceparent` and `tracestate`. Each attempt starts its own trace, with a link to the insert. A job that already has a `traceparent` keeps it. Unique keys don't change.
+  - **Metadata:** when there is a current W3C trace, jobs now have these keys in their metadata even if nobody collects KopiQueue's spans.
+  - **Failed spans** include the exception's message and stack trace.
+  - **Starting the client inside a trace** doesn't make its background work part of that trace.
+  - ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
 - Log events keep their IDs, levels and names from release to release (FR-OBS-02). A test now checks this, and the design (§10) lists the ID ranges. No released ID changed. ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
 
 ## [0.5.0-beta.1] - 2026-11-28

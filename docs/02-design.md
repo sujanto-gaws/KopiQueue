@@ -268,7 +268,7 @@ Design notes:
 - `river_leader` is `UNLOGGED`. Losing its data on a crash is fine because leadership is re-elected, and an unlogged table avoids WAL writes for frequent lease renewals.
 - `errors jsonb[]` holds one element per failed attempt: `{ "at", "attempt", "error", "trace" }`. The size is capped and the trace truncated (NFR-SEC-03).
 - `attempted_by` is capped at the last N client IDs so the row does not grow without bound.
-- `metadata` holds internal keys under reserved names, for example `cancel_attempted_at`, `snoozes` and `traceparent`. User keys are free-form.
+- `metadata` holds internal keys under reserved names, for example `cancel_attempted_at`, `snoozes`, `traceparent` and `tracestate`. User keys are free-form.
 
 #### 4.1.1 The main line, version by version (plan task 1.2)
 
@@ -1555,7 +1555,22 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
   - **Delivery** never waits. Each subscription is a bounded channel (`DropWrite`), and an event that finds it full is dropped and counted.
   - **Lifetime:** subscribing before `StartAsync` sees the first jobs. Disposing the subscription ends it, and so does the client's `StopAsync`, after the last outcomes are written; a client can't start again. Buffered events can still be read after that, and a subscription made after the stop is already complete.
   - Events are for observing work, not for durable business events: those should be jobs.
-- **Tracing:** ActivitySource `KopiQueue`. Spans: `kopi.insert` (client), `kopi.process {kind}` (consumer, linked to the insert span through `metadata.traceparent`), and `kopi.maintenance.{service}`. Attributes follow the OpenTelemetry messaging semantic conventions where they apply (`messaging.system = "kopiqueue"`, `messaging.destination.name = queue`).
+- **Tracing (plan task 6.4, FR-OBS-04):** activity source `KopiQueue` (`KopiQueueDiagnostics.ActivitySourceName`), with the package's version. Every span also has `db.system`, as the metrics do. The others follow the OpenTelemetry messaging conventions where they apply, and are set when the span starts, so samplers see them, except those marked *(end)*.
+
+| Span | Kind | Attributes |
+|------|------|------------|
+| `kopi.insert` | Client | `messaging.system` (`kopiqueue`), `messaging.operation.name` (`insert`), `messaging.operation.type` (`send`); `messaging.destination.name` (the queue) and `kopi.job.kind` when all the jobs share them; `messaging.batch.message_count` for more than one job; `messaging.message.id` when one row is returned *(end)* |
+| `kopi.process {kind}` | Consumer | `messaging.system`, `messaging.operation.name` and `messaging.operation.type` (both `process`), `messaging.destination.name`, `messaging.message.id`, `kopi.job.kind`, `kopi.job.attempt`; `kopi.job.outcome` *(end)* |
+| `kopi.maintenance.{service}` | Internal | `kopi.maintenance.service`; `kopi.maintenance.handled`, the rows the batch handled *(end)* |
+
+  - **The insert span** covers the insert statement, on every insert path and for periodic jobs. It is inside the insert middleware, so a middleware's own span is its parent and never takes its place as the job's link. A job that fails validation has no span.
+  - **Trace context** goes into each job's metadata as W3C `traceparent`, with `tracestate` when there is one. It is the insert span's, or the caller's when the insert span isn't recorded. It is added last, so it changes neither unique keys nor tick keys. A job that already has a `traceparent`, from its options or from middleware, keeps it and its `tracestate`. Without a W3C trace, the metadata is unchanged. Baggage is not saved.
+  - **The process span** covers one attempt, the error handler and handing the outcome to the completer included. It starts a new trace and *links* to the insert, because a job can run long after its insert and more than once. A missing or invalid `traceparent` means no link. Spans that a worker or its middleware starts are its children.
+  - **`kopi.job.outcome`** is how the attempt ended for the executor: `completed`, `failed`, `cancelled`, `snoozed` or `interrupted`. The metrics and events report what was stored, which can differ, for example when the job is cancelled from outside as it ends.
+  - **Errors:** a failed attempt, insert or maintenance batch has the status `Error`, `error.type` and an `exception` event. Their text includes the exception's message and stack trace. Cancels, snoozes and interrupted attempts are not errors, and neither is a maintenance batch that stopping ends.
+  - **Maintenance** has a span for each batch, the empty ones included, but only on the leader. A periodic insert's span is inside its batch's span. A sampler can drop them by name.
+  - **The trace that starts the client ends there.** Background loops inherit the current activity, so `StartAsync` clears it for them; otherwise every job and periodic insert would join that trace. The caller's own current activity doesn't change.
+  - **Without a listener** there are no spans, but the caller's trace context is still saved.
 
 ## 11. Testing design (library internals)
 

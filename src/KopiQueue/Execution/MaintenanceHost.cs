@@ -54,6 +54,7 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
     private readonly MaintenanceHostOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
+    private readonly KopiTracing _tracing;
     private readonly SemaphoreSlim _transition = new(1, 1);
     private CancellationTokenSource? _stop;
     private Task[] _loops = [];
@@ -62,7 +63,8 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
         IReadOnlyList<IMaintenanceService> services,
         MaintenanceHostOptions? options = null,
         TimeProvider? timeProvider = null,
-        ILogger<MaintenanceHost>? logger = null)
+        ILogger<MaintenanceHost>? logger = null,
+        KopiTracing? tracing = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         foreach (var service in services)
@@ -76,6 +78,7 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
         _options = options ?? new MaintenanceHostOptions();
         _time = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger<MaintenanceHost>.Instance;
+        _tracing = tracing ?? KopiTracing.Default;
     }
 
     /// <summary>Whether the services are running, that is, whether this client leads.</summary>
@@ -153,7 +156,7 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
             TimeSpan wait;
             try
             {
-                var handled = await service.RunBatchAsync(stop).ConfigureAwait(false);
+                var handled = await RunBatchAsync(service, stop).ConfigureAwait(false);
                 if (handled > 0)
                 {
                     LogBatch(service.Name, handled);
@@ -187,6 +190,23 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
             {
                 return;
             }
+        }
+    }
+
+    /// <summary>Runs one batch in a span of its own, which ends before the loop waits.</summary>
+    private async Task<int> RunBatchAsync(IMaintenanceService service, CancellationToken stop)
+    {
+        using var span = _tracing.StartMaintenance(service.Name);
+        try
+        {
+            var handled = await service.RunBatchAsync(stop).ConfigureAwait(false);
+            span?.SetTag("kopi.maintenance.handled", handled);
+            return handled;
+        }
+        catch (Exception e) when (!stop.IsCancellationRequested)
+        {
+            KopiTracing.Fail(span, e);
+            throw;
         }
     }
 

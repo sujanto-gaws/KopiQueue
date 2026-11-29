@@ -69,6 +69,7 @@ internal sealed partial class JobExecutor
     private readonly TimeProvider _time;
     private readonly IRetryPolicy _retryPolicy;
     private readonly ILogger _logger;
+    private readonly KopiTracing _tracing;
 
     public JobExecutor(
         WorkerRegistry workers,
@@ -77,7 +78,8 @@ internal sealed partial class JobExecutor
         IServiceProvider? services = null,
         JobExecutorOptions? options = null,
         TimeProvider? timeProvider = null,
-        ILogger<JobExecutor>? logger = null)
+        ILogger<JobExecutor>? logger = null,
+        KopiTracing? tracing = null)
     {
         ArgumentNullException.ThrowIfNull(workers);
         ArgumentNullException.ThrowIfNull(serializer);
@@ -96,6 +98,7 @@ internal sealed partial class JobExecutor
         _time = timeProvider ?? TimeProvider.System;
         _retryPolicy = _options.RetryPolicy ?? DefaultRetryPolicy.Instance;
         _logger = (ILogger?)logger ?? NullLogger.Instance;
+        _tracing = tracing ?? KopiTracing.Default;
     }
 
     private enum OutcomeKind
@@ -123,6 +126,7 @@ internal sealed partial class JobExecutor
     public async Task ExecuteAsync(JobRow job, CancellationToken hardStop, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(job);
+        using var span = _tracing.StartProcess(job);
         var startedAt = _time.GetUtcNow();
         var started = _time.GetTimestamp();
         var outcome = await RunAsync(job, startedAt, hardStop, cancel).ConfigureAwait(false);
@@ -132,8 +136,30 @@ internal sealed partial class JobExecutor
             outcome = await HandleErrorAsync(handler, job, outcome, hardStop).ConfigureAwait(false);
         }
 
+        if (span is not null)
+        {
+            Describe(span, outcome);
+        }
+
         var completion = Classify(job, outcome, duration) with { CompletingTimestamp = _time.GetTimestamp() };
         await _completer.CompleteAsync(completion, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>Puts the attempt's outcome on its span. Only a failure is an error: a cancel or a snooze is asked for.</summary>
+    private static void Describe(System.Diagnostics.Activity span, Outcome outcome)
+    {
+        span.SetTag("kopi.job.outcome", outcome.Kind switch
+        {
+            OutcomeKind.Completed => "completed",
+            OutcomeKind.Interrupted => "interrupted",
+            OutcomeKind.Failed => "failed",
+            OutcomeKind.Cancelled => "cancelled",
+            _ => "snoozed",
+        });
+        if (outcome is { Kind: OutcomeKind.Failed, Exception: { } exception })
+        {
+            KopiTracing.Fail(span, exception);
+        }
     }
 
     private static AttemptError Error(JobRow job, DateTimeOffset startedAt, Exception exception) =>
