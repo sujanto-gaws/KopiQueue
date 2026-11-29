@@ -99,6 +99,7 @@ public sealed partial class KopiClient
             throw;
         }
 
+        running.Observation = _metrics.Observe(() => running.Elector.IsLeader, () => running.Producers.Select(p => (p.Queue, p.RunningCount)));
         lock (_lifecycle)
         {
             _running = running;
@@ -144,6 +145,7 @@ public sealed partial class KopiClient
 
     private async Task StopCoreAsync(Running running, CancellationToken cancellationToken)
     {
+        using var observation = running.Observation; // the active workers and leadership are reported until it has stopped
         if (running.Logger.IsEnabled(LogLevel.Information))
         {
             var count = running.Producers.Sum(p => p.RunningCount);
@@ -300,7 +302,11 @@ public sealed partial class KopiClient
                 _ => CompleterKind.Batch,
             },
             _driver,
-            onCompleted: completed => Events.PublishCompleted(completed, _timeProvider),
+            onCompleted: completed =>
+            {
+                Events.PublishCompleted(completed, _timeProvider); // first: it cannot throw, but a metrics listener can
+                _metrics.Completed(completed);
+            },
             timeProvider: _timeProvider,
             logger: loggers.CreateLogger<JobCompleter>());
         var executor = new JobExecutor(
@@ -317,7 +323,11 @@ public sealed partial class KopiClient
             PeriodicJobs,
             Prepare,
             new PeriodicEnqueuerOptions { CatchUpWindow = _options.LeaderTtl + _options.ElectInterval },
-            inserted => LocalWaker.Wake(inserted.Where(i => i.State == JobState.Available).Select(i => i.Queue)),
+            results =>
+            {
+                _metrics.Inserted(results);
+                LocalWaker.Wake(results.Where(r => r.Job.State == JobState.Available && !r.UniqueSkippedAsDuplicate).Select(r => r.Job.Queue));
+            },
             _timeProvider,
             loggers.CreateLogger<PeriodicEnqueuer>(),
             PeriodicPipeline);
@@ -347,7 +357,11 @@ public sealed partial class KopiClient
                     HardStopGrace = _options.HardStopGrace,
                     PauseChanged = (queue, paused) => Events.Publish(KopiEvent.ForQueue(paused ? KopiEventKind.QueuePaused : KopiEventKind.QueueResumed, queue)),
                 },
-                (job, hardStop, cancel) => executor.ExecuteAsync(job, hardStop, cancel),
+                (job, hardStop, cancel) =>
+                {
+                    _metrics.Started(job);
+                    return executor.ExecuteAsync(job, hardStop, cancel);
+                },
                 notifier,
                 LocalWaker,
                 _timeProvider,
@@ -460,6 +474,9 @@ public sealed partial class KopiClient
         public Notifier? Notifier { get; } = notifier;
 
         public ILogger Logger { get; } = logger;
+
+        /// <summary>Reports this client to the observable metrics until disposed; set once it has started.</summary>
+        public IDisposable? Observation { get; set; }
 
         public async ValueTask DisposeAsync()
         {

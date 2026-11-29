@@ -275,7 +275,7 @@ public sealed partial class KopiClientTests
 
         public int FastCalls { get; private set; }
 
-        public DriverCapabilities Capabilities { get; } = new() { ListenNotify = false, BulkCopy = false };
+        public DriverCapabilities Capabilities { get; init; } = new() { ListenNotify = false, BulkCopy = false };
 
         public IKopiExecutor GetExecutor() => this;
 

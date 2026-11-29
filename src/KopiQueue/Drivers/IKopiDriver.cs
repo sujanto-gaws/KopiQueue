@@ -319,6 +319,12 @@ public sealed class DriverCapabilities
     /// 2,000-row lock-escalation cap (spike 0.9).
     /// </summary>
     public int? MaxRowsPerStatement { get; init; }
+
+    /// <summary>
+    /// The database's name in telemetry (FR-OBS-03, FR-OBS-04): OpenTelemetry's value for <c>db.system</c>, such as
+    /// <c>postgresql</c> or <c>mssql</c>. <c>null</c> leaves the attribute out.
+    /// </summary>
+    public string? DatabaseSystem { get; init; }
 }
 
 /// <summary>One outcome for <see cref="IKopiExecutor.JobSetStateIfRunningManyAsync"/>; a <c>null</c> field leaves its column as it is.</summary>

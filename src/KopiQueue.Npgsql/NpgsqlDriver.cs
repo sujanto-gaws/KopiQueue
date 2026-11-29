@@ -56,6 +56,7 @@ public sealed class NpgsqlDriver : IKopiDriver
         ListenNotify = true,
         BulkCopy = true,
         MaxRowsPerStatement = null,
+        DatabaseSystem = "postgresql",
     };
 
     private readonly NpgsqlDataSource _dataSource;

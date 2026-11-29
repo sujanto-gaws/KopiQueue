@@ -71,3 +71,7 @@ public sealed class SqlServerErrorHandlerTests(SqlServerIntegrationFixture db)
 /// <summary>Event subscriptions (plan task 6.3).</summary>
 public sealed class SqlServerEventTests(SqlServerIntegrationFixture db)
     : EventTests<SqlServerIntegrationFixture>(db), IClassFixture<SqlServerIntegrationFixture>;
+
+/// <summary>Metrics (plan task 6.4).</summary>
+public sealed class SqlServerMetricsTests(SqlServerIntegrationFixture db)
+    : MetricsTests<SqlServerIntegrationFixture>(db), IClassFixture<SqlServerIntegrationFixture>;

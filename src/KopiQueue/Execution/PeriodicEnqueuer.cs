@@ -70,7 +70,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
     private readonly IKopiDriver _driver;
     private readonly PeriodicJobBundle _jobs;
     private readonly Func<InsertRequest, DateTimeOffset, JobInsertParams> _prepare;
-    private readonly Action<IReadOnlyList<JobInsertParams>>? _inserted;
+    private readonly Action<IReadOnlyList<JobInsertResult>>? _inserted;
     private readonly PeriodicInsertPipeline? _pipeline;
     private readonly PeriodicEnqueuerOptions _options;
     private readonly TimeProvider _time;
@@ -83,7 +83,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
     /// <param name="jobs">The client's periodic jobs.</param>
     /// <param name="prepare">The client's insert validation: a request and the current time to the driver's parameters.</param>
     /// <param name="options">The settings.</param>
-    /// <param name="inserted">Called after each insert, to wake this client's producers.</param>
+    /// <param name="inserted">Called with the results of each insert, to wake this client's producers and count the jobs.</param>
     /// <param name="timeProvider">The clock.</param>
     /// <param name="logger">Logs skipped ticks.</param>
     /// <param name="pipeline">The client's insert middleware, or <c>null</c> when it has none.</param>
@@ -92,7 +92,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
         PeriodicJobBundle jobs,
         Func<InsertRequest, DateTimeOffset, JobInsertParams> prepare,
         PeriodicEnqueuerOptions options,
-        Action<IReadOnlyList<JobInsertParams>>? inserted = null,
+        Action<IReadOnlyList<JobInsertResult>>? inserted = null,
         TimeProvider? timeProvider = null,
         ILogger<PeriodicEnqueuer>? logger = null,
         PeriodicInsertPipeline? pipeline = null)
@@ -235,7 +235,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
             JobInsertParams[] jobs = [.. prepared.Select((job, i) => AsPeriodic(job, due[i].TickKey))];
             var results = await _driver.GetExecutor().JobInsertManyAsync(jobs, ct).ConfigureAwait(false);
             inserted = true;
-            _inserted?.Invoke(jobs);
+            _inserted?.Invoke(results);
             return results;
         }
 

@@ -1283,7 +1283,7 @@ public interface IKopiExecutor   // typed operations; no SQL leaks to the core
     // NotifyAsync, ... about 35 operations in total, mirroring the needs of the components above
 }
 
-public sealed class DriverCapabilities { bool ListenNotify; bool BulkCopy; int? MaxRowsPerStatement; }
+public sealed class DriverCapabilities { bool ListenNotify; bool BulkCopy; int? MaxRowsPerStatement; string? DatabaseSystem; }
 public sealed record JobInsertResult(JobRow Job, bool UniqueSkippedAsDuplicate);
 ```
 
@@ -1504,18 +1504,43 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
 
 ## 10. Observability
 
-- **Logging:** `[LoggerMessage]` source-generated logs. Event ID ranges: 1000–1999 for the client, 2000–2999 for producers and executors, 3000–3999 for maintenance, 4000–4999 for migrations.
-- **Metrics:** Meter `KopiQueue`.
+- **Logging (FR-OBS-02):** every log is a `[LoggerMessage]` source-generated one, with its own event ID. A unit test (`LogEventTests`) pins each event's ID, level and name. New events are added to its list; a released ID or name is never changed or reused.
+
+| Event IDs | Source |
+|-----------|--------|
+| 1000–1099 | Client start and stop |
+| 1100–1199 | Notifier |
+| 2000–2099 | Producers |
+| 2100–2199 | Job executor |
+| 2200–2299 | Completers |
+| 2300–2399 | Elector |
+| 2400–2499 | Maintenance host |
+| 2500–2599 | Queue maintainer |
+| 2600–2699 | Rescuer |
+| 2700–2799 | Periodic enqueuer |
+| 4000–4999 | Migrations |
+
+- **Metrics (plan task 6.4, FR-OBS-03):** meter `KopiQueue` (`KopiQueueDiagnostics.MeterName`), with the package's version. Every instrument also has a `db.system` tag, from the driver's `DriverCapabilities.DatabaseSystem`: `postgresql` or `mssql`. A driver that doesn't set it has no such tag.
 
 | Instrument | Type | Tags |
 |------------|------|------|
 | `kopi.jobs.inserted` | Counter | queue, kind |
+| `kopi.jobs.started` | Counter | queue, kind |
 | `kopi.jobs.completed` / `.failed` / `.cancelled` / `.snoozed` / `.discarded` | Counter | queue, kind |
 | `kopi.job.duration` | Histogram (s) | queue, kind, outcome |
 | `kopi.job.queue_latency` | Histogram (s) | queue, kind |
-| `kopi.workers.active` | UpDownCounter | queue |
+| `kopi.workers.active` | ObservableUpDownCounter | queue |
 | `kopi.completer.batch_size` | Histogram | |
 | `kopi.leader.is_leader` | ObservableGauge | |
+
+  - **Inserts** are counted when the statement succeeds, for every insert path and for periodic jobs. Duplicates aren't counted. An insert in a caller's transaction counts even if the caller then rolls back, because KopiQueue doesn't see every transaction end.
+  - **Outcomes** are counted once stored, by the same rules as the events below. So a job cancelled from outside while it ran counts as cancelled, and interrupted attempts, or jobs that were no longer running, count as nothing. A job cancelled before an attempt runs, or discarded by the rescuer, isn't counted either.
+  - **`.failed` counts every failed attempt.** If it was the last one, `.discarded` counts it too, so don't add the two together. `outcome` is `completed`, `failed`, `cancelled` or `snoozed`.
+  - **`kopi.job.duration`** is the event's `RunDuration`. **`kopi.job.queue_latency`** is its `QueueWaitDuration`, recorded when the attempt starts, so retries and snoozes are measured from when they were due.
+  - **Histogram buckets** are suggested by the instruments: 5 ms to 1 hour for the two times, because OpenTelemetry's defaults are for milliseconds, and 1 to 2,000 for the batch size. A view can replace them.
+  - **`kopi.completer.batch_size`** is the number of outcomes in one write, including those that changed nothing.
+  - **The two observable instruments** cover clients that are working, until they have stopped. Clients that share a meter are combined by database: their active workers are added up for each queue, and `is_leader` is 1 if any of them leads.
+  - **The meter** comes from `KopiClientOptions.MeterFactory`, or is one that the process shares. A hosted client uses the application's `IMeterFactory`.
 
 - **Events (plan task 6.3, FR-OBS-01):** `IKopiClient.Subscribe(params KopiEventKind[])`, or `Subscribe(KopiSubscriptionOptions)` for a capacity other than 100, returns a `KopiEventSubscription`: a `ChannelReader<KopiEvent>`, the `Kinds` it delivers and a `Dropped` count. The kinds are River's documented ones, `JobCompleted`, `JobFailed`, `JobCancelled`, `JobSnoozed`, `QueuePaused` and `QueueResumed`, and at least one must be named, so a new kind never surprises a subscriber.
   - **Job events** come from the completer's report (§3.6), so only after the write commits (NFR-REL-03), and only for jobs this client works. `KopiEvent.Job` is the row as stored, and the kind follows it:

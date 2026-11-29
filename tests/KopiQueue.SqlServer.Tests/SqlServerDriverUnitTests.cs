@@ -142,6 +142,7 @@ public sealed partial class SqlServerDriverUnitTests
         IKopiDriver driver = new SqlServerDriver("Server=unused");
 
         Assert.Equal((false, false, 1000), (driver.Capabilities.ListenNotify, driver.Capabilities.BulkCopy, driver.Capabilities.MaxRowsPerStatement));
+        Assert.Equal("mssql", driver.Capabilities.DatabaseSystem);
         Assert.Null(driver.CreateListener());
     }
 

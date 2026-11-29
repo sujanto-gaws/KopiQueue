@@ -19,6 +19,7 @@ public sealed class NpgsqlDriverTests(PostgresFixture db) : IClassFixture<Postgr
         Assert.True(driver.Capabilities.ListenNotify);
         Assert.True(driver.Capabilities.BulkCopy);
         Assert.Null(driver.Capabilities.MaxRowsPerStatement);
+        Assert.Equal("postgresql", driver.Capabilities.DatabaseSystem);
     }
 
     [Fact]
