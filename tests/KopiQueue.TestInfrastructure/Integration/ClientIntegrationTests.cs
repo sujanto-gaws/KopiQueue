@@ -147,10 +147,12 @@ public abstract class ClientIntegrationTests<TFixture>(TFixture db)
         var driver = schema.Driver;
         var id = (await new KopiClient(driver).InsertAsync(new NewKindArgs(), new InsertOptions { Queue = "it" }, Ct)).Job.Id;
 
-        // The old version has no worker for the new kind: it fetches the job once (poll-only, long poll) and fails it.
+        // The old version has no worker for the new kind: it fetches the job once (poll-only, long poll) and fails it. Its
+        // second slot matters: one job would fill a single slot, so the client would fetch again at once, and if that
+        // fetch were slow the retry could be due by then.
         var old = new KopiClient(driver, new KopiClientOptions
         {
-            Queues = new Dictionary<string, QueueOptions> { ["it"] = new() { MaxWorkers = 1 } },
+            Queues = new Dictionary<string, QueueOptions> { ["it"] = new() { MaxWorkers = 2 } },
             Workers = new WorkerRegistry().Add(new ScriptedWorker()),
             NotificationMode = NotificationMode.PollOnly,
             FetchPollInterval = TimeSpan.FromMinutes(5),
