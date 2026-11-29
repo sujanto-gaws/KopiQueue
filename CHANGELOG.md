@@ -18,6 +18,13 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - **Not called** for completed jobs, `JobControl` cancels and snoozes, external cancels or interrupted attempts.
   - **Registration:** `KopiClientOptions.ErrorHandler`, or `UseErrorHandler` on the builder, as an instance or as a type created from the application's services.
   - ([#57](https://github.com/sujanto-gaws/KopiQueue/issues/57))
+- Event subscriptions (FR-OBS-01):
+  - **`IKopiClient.Subscribe(params KopiEventKind[])`**, or `Subscribe(KopiSubscriptionOptions)` to set the capacity (default 100). It returns a `KopiEventSubscription` with a `ChannelReader<KopiEvent>`.
+  - **Kinds:** `JobCompleted`, `JobFailed` (retry or discard; the row's state says which), `JobCancelled`, `JobSnoozed`, `QueuePaused` and `QueueResumed`.
+  - **Job events** are published after the outcome is stored, with the stored row and `JobStats`: queue wait, run and complete durations. They cover only the jobs this client works.
+  - **Delivery never slows the client.** A full subscription drops new events and counts them in `Dropped`.
+  - **Lifetime:** a subscription ends when it is disposed or the client stops.
+  - ([#58](https://github.com/sujanto-gaws/KopiQueue/issues/58))
 
 ## [0.5.0-beta.1] - 2026-11-28
 

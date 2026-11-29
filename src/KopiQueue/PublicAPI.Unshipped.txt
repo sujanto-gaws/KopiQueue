@@ -825,3 +825,35 @@ KopiQueue.KopiClientOptions.ErrorHandler.get -> KopiQueue.IJobErrorHandler?
 KopiQueue.KopiClientOptions.ErrorHandler.init -> void
 KopiQueue.KopiQueueBuilder.UseErrorHandler(KopiQueue.IJobErrorHandler! handler) -> KopiQueue.KopiQueueBuilder!
 KopiQueue.KopiQueueBuilder.UseErrorHandler<THandler>() -> KopiQueue.KopiQueueBuilder!
+KopiQueue.IKopiClient.Subscribe(KopiQueue.KopiSubscriptionOptions! options) -> KopiQueue.KopiEventSubscription!
+KopiQueue.IKopiClient.Subscribe(params KopiQueue.KopiEventKind[]! kinds) -> KopiQueue.KopiEventSubscription!
+KopiQueue.JobStatistics
+KopiQueue.JobStatistics.CompleteDuration.get -> System.TimeSpan
+KopiQueue.JobStatistics.QueueWaitDuration.get -> System.TimeSpan
+KopiQueue.JobStatistics.RunDuration.get -> System.TimeSpan
+KopiQueue.KopiClient.Subscribe(KopiQueue.KopiSubscriptionOptions! options) -> KopiQueue.KopiEventSubscription!
+KopiQueue.KopiClient.Subscribe(params KopiQueue.KopiEventKind[]! kinds) -> KopiQueue.KopiEventSubscription!
+KopiQueue.KopiEvent
+KopiQueue.KopiEvent.Job.get -> KopiQueue.JobRow?
+KopiQueue.KopiEvent.JobStats.get -> KopiQueue.JobStatistics?
+KopiQueue.KopiEvent.Kind.get -> KopiQueue.KopiEventKind
+KopiQueue.KopiEvent.Queue.get -> string!
+KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.JobCancelled = 2 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.JobCompleted = 0 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.JobFailed = 1 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.JobSnoozed = 3 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.QueuePaused = 4 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.QueueResumed = 5 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventSubscription
+KopiQueue.KopiEventSubscription.Dispose() -> void
+KopiQueue.KopiEventSubscription.Dropped.get -> long
+KopiQueue.KopiEventSubscription.Kinds.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.KopiEventKind>!
+KopiQueue.KopiEventSubscription.Reader.get -> System.Threading.Channels.ChannelReader<KopiQueue.KopiEvent!>!
+KopiQueue.KopiSubscriptionOptions
+KopiQueue.KopiSubscriptionOptions.Capacity.get -> int
+KopiQueue.KopiSubscriptionOptions.Capacity.init -> void
+KopiQueue.KopiSubscriptionOptions.Kinds.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.KopiEventKind>!
+KopiQueue.KopiSubscriptionOptions.Kinds.init -> void
+KopiQueue.KopiSubscriptionOptions.KopiSubscriptionOptions() -> void
+const KopiQueue.KopiSubscriptionOptions.MaxCapacity = 100000 -> int

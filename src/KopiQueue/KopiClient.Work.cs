@@ -181,8 +181,9 @@ public sealed partial class KopiClient
             await running.Elector.StopAsync(resign.Token).ConfigureAwait(false);
         }
 
-        // 6. Close the notifier.
+        // 6. Close the notifier, then end the event subscriptions: every stored outcome has been published.
         await running.DisposeAsync().ConfigureAwait(false);
+        Events.Close();
         LogStopped(running.Logger, ClientId);
     }
 
@@ -299,6 +300,7 @@ public sealed partial class KopiClient
                 _ => CompleterKind.Batch,
             },
             _driver,
+            onCompleted: completed => Events.PublishCompleted(completed, _timeProvider),
             timeProvider: _timeProvider,
             logger: loggers.CreateLogger<JobCompleter>());
         var executor = new JobExecutor(
@@ -342,6 +344,7 @@ public sealed partial class KopiClient
                     FetchCooldown = _options.FetchCooldown,
                     FetchPollInterval = _options.FetchPollInterval,
                     HardStopGrace = _options.HardStopGrace,
+                    PauseChanged = (queue, paused) => Events.Publish(KopiEvent.ForQueue(paused ? KopiEventKind.QueuePaused : KopiEventKind.QueueResumed, queue)),
                 },
                 (job, hardStop, cancel) => executor.ExecuteAsync(job, hardStop, cancel),
                 notifier,

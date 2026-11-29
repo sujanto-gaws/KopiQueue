@@ -303,6 +303,21 @@ public interface IKopiClient
     /// <exception cref="KopiQueueNotFoundException">The queue does not exist.</exception>
     /// <exception cref="ArgumentException"><paramref name="transaction"/> belongs to another database client.</exception>
     Task<QueueRow> QueueUpdateAsync(string name, JsonObject metadata, DbTransaction transaction, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Subscribes to this client's events of <paramref name="kinds"/> (FR-OBS-01), with room for 100 events; see
+    /// <see cref="KopiEventSubscription"/>.
+    /// </summary>
+    /// <param name="kinds">The kinds of event to deliver; at least one.</param>
+    /// <returns>The subscription. Dispose it when done.</returns>
+    /// <exception cref="ArgumentException"><paramref name="kinds"/> is empty.</exception>
+    KopiEventSubscription Subscribe(params KopiEventKind[] kinds);
+
+    /// <summary>Subscribes to this client's events as <paramref name="options"/> say (FR-OBS-01); see <see cref="KopiEventSubscription"/>.</summary>
+    /// <param name="options">The kinds of event and the buffer's capacity.</param>
+    /// <returns>The subscription. Dispose it when done.</returns>
+    /// <exception cref="ArgumentException">No kinds are given, or the capacity is out of range.</exception>
+    KopiEventSubscription Subscribe(KopiSubscriptionOptions options);
 }
 #pragma warning restore RS0026
 
@@ -632,6 +647,19 @@ public sealed partial class KopiClient : IKopiClient
     /// Inserts in a caller's transaction wake them only when a commit hook reports the commit (<see cref="TransactionWakes"/>).
     /// </summary>
     internal LocalWaker LocalWaker { get; } = new();
+
+    /// <summary>The subscriptions to this client's events (FR-OBS-01).</summary>
+    internal EventHub Events { get; } = new();
+
+    /// <inheritdoc />
+    public KopiEventSubscription Subscribe(params KopiEventKind[] kinds)
+    {
+        ArgumentNullException.ThrowIfNull(kinds);
+        return Events.Subscribe(new KopiSubscriptionOptions { Kinds = kinds });
+    }
+
+    /// <inheritdoc />
+    public KopiEventSubscription Subscribe(KopiSubscriptionOptions options) => Events.Subscribe(options);
 
     /// <summary>The client's options, as given (for tests of how they are mapped).</summary>
     internal KopiClientOptions Options => _options;
