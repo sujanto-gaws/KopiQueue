@@ -12,7 +12,7 @@ public sealed partial class JobExecutorTests
     public async Task An_attempt_has_a_span_of_its_own_trace_linked_to_the_insert()
     {
         var system = "db-" + Guid.NewGuid().ToString("N");
-        using var spans = new SpanRecorder("db.system", system);
+        using var spans = new SpanRecorder("db.system.name", system);
         Activity? current = null;
         var workers = new WorkerRegistry().Add(new LambdaWorker<PingArgs>((_, _) =>
         {
@@ -46,7 +46,7 @@ public sealed partial class JobExecutorTests
     public async Task Only_a_failed_attempt_is_an_error(string outcome, bool error)
     {
         var system = "db-" + Guid.NewGuid().ToString("N");
-        using var spans = new SpanRecorder("db.system", system);
+        using var spans = new SpanRecorder("db.system.name", system);
         var workers = Throwing(outcome switch
         {
             "cancelled" => JobControl.Cancel("no longer wanted"),

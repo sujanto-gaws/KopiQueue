@@ -27,12 +27,12 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - ([#58](https://github.com/sujanto-gaws/KopiQueue/issues/58))
 - Metrics (FR-OBS-03):
   - **The `KopiQueue` meter** (`KopiQueueDiagnostics.MeterName`) counts jobs inserted, started, completed, failed, cancelled, snoozed and discarded, by queue and kind. It also has histograms of job duration, queue latency and completer batch size, and reports active workers and whether this process leads.
-  - **`db.system`** is on every metric: `postgresql` or `mssql`. Drivers set it with the new `DriverCapabilities.DatabaseSystem` (experimental, `KQ0001`).
+  - **`db.system.name`** is on every metric: `postgresql` or `microsoft.sql_server`. Drivers set it with the new `DriverCapabilities.DatabaseSystem` (experimental, `KQ0001`).
   - **Last failures:** `kopi.jobs.failed` counts every failed attempt, and `kopi.jobs.discarded` also counts the last one, so don't add the two together.
   - **`KopiClientOptions.MeterFactory`** sets where the meter comes from. A hosted client uses the application's `IMeterFactory`; otherwise the process shares one meter.
   - ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
 - Tracing (FR-OBS-04):
-  - **The `KopiQueue` activity source** (`KopiQueueDiagnostics.ActivitySourceName`) has `kopi.insert`, `kopi.process {kind}` and `kopi.maintenance.{service}` spans. They have `db.system`, and messaging attributes where those apply.
+  - **The `KopiQueue` activity source** (`KopiQueueDiagnostics.ActivitySourceName`) has `kopi.insert`, `kopi.process {kind}` and `kopi.maintenance.{service}` spans. They have `db.system.name`, and messaging attributes where those apply.
   - **From insert to execution:** an insert saves its W3C trace context in each job's metadata, as `traceparent` and `tracestate`. Each attempt starts its own trace, with a link to the insert. A job that already has a `traceparent` keeps it. Unique keys don't change.
   - **Metadata:** when there is a current W3C trace, jobs now have these keys in their metadata even if nobody collects KopiQueue's spans.
   - **Failed spans** include the exception's message and stack trace.

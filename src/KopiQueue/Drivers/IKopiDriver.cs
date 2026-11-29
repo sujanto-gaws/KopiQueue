@@ -321,8 +321,8 @@ public sealed class DriverCapabilities
     public int? MaxRowsPerStatement { get; init; }
 
     /// <summary>
-    /// The database's name in telemetry (FR-OBS-03, FR-OBS-04): OpenTelemetry's value for <c>db.system</c>, such as
-    /// <c>postgresql</c> or <c>mssql</c>. <c>null</c> leaves the attribute out.
+    /// The database's name in telemetry (FR-OBS-03, FR-OBS-04): OpenTelemetry's value for <c>db.system.name</c>, such as
+    /// <c>postgresql</c> or <c>microsoft.sql_server</c>. <c>null</c> leaves the attribute out.
     /// </summary>
     public string? DatabaseSystem { get; init; }
 }
