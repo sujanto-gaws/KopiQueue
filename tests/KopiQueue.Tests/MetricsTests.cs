@@ -136,6 +136,7 @@ public sealed class MetricsTests
         {
             Queues = new Dictionary<string, QueueOptions> { ["a"] = new() { MaxWorkers = 1 }, ["b"] = new() { MaxWorkers = 1 } },
             Workers = new WorkerRegistry().Add(new KopiClientLifecycleTests.NoopWorker()),
+            ArgsSerializer = KopiClientLifecycleTests.Json,
             MeterFactory = metrics,
         });
         Assert.Empty(metrics.Observe("kopi.workers.active"));

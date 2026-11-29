@@ -21,7 +21,8 @@ namespace KopiQueue;
 /// <para>
 /// Registration fails fast with <see cref="KopiQueueConfigurationException"/>: an args type without a valid
 /// <see cref="JobKindAttribute"/>, a second worker for a kind, and two args types with the same kind are all errors.
-/// A client that works jobs also refuses to start with no workers.
+/// A client that works jobs also refuses to start with no workers, or when its <see cref="SystemTextJsonArgsSerializer"/>
+/// has no JSON metadata for a worker's args type.
 /// </para>
 /// <para>Thread-safe, but registering while the client works jobs is not supported.</para>
 /// </remarks>

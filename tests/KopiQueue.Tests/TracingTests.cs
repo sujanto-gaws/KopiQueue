@@ -226,6 +226,7 @@ public sealed class TracingTests
         {
             Queues = new Dictionary<string, QueueOptions> { ["a"] = new() { MaxWorkers = 1 } },
             Workers = new WorkerRegistry().Add(new KopiClientLifecycleTests.NoopWorker()),
+            ArgsSerializer = KopiClientLifecycleTests.Json,
             FetchPollInterval = TimeSpan.FromMilliseconds(20),
         });
         using var caller = Caller();

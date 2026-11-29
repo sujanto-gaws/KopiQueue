@@ -196,8 +196,8 @@ public sealed partial class KopiClient
 
     /// <summary>
     /// Everything wrong with <paramref name="options"/> on its own, without the driver (FR-DEF-06): queues and workers
-    /// configured together, queue names and concurrency, the workers, and the times. Empty when it is valid. An insert-only
-    /// configuration (no queues and no workers) only has its times checked.
+    /// configured together, queue names and concurrency, the workers and their args types, and the times. Empty when it is
+    /// valid. An insert-only configuration (no queues and no workers) only has its times checked.
     /// </summary>
     internal static List<string> ConfigurationErrors(KopiClientOptions options)
     {
@@ -225,6 +225,18 @@ public sealed partial class KopiClient
                 catch (KopiQueueConfigurationException e)
                 {
                     errors.Add(e.Message);
+                }
+
+                // Every job of such a type would fail when its args are read. Other serialisers cannot be asked.
+                if ((options.ArgsSerializer ?? SystemTextJsonArgsSerializer.Default) is SystemTextJsonArgsSerializer json)
+                {
+                    foreach (var kind in workers.Kinds.Order(StringComparer.Ordinal))
+                    {
+                        if (workers.TryGet(kind, out var worker) && json.TypeError(worker.ArgsType) is { } typeError)
+                        {
+                            errors.Add($"Job kind '{kind}': {typeError}");
+                        }
+                    }
                 }
             }
 

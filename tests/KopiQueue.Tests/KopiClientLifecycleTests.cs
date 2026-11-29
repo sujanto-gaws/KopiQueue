@@ -1,11 +1,17 @@
 using System.Data.Common;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using KopiQueue.Drivers;
+using KopiQueue.Serialization;
 
 namespace KopiQueue.Tests;
 
 /// <summary>Starting and stopping a client, and checking its configuration (plan task 2.7: FR-HST-03, FR-DEF-06).</summary>
 public sealed class KopiClientLifecycleTests
 {
+    /// <summary>Knows <see cref="NoopArgs"/>: without it, a client with a <see cref="NoopWorker"/> does not start.</summary>
+    internal static readonly SystemTextJsonArgsSerializer Json = new(LifecycleJsonContext.Default);
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -70,26 +76,26 @@ public sealed class KopiClientLifecycleTests
 
     public static TheoryData<string, KopiClientOptions> InvalidConfigurations() => new()
     {
-        { "no queues", new KopiClientOptions { Workers = Workers() } },
+        { "no queues", new KopiClientOptions { Workers = Workers(), ArgsSerializer = Json } },
         { "no workers", new KopiClientOptions { Queues = Queue("a", 1) } },
         { "an empty registry", new KopiClientOptions { Queues = Queue("a", 1), Workers = new WorkerRegistry() } },
-        { "MaxWorkers 0", new KopiClientOptions { Queues = Queue("a", 0), Workers = Workers() } },
-        { "MaxWorkers 10,001", new KopiClientOptions { Queues = Queue("a", 10_001), Workers = Workers() } },
-        { "a bad queue name", new KopiClientOptions { Queues = Queue("Not A Queue!", 1), Workers = Workers() } },
-        { "a zero job timeout", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), JobTimeout = TimeSpan.Zero } },
-        { "a zero poll interval", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), FetchPollInterval = TimeSpan.Zero } },
-        { "a negative cooldown", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), FetchCooldown = TimeSpan.FromSeconds(-1) } },
-        { "a zero batch", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), FetchBatchMax = 0 } },
-        { "a negative soft stop", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), SoftStopTimeout = TimeSpan.FromSeconds(-1) } },
-        { "a blank client id", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ClientId = " " } },
-        { "a client id the leader lease cannot store", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ClientId = new string('c', 128) } },
-        { "a zero elect interval", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ElectInterval = TimeSpan.Zero } },
-        { "a lease shorter than two intervals", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), LeaderTtl = TimeSpan.FromSeconds(9) } },
-        { "a zero queue retention", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), QueueRetention = TimeSpan.Zero } },
-        { "a queue retention under 5 minutes", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), QueueRetention = TimeSpan.FromMinutes(4) } },
-        { "a zero scheduler interval", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), SchedulerInterval = TimeSpan.Zero } },
-        { "a negative scheduler interval", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), SchedulerInterval = TimeSpan.FromSeconds(-1) } },
-        { "ListenNotify on a driver that cannot listen", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), NotificationMode = NotificationMode.ListenNotify } },
+        { "MaxWorkers 0", new KopiClientOptions { Queues = Queue("a", 0), Workers = Workers(), ArgsSerializer = Json } },
+        { "MaxWorkers 10,001", new KopiClientOptions { Queues = Queue("a", 10_001), Workers = Workers(), ArgsSerializer = Json } },
+        { "a bad queue name", new KopiClientOptions { Queues = Queue("Not A Queue!", 1), Workers = Workers(), ArgsSerializer = Json } },
+        { "a zero job timeout", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, JobTimeout = TimeSpan.Zero } },
+        { "a zero poll interval", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, FetchPollInterval = TimeSpan.Zero } },
+        { "a negative cooldown", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, FetchCooldown = TimeSpan.FromSeconds(-1) } },
+        { "a zero batch", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, FetchBatchMax = 0 } },
+        { "a negative soft stop", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, SoftStopTimeout = TimeSpan.FromSeconds(-1) } },
+        { "a blank client id", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, ClientId = " " } },
+        { "a client id the leader lease cannot store", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, ClientId = new string('c', 128) } },
+        { "a zero elect interval", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, ElectInterval = TimeSpan.Zero } },
+        { "a lease shorter than two intervals", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, LeaderTtl = TimeSpan.FromSeconds(9) } },
+        { "a zero queue retention", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, QueueRetention = TimeSpan.Zero } },
+        { "a queue retention under 5 minutes", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, QueueRetention = TimeSpan.FromMinutes(4) } },
+        { "a zero scheduler interval", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, SchedulerInterval = TimeSpan.Zero } },
+        { "a negative scheduler interval", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, SchedulerInterval = TimeSpan.FromSeconds(-1) } },
+        { "ListenNotify on a driver that cannot listen", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, NotificationMode = NotificationMode.ListenNotify } },
     };
 
     [Theory]
@@ -102,16 +108,65 @@ public sealed class KopiClientLifecycleTests
         var error = await Assert.ThrowsAsync<KopiQueueConfigurationException>(() => client.StartAsync(Ct));
 
         Assert.False(string.IsNullOrWhiteSpace(error.Message), what);
+        Assert.DoesNotContain("Job kind", error.Message, StringComparison.Ordinal); // not just because of the args type
         await Task.Delay(50, Ct);
         Assert.Equal(0, driver.Fetches);
         Assert.False(client.IsWorking);
     }
 
     [Fact]
+    public async Task Start_names_every_args_type_without_json_metadata_along_with_the_other_problems()
+    {
+        var driver = new IdleDriver();
+        var workers = Workers().Add(new IdleWorker<UnlistedArgs>()).Add(new IdleWorker<RebuildIndexArgs>());
+        var client = new KopiClient(driver, new KopiClientOptions { Queues = Queue("a", 0), Workers = workers, ArgsSerializer = Json });
+
+        var error = await Assert.ThrowsAsync<KopiQueueConfigurationException>(() => client.StartAsync(Ct));
+
+        var errors = error.Message.Split(Environment.NewLine);
+        Assert.Equal(3, errors.Length); // NoopArgs is in the context
+        Assert.StartsWith("Job kind 'rebuild_index': ", errors[0], StringComparison.Ordinal);
+        Assert.Contains("[JsonSerializable(typeof(RebuildIndexArgs))]", errors[0], StringComparison.Ordinal);
+        Assert.StartsWith("Job kind 'unlisted': ", errors[1], StringComparison.Ordinal);
+        Assert.Contains("[JsonSerializable(typeof(UnlistedArgs))]", errors[1], StringComparison.Ordinal);
+        Assert.Contains("MaxWorkers", errors[2], StringComparison.Ordinal);
+        Assert.Equal(0, driver.Fetches);
+    }
+
+    [Fact]
+    public void Without_a_serializer_start_asks_for_a_context_where_reflection_is_disabled()
+    {
+        var options = new KopiClientOptions { Queues = TwoQueues(), Workers = Workers() };
+
+        var error = Assert.Single(KopiClient.ConfigurationErrors(options));
+
+        Assert.StartsWith("Job kind 'lifecycle_noop': ", error, StringComparison.Ordinal);
+        Assert.Contains("KopiClientOptions.ArgsSerializer", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_args_type_that_system_text_json_rejects_is_a_configuration_error()
+    {
+        var json = new SystemTextJsonArgsSerializer(new System.Text.Json.JsonSerializerOptions { TypeInfoResolver = new RejectingResolver() });
+
+        var error = Assert.Single(KopiClient.ConfigurationErrors(new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = json }));
+
+        Assert.Contains(typeof(NoopArgs).FullName!, error, StringComparison.Ordinal);
+        Assert.Contains("two members have one name", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Another_serializer_and_an_insert_only_client_are_not_checked()
+    {
+        Assert.Empty(KopiClient.ConfigurationErrors(new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = new OtherSerializer() }));
+        Assert.Empty(KopiClient.ConfigurationErrors(new KopiClientOptions()));
+    }
+
+    [Fact]
     public async Task Poll_only_never_asks_the_driver_for_a_listener()
     {
         var driver = new IdleDriver();
-        var client = new KopiClient(driver, new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), NotificationMode = NotificationMode.PollOnly });
+        var client = new KopiClient(driver, new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, NotificationMode = NotificationMode.PollOnly });
 
         await client.StartAsync(Ct);
         await client.StopAsync(Ct);
@@ -122,7 +177,7 @@ public sealed class KopiClientLifecycleTests
     private static KopiClientOptions Working() => new()
     {
         Queues = TwoQueues(),
-        Workers = Workers(),
+        Workers = Workers(), ArgsSerializer = Json,
         FetchPollInterval = TimeSpan.FromMilliseconds(20),
     };
 
@@ -149,6 +204,25 @@ public sealed class KopiClientLifecycleTests
     internal sealed class NoopWorker : Worker<NoopArgs>
     {
         public override Task WorkAsync(Job<NoopArgs> job, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class IdleWorker<TArgs> : Worker<TArgs>
+        where TArgs : IJobArgs
+    {
+        public override Task WorkAsync(Job<TArgs> job, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class RejectingResolver : IJsonTypeInfoResolver
+    {
+        public JsonTypeInfo GetTypeInfo(Type type, System.Text.Json.JsonSerializerOptions options) =>
+            throw new InvalidOperationException("two members have one name");
+    }
+
+    private sealed class OtherSerializer : IJobArgsSerializer
+    {
+        public string Serialize(IJobArgs args, Type argsType) => throw new NotSupportedException();
+
+        public IJobArgs Deserialize(string json, Type argsType) => throw new NotSupportedException();
     }
 
     /// <summary>A database with no jobs and no listener.</summary>
@@ -271,3 +345,6 @@ public sealed class KopiClientLifecycleTests
         public Task<JobRow?> JobGetByIdAsync(long id, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }
+
+[JsonSerializable(typeof(KopiClientLifecycleTests.NoopArgs))]
+internal sealed partial class LifecycleJsonContext : JsonSerializerContext;

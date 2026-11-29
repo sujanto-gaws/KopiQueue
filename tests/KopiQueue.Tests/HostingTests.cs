@@ -27,7 +27,7 @@ public sealed class HostingTests
     {
         using var host = Host(
             kq => kq.UseDriver(_ => new KopiClientLifecycleTests.IdleDriver()).AddQueue("default", 50).AddQueue("email", 10)
-                .AddWorker(new KopiClientLifecycleTests.NoopWorker()),
+                .AddWorker(new KopiClientLifecycleTests.NoopWorker()).UseArgsSerializer(KopiClientLifecycleTests.Json),
             new()
             {
                 ["KopiQueue:Queues:default:MaxWorkers"] = "5",
@@ -67,6 +67,18 @@ public sealed class HostingTests
     }
 
     [Fact]
+    public async Task A_workers_args_type_without_json_metadata_fails_host_startup()
+    {
+        using var host = Host(kq => kq.UseDriver(_ => new KopiClientLifecycleTests.IdleDriver()).AddQueue("default", 1)
+            .AddWorker(new KopiClientLifecycleTests.NoopWorker())
+            .UseArgsSerializer(new KopiQueue.Serialization.SystemTextJsonArgsSerializer(WebJsonContext.Default)));
+
+        var error = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("[JsonSerializable(typeof(NoopArgs))]", Assert.Single(error.Failures), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_missing_driver_fails_host_startup()
     {
         using var host = Host(_ => { });
@@ -94,7 +106,8 @@ public sealed class HostingTests
     {
         var driver = new KopiClientLifecycleTests.IdleDriver();
         using var host = Host(
-            kq => kq.UseDriver(_ => driver).AddQueue("default", 2).AddWorker(new KopiClientLifecycleTests.NoopWorker()),
+            kq => kq.UseDriver(_ => driver).AddQueue("default", 2).AddWorker(new KopiClientLifecycleTests.NoopWorker())
+                .UseArgsSerializer(KopiClientLifecycleTests.Json),
             new() { ["KopiQueue:FetchPollInterval"] = "00:00:00.020" });
         var client = host.Services.GetRequiredService<KopiClient>();
 
