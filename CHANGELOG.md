@@ -40,6 +40,10 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
 - Log events keep their IDs, levels and names from release to release (FR-OBS-02). A test now checks this, and the design (§10) lists the ID ranges. No released ID changed. ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
 
+### Changed
+
+- A client that works jobs no longer starts if its `SystemTextJsonArgsSerializer` can't read a worker's args type (FR-DEF-06, NFR-COMP-06). Usually the type is missing from the app's `JsonSerializerContext`, or reflection-based JSON is turned off and no context is set. `StartAsync`, or the host's startup, lists every such kind and what to add. Before, the client started, and each of those jobs failed when its args were read. Custom serializers and insert-only clients aren't checked.
+
 ## [0.5.0-beta.1] - 2026-11-28
 
 Milestone M5: the SQL Server driver (`KopiQueue.SqlServer`, SQL Server 2019 or later), which passes the same conformance and integration suites as PostgreSQL. Configuration alone moves both samples between the two databases. PostgreSQL's schema is unchanged, so upgrading needs no migration there. `0.4.0-beta.1` was not published ([#84](https://github.com/sujanto-gaws/KopiQueue/issues/84)), so upgrading from `0.1.0-alpha.1` also brings in the changes listed under it.

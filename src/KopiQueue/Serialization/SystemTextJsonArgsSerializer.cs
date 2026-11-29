@@ -176,6 +176,27 @@ public sealed class SystemTextJsonArgsSerializer : IJobArgsSerializer
         return names.Count == 0 ? UniqueMemberNames.None : names;
     }
 
+    /// <summary>
+    /// Why args of <paramref name="argsType"/> can be neither written nor read, or <c>null</c> when they can: there is no
+    /// JSON metadata for the type, or <c>System.Text.Json</c> rejects it, for example for two members with one name.
+    /// </summary>
+    internal string? TypeError(Type argsType)
+    {
+        try
+        {
+            _ = TypeInfo(argsType);
+            return null;
+        }
+        catch (NotSupportedException e)
+        {
+            return e.Message;
+        }
+        catch (InvalidOperationException e)
+        {
+            return $"{argsType.FullName} cannot be used as job args: {e.Message}";
+        }
+    }
+
     private System.Text.Json.Serialization.Metadata.JsonTypeInfo TypeInfo(Type argsType)
     {
         var options = _options ?? throw new NotSupportedException(

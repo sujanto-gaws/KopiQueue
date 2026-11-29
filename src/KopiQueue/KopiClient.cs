@@ -386,6 +386,10 @@ public sealed class KopiClientOptions
     /// Trimmed and Native AOT apps set a <see cref="SystemTextJsonArgsSerializer"/> created from their
     /// <c>JsonSerializerContext</c> (NFR-COMP-06).
     /// </summary>
+    /// <remarks>
+    /// A client that works jobs does not start if a <see cref="SystemTextJsonArgsSerializer"/> has no JSON metadata for
+    /// a worker's args type. Other implementations are not checked.
+    /// </remarks>
     public IJobArgsSerializer? ArgsSerializer { get; init; }
 
     /// <summary>
