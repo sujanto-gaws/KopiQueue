@@ -38,6 +38,12 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - **Failed spans** include the exception's message and stack trace.
   - **Starting the client inside a trace** doesn't make its background work part of that trace.
   - ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
+- OpenTelemetry: `KopiQueue.OpenTelemetry` adds `AddKopiQueueInstrumentation()` to `TracerProviderBuilder` and `MeterProviderBuilder`, to collect KopiQueue's spans and metrics. The package now depends on `OpenTelemetry.Api` instead of the whole SDK. ([#60](https://github.com/sujanto-gaws/KopiQueue/issues/60))
+- Health checks (FR-OBS-05, NFR-REL-04, NFR-REL-04a): `services.AddHealthChecks().AddKopiQueue()`, with optional tags and a timeout, adds three:
+  - **`kopiqueue-database`** is unhealthy when KopiQueue's tables can't be read.
+  - **`kopiqueue-producers`** is unhealthy when a queue's jobs can't be fetched, or when a client with queues and workers hasn't started or has stopped. It's degraded while the client stops. Paused queues are healthy.
+  - **`kopiqueue-notifier`** is degraded while the notifier isn't connected, because the client still polls. Its data includes the number of reconnects and the time of the last one. Clients that only poll, including all SQL Server clients, are healthy.
+  - ([#60](https://github.com/sujanto-gaws/KopiQueue/issues/60))
 - Log events keep their IDs, levels and names from release to release (FR-OBS-02). A test now checks this, and the design (§10) lists the ID ranges. No released ID changed. ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
 
 ### Changed

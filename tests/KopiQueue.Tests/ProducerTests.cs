@@ -178,6 +178,64 @@ public sealed class ProducerTests
     }
 
     [Fact]
+    public async Task Health_counts_the_failed_fetches_until_one_succeeds()
+    {
+        var (driver, time) = (new FakeDriver { FailNext = 2 }, new FakeTimeProvider());
+        await using var producer = Create(driver, time, options => options);
+
+        await producer.StartAsync(Ct);
+        await AdvanceUntil(time, () => producer.GetHealth().FailedFetches == 2);
+        var failing = producer.GetHealth();
+        await AdvanceUntil(time, () => producer.GetHealth().FailedFetches == 0);
+
+        Assert.Equal(("q", 0, 10, false, false), (failing.Queue, failing.Running, failing.MaxWorkers, failing.IsPaused, failing.HasEnded));
+        Assert.Equal(("database down", null), (failing.LastError?.Message, failing.FetchingFor));
+        Assert.Equal(3, driver.Fetches.Count);
+        Assert.Null(producer.GetHealth().LastError);
+    }
+
+    [Fact]
+    public async Task Health_tells_how_long_a_fetch_has_been_running_and_keeps_the_earlier_failure()
+    {
+        var (driver, time) = (new FakeDriver { FailNext = 1 }, new FakeTimeProvider());
+        await using var producer = Create(driver, time, options => options);
+        await producer.StartAsync(Ct);
+        await AdvanceUntil(time, () => producer.GetHealth().FailedFetches == 1);
+        var hold = driver.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await AdvanceUntil(time, () => producer.GetHealth().FetchingFor is not null);
+        var before = producer.GetHealth();
+        time.Advance(TimeSpan.FromSeconds(90));
+        var after = producer.GetHealth();
+        hold.SetResult();
+        await AdvanceUntil(time, () => producer.GetHealth() is { FetchingFor: null, FailedFetches: 0 });
+
+        Assert.Equal(TimeSpan.FromSeconds(90), after.FetchingFor - before.FetchingFor);
+        Assert.Equal(1, after.FailedFetches);
+    }
+
+    [Fact]
+    public async Task Health_tells_when_the_fetch_loop_has_ended()
+    {
+        // Not disposed: its stop would rethrow what ended the loop.
+        var producer = new Producer(
+            new FakeDriver { FailNext = 1 },
+            new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 1 },
+            (_, _) => Task.CompletedTask,
+            logger: new ThrowingLogger());
+        Assert.False(producer.GetHealth().HasEnded);
+
+        await producer.StartAsync(Ct);
+
+        var limit = DateTime.UtcNow.AddSeconds(10);
+        while (!producer.GetHealth().HasEnded)
+        {
+            Assert.True(DateTime.UtcNow < limit, "The loop did not end within 10 s.");
+            await Task.Delay(5, Ct);
+        }
+    }
+
+    [Fact]
     public async Task A_run_function_that_throws_frees_its_slot()
     {
         var (driver, time) = (new FakeDriver(), new FakeTimeProvider());
@@ -376,6 +434,21 @@ public sealed class ProducerTests
         public TimeSpan HardStopGrace { get; init; } = TimeSpan.FromSeconds(5);
     }
 
+    private sealed class ThrowingLogger : Microsoft.Extensions.Logging.ILogger<Producer>
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) => throw new InvalidOperationException("the log is full");
+    }
+
     private sealed record Fetch(string Queue, string ClientId, int Max, int Returned);
 
     /// <summary>An in-memory queue: fetch hands out jobs in ID order, each once.</summary>
@@ -390,6 +463,9 @@ public sealed class ProducerTests
 
         /// <summary>How many of the next fetches throw.</summary>
         public int FailNext { get; set; }
+
+        /// <summary>What fetches wait for before they return. Default: nothing.</summary>
+        public TaskCompletionSource? Hold { get; set; }
 
         public ConcurrentBag<long> Started { get; } = [];
 
@@ -431,8 +507,13 @@ public sealed class ProducerTests
 
         public IKopiListener? CreateListener() => null;
 
-        public Task<IReadOnlyList<JobRow>> JobGetAvailableAsync(JobGetAvailableParams parameters, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<JobRow>> JobGetAvailableAsync(JobGetAvailableParams parameters, CancellationToken cancellationToken)
         {
+            if (Hold is { } hold)
+            {
+                await hold.Task;
+            }
+
             lock (_lock)
             {
                 if (FailNext > 0)
@@ -445,13 +526,13 @@ public sealed class ProducerTests
                 var jobs = _available.Where(j => j.Queue == parameters.Queue).Take(parameters.Max).ToList();
                 _available.RemoveAll(jobs.Contains);
                 _fetches.Add(new Fetch(parameters.Queue, parameters.ClientId, parameters.Max, jobs.Count));
-                return Task.FromResult<IReadOnlyList<JobRow>>(
+                return
                     [.. jobs.Select(j => new JobRow
                     {
                         Id = j.Id, Kind = j.Kind, Queue = j.Queue, State = JobState.Running, Priority = j.Priority, ArgsJson = j.ArgsJson,
                         MetadataJson = j.MetadataJson, Tags = j.Tags, Attempt = j.Attempt + 1, MaxAttempts = j.MaxAttempts,
                         CreatedAt = j.CreatedAt, ScheduledAt = j.ScheduledAt, AttemptedBy = [parameters.ClientId],
-                    })]);
+                    })];
             }
         }
 

@@ -225,11 +225,47 @@ public sealed class KopiClientLifecycleTests
         public IJobArgs Deserialize(string json, Type argsType) => throw new NotSupportedException();
     }
 
-    /// <summary>A database with no jobs and no listener.</summary>
+    /// <summary>Holds an <see cref="IdleDriver"/>'s fetches.</summary>
+    internal sealed class FetchHold
+    {
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes when a fetch waits.</summary>
+        public Task Entered => _entered.Task;
+
+        public void Release() => _released.TrySetResult();
+
+        public Task WaitAsync()
+        {
+            _entered.TrySetResult();
+            return _released.Task;
+        }
+    }
+
+    /// <summary>A database with no jobs and, by default, no listener.</summary>
     internal sealed class IdleDriver : IKopiDriver, IKopiExecutor
     {
         private int _fetches;
         private int _listenerRequests;
+        private volatile Exception? _failure;
+        private volatile FetchHold? _hold;
+
+        /// <summary>What fetches and queue reads throw, for <c>HealthCheckTests</c>. Default: nothing.</summary>
+        public Exception? Failure
+        {
+            get => _failure;
+            set => _failure = value;
+        }
+
+        /// <summary>The listener. Default: none, so clients only poll.</summary>
+        public IKopiListener? Listener { get; init; }
+
+        /// <summary>Whether queue reads wait for their cancellation, and then fail with another error, as SqlClient's can.</summary>
+        public bool QueueGetHangs { get; init; }
+
+        /// <summary>The last queue read.</summary>
+        public string? LastQueueGet { get; private set; }
 
         public int Fetches => Volatile.Read(ref _fetches);
 
@@ -254,15 +290,23 @@ public sealed class KopiClientLifecycleTests
         public IKopiListener? CreateListener()
         {
             Interlocked.Increment(ref _listenerRequests);
-            return null;
+            return Listener;
         }
 
-        public Task<IReadOnlyList<JobRow>> JobGetAvailableAsync(JobGetAvailableParams parameters, CancellationToken cancellationToken)
+        /// <summary>Makes every fetch wait until the hold is released.</summary>
+        public FetchHold HoldFetches() => _hold = new FetchHold();
+
+        public async Task<IReadOnlyList<JobRow>> JobGetAvailableAsync(JobGetAvailableParams parameters, CancellationToken cancellationToken)
         {
             FetchedInActivity |= System.Diagnostics.Activity.Current is not null;
             Interlocked.Increment(ref _fetches);
             QueueSet.TryAdd(parameters.Queue, 0);
-            return Task.FromResult<IReadOnlyList<JobRow>>([]);
+            if (_hold is { } hold)
+            {
+                await hold.WaitAsync();
+            }
+
+            return Failure is { } failure ? throw failure : [];
         }
 
         public Task<bool> LeaderAttemptElectAsync(LeaderElectParams parameters, CancellationToken cancellationToken) => Task.FromResult(false);
@@ -274,7 +318,17 @@ public sealed class KopiClientLifecycleTests
         public Task<IReadOnlyList<QueueRow>> QueueCreateOrSetUpdatedAtManyAsync(IReadOnlyList<string> names, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<QueueRow>>([]);
 
-        public Task<QueueRow?> QueueGetAsync(string name, CancellationToken cancellationToken) => Task.FromResult<QueueRow?>(null);
+        public async Task<QueueRow?> QueueGetAsync(string name, CancellationToken cancellationToken)
+        {
+            LastQueueGet = name;
+            if (QueueGetHangs)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                throw new InvalidOperationException("Operation cancelled by user.");
+            }
+
+            return Failure is { } failure ? throw failure : null;
+        }
 
         public Task<IReadOnlyList<QueueRow>> QueueListAsync(QueueListQuery query, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<QueueRow>>([]);

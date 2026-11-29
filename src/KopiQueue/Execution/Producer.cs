@@ -77,6 +77,7 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
     private int _waitingForSlot;
     private int _pausedEverywhere;
     private int _pausedLocally;
+    private volatile FetchState _fetch = FetchState.Succeeded; // only the loop sets it
 
     /// <summary>A producer whose run function sees only the hard stop: an external cancel does not reach it.</summary>
     public Producer(
@@ -154,6 +155,27 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
         {
             return false; // it finished meanwhile
         }
+    }
+
+    /// <summary>The producer's health now (FR-OBS-05). Meaningful between its start and its stop.</summary>
+    public ProducerHealth GetHealth()
+    {
+        bool ended;
+        lock (_lock)
+        {
+            ended = _loop is { IsCompleted: true };
+        }
+
+        var fetch = _fetch;
+        return new ProducerHealth(
+            Queue,
+            RunningCount,
+            _options.MaxWorkers,
+            IsPaused,
+            ended,
+            fetch.Failures,
+            fetch.Error,
+            fetch.StartedAt is { } startedAt ? _time.GetElapsedTime(startedAt) : null);
     }
 
     /// <summary>Asks for a fetch as soon as the cooldown allows.</summary>
@@ -381,10 +403,13 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
                 lastFetch = _time.GetUtcNow();
                 _wake.Clear(); // this fetch covers every wake-up so far
 
+                _fetch = _fetch with { StartedAt = _time.GetTimestamp() };
+
                 // Not the stop token: cancelling a fetch mid-statement could leave jobs marked running that never start.
                 var jobs = await _driver.GetExecutor()
                     .JobGetAvailableAsync(new JobGetAvailableParams { Queue = Queue, Max = limit, ClientId = _options.ClientId }, _hardStop.Token)
                     .ConfigureAwait(false);
+                _fetch = FetchState.Succeeded;
                 foreach (var job in jobs)
                 {
                     Start(job);
@@ -405,6 +430,7 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
             catch (Exception e)
 #pragma warning restore CA1031
             {
+                _fetch = new FetchState(StartedAt: null, _fetch.Failures + 1, e);
                 LogFetchFailed(e, Queue);
             }
         }
@@ -490,5 +516,14 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
         public CancellationTokenSource Cancellation { get; } = cancellation;
 
         public Task Task { get; set; } = Task.CompletedTask;
+    }
+
+    /// <summary>How fetching goes, for the health checks.</summary>
+    /// <param name="StartedAt">The timestamp at which the fetch in progress started, or <c>null</c> when there is none.</param>
+    /// <param name="Failures">How many fetches have failed since the last one that succeeded.</param>
+    /// <param name="Error">Why the last of them failed.</param>
+    private sealed record FetchState(long? StartedAt, int Failures, Exception? Error)
+    {
+        public static readonly FetchState Succeeded = new(StartedAt: null, Failures: 0, Error: null);
     }
 }

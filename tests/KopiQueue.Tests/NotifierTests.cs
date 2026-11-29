@@ -107,6 +107,37 @@ public sealed class NotifierTests
     }
 
     [Fact]
+    public async Task Health_counts_reconnects_but_not_the_first_connection_however_many_attempts_it_took()
+    {
+        var time = new FakeTimeProvider();
+        var listener = new FakeListener();
+        listener.Script(new TimeoutException("1"));
+        var first = listener.Script(new FakeConnection());
+        listener.Script(new TimeoutException("2"));
+        var second = listener.Script(new FakeConnection());
+        listener.Script(new FakeConnection());
+        await using var notifier = new Notifier(listener, new NotifierOptions { Random = () => 0 }, time);
+        Assert.Equal(new NotifierHealth(false, false, 0, null), notifier.Health);
+
+        await notifier.StartAsync(Ct);
+        await AdvanceUntil(time, () => notifier.IsConnected);
+        Assert.Equal(new NotifierHealth(true, false, 0, null), notifier.Health);
+
+        first.Fail(new InvalidOperationException("lost"));
+        await Until(() => !notifier.IsConnected);
+        Assert.Equal(new NotifierHealth(false, false, 0, null), notifier.Health);
+        await AdvanceUntil(time, () => notifier.IsConnected);
+        var reconnected = notifier.Health;
+        Assert.Equal(new NotifierHealth(true, false, 1, time.GetUtcNow()), reconnected);
+
+        second.Fail(new InvalidOperationException("lost again"));
+        await Until(() => !notifier.IsConnected);
+        Assert.Equal(reconnected with { IsConnected = false }, notifier.Health); // still the last reconnect
+        await AdvanceUntil(time, () => notifier.IsConnected);
+        Assert.Equal(new NotifierHealth(true, false, 2, time.GetUtcNow()), notifier.Health);
+    }
+
+    [Fact]
     public async Task A_connection_whose_dispose_hangs_does_not_delay_the_reconnect()
     {
         var time = new FakeTimeProvider();
@@ -291,7 +322,7 @@ public sealed class NotifierTests
         return time.GetUtcNow() - start;
     }
 
-    private sealed class FakeListener : IKopiListener
+    internal sealed class FakeListener : IKopiListener
     {
         private readonly ConcurrentQueue<object> _script = new();
         private int _connects;
@@ -317,7 +348,7 @@ public sealed class NotifierTests
         }
     }
 
-    private sealed class FakeConnection : IKopiListenerConnection
+    internal sealed class FakeConnection : IKopiListenerConnection
     {
         private readonly Channel<object> _items = Channel.CreateUnbounded<object>();
         private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);

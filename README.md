@@ -18,7 +18,7 @@ It follows the design of [River](https://github.com/riverqueue/river), and on Po
 | `KopiQueue` | Core client, job model and execution engine |
 | `KopiQueue.Npgsql` | PostgreSQL driver (River-compatible schema) |
 | `KopiQueue.SqlServer` | SQL Server / Azure SQL driver |
-| `KopiQueue.Hosting` | `AddKopiQueue()` for the .NET Generic Host |
+| `KopiQueue.Hosting` | `AddKopiQueue()` for the .NET Generic Host, and health checks |
 | `KopiQueue.EntityFrameworkCore` | Enqueue inside a `DbContext` transaction |
 | `KopiQueue.OpenTelemetry` | Tracing and metrics registration |
 | `KopiQueue.Testing` | Test assertions and worker harness |
