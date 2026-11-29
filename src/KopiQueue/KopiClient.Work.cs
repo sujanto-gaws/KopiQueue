@@ -48,6 +48,34 @@ public sealed partial class KopiClient
         }
     }
 
+    private bool IsInsertOnly =>
+        (_options.Queues is null || _options.Queues.Count == 0) && (_options.Workers is null || _options.Workers.Kinds.Count == 0);
+
+    /// <summary>What the client, its producers and its notifier are doing, for the health checks (FR-OBS-05). Uses no connection.</summary>
+    internal ClientHealth GetHealth()
+    {
+        // All of it under the lock: StopAsync takes it to start stopping, so a stop can't make a producer look as if it had ended by itself.
+        lock (_lifecycle)
+        {
+            var state = this switch
+            {
+                { IsInsertOnly: true } => ClientState.InsertOnly,
+                { _running: null } => ClientState.NotStarted,
+                { _stopping: null } => ClientState.Working,
+                { _stopping.IsCompleted: false } => ClientState.Stopping,
+                _ => ClientState.Stopped,
+            };
+            return state == ClientState.Working
+                ? new ClientHealth(state, [.. _running!.Producers.Select(p => p.GetHealth())], _running.Notifier?.Health)
+                : new ClientHealth(state, [], Notifier: null);
+        }
+    }
+
+    /// <summary>Reads from KopiQueue's tables, for the health checks (FR-OBS-05). Throws when the database cannot be read.</summary>
+    internal Task PingAsync(CancellationToken cancellationToken) =>
+        // "*" is not a valid queue name, so there is no such row, and no one's open transaction can have it locked.
+        _driver.GetExecutor().QueueGetAsync("*", cancellationToken);
+
     /// <summary>
     /// Starts working the configured <see cref="KopiClientOptions.Queues"/>: one producer per queue, the executor, the
     /// completer and, unless <see cref="KopiClientOptions.NotificationMode"/> says otherwise, the notifier. An insert-only
@@ -73,9 +101,9 @@ public sealed partial class KopiClient
         }
 
         var queues = _options.Queues ?? new Dictionary<string, QueueOptions>();
-        if (queues.Count == 0 && (_options.Workers is null || _options.Workers.Kinds.Count == 0))
+        if (IsInsertOnly)
         {
-            return; // insert-only (FR-INS-08)
+            return; // FR-INS-08
         }
 
         // The background loops inherit the current activity: without this, every job and periodic insert would join the

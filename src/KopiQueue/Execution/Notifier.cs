@@ -47,7 +47,8 @@ internal sealed partial class Notifier : IStartStopService, IAsyncDisposable
     private Subscription[] _subscriptions = [];
     private CancellationTokenSource? _stop;
     private Task? _loop;
-    private int _connected;
+    private volatile NotifierHealth _health = new(IsConnected: false, IsDisabled: false, Reconnects: 0, LastReconnectAt: null); // only the loop sets it
+    private bool _connectedBefore;
 
     public Notifier(IKopiListener listener, NotifierOptions? options = null, TimeProvider? timeProvider = null, ILogger<Notifier>? logger = null)
     {
@@ -60,10 +61,13 @@ internal sealed partial class Notifier : IStartStopService, IAsyncDisposable
     }
 
     /// <summary>Whether a listener connection is open right now (spike 0.7 D8: a health signal).</summary>
-    public bool IsConnected => Volatile.Read(ref _connected) == 1;
+    public bool IsConnected => _health.IsConnected;
 
     /// <summary>Whether the notifier gave up for good after a configuration error, so the client only polls.</summary>
-    public bool IsDisabled { get; private set; }
+    public bool IsDisabled => _health.IsDisabled;
+
+    /// <summary>The connection's state and its last reconnect, all from one moment (NFR-REL-04a).</summary>
+    public NotifierHealth Health => _health;
 
     /// <summary>
     /// Calls <paramref name="onNotification"/> with the payload of every notification on <paramref name="topic"/>, and
@@ -135,7 +139,10 @@ internal sealed partial class Notifier : IStartStopService, IAsyncDisposable
             {
                 connection = await _listener.ConnectAsync(stop).ConfigureAwait(false);
                 failures = 0;
-                Volatile.Write(ref _connected, 1);
+                _health = _connectedBefore
+                    ? _health with { IsConnected = true, Reconnects = _health.Reconnects + 1, LastReconnectAt = _time.GetUtcNow() }
+                    : _health with { IsConnected = true };
+                _connectedBefore = true;
                 LogConnected();
                 Resync();
                 while (true)
@@ -151,7 +158,7 @@ internal sealed partial class Notifier : IStartStopService, IAsyncDisposable
             catch (KopiQueueConfigurationException e)
             {
                 LogDisabled(e);
-                IsDisabled = true;
+                _health = _health with { IsDisabled = true };
                 return;
             }
 #pragma warning disable CA1031 // Any other failure is a lost connection: reconnect.
@@ -162,7 +169,7 @@ internal sealed partial class Notifier : IStartStopService, IAsyncDisposable
             }
             finally
             {
-                Volatile.Write(ref _connected, 0);
+                _health = _health with { IsConnected = false };
                 if (connection is not null)
                 {
                     var dispose = DisposeWithTimeoutAsync(connection);

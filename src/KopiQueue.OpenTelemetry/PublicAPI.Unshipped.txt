@@ -1,1 +1,5 @@
 #nullable enable
+OpenTelemetry.Metrics.KopiQueueMeterProviderBuilderExtensions
+OpenTelemetry.Trace.KopiQueueTracerProviderBuilderExtensions
+static OpenTelemetry.Metrics.KopiQueueMeterProviderBuilderExtensions.AddKopiQueueInstrumentation(this OpenTelemetry.Metrics.MeterProviderBuilder! builder) -> OpenTelemetry.Metrics.MeterProviderBuilder!
+static OpenTelemetry.Trace.KopiQueueTracerProviderBuilderExtensions.AddKopiQueueInstrumentation(this OpenTelemetry.Trace.TracerProviderBuilder! builder) -> OpenTelemetry.Trace.TracerProviderBuilder!

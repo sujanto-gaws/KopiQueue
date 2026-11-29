@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using KopiQueue.Drivers;
+using KopiQueue.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Xunit;
 
@@ -79,6 +81,63 @@ public abstract class HostingTests<TFixture>(TFixture db)
         var id = (await host.Services.GetRequiredService<IKopiClient>().InsertAsync(new HostedArgs(1), new InsertOptions { Queue = "hosted" }, Ct)).Job.Id;
         await schema.WaitForStateAsync(id, JobState.Completed, Ct);
         await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_working_client_is_healthy()
+    {
+        // Plan task 6.5 (FR-OBS-05): with notifications, healthy means that the notifier has connected.
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        using var host = Hosted(services =>
+        {
+            services.AddKopiQueue(kq => schema.UseIn(kq).AddQueue("hosted", 1).AddWorker<HostedArgs, HostedWorker>());
+            services.AddHealthChecks().AddKopiQueue();
+        });
+        await host.StartAsync(Ct);
+
+        var report = await HealthAsync(host, r => r.Status == HealthStatus.Healthy);
+
+        Assert.Equal(3, report.Entries.Count);
+        Assert.Equal(db.HasNotifications, report.Entries["kopiqueue-notifier"].Data.ContainsKey("connected"));
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task The_database_is_unhealthy_while_the_tables_are_missing()
+    {
+        // Insert-only: nothing else uses the tables while they are dropped and created.
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        using var host = Hosted(services =>
+        {
+            services.AddKopiQueue(kq => schema.UseIn(kq));
+            services.AddHealthChecks().AddKopiQueue();
+        });
+        var migrator = schema.Driver.CreateMigrator();
+
+        await migrator.MigrateAsync(MigrationDirection.Down, new MigrateOptions { TargetVersion = 0 }, Ct);
+        var missing = await HealthAsync(host, _ => true);
+        await migrator.MigrateAsync(MigrationDirection.Up, cancellationToken: Ct);
+        var back = await HealthAsync(host, _ => true);
+
+        Assert.Equal((HealthStatus.Unhealthy, HealthStatus.Healthy), (missing.Entries["kopiqueue-database"].Status, back.Status));
+        Assert.IsAssignableFrom<System.Data.Common.DbException>(missing.Entries["kopiqueue-database"].Exception);
+    }
+
+    /// <summary>The host's first health report that meets <paramref name="condition"/>, within 15 s.</summary>
+    protected static async Task<HealthReport> HealthAsync(IHost host, Func<HealthReport, bool> condition)
+    {
+        var limit = DateTime.UtcNow.AddSeconds(15);
+        while (true)
+        {
+            var report = await host.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync(Ct);
+            if (condition(report))
+            {
+                return report;
+            }
+
+            Assert.True(DateTime.UtcNow < limit, "Not reported within 15 s: " + string.Join("; ", report.Entries.Select(e => $"{e.Key}: {e.Value.Status}")));
+            await Task.Delay(20, Ct);
+        }
     }
 
     /// <summary>A host with the services <see cref="HostedWorker"/> needs, plus <paramref name="configure"/>'s.</summary>
