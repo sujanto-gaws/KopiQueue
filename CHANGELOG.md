@@ -4,6 +4,15 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.6.0-beta.1] - 2026-11-30
+
+Milestone M6: middleware, an error handler, events, metrics, tracing, health checks, `KopiQueue.Testing`, the `kopi` tool, EF Core migrations and a [user guide](https://github.com/sujanto-gaws/KopiQueue/wiki). The public API is now frozen, except for the experimental driver API.
+
+**Upgrading from `0.5.0-beta.1`:**
+
+- **Code:** the API review made breaking changes, listed under "Changed" below. A client that works jobs also checks its workers' args types when it starts, and doesn't start if its JSON serializer can't read one.
+- **Database:** neither database's schema has changed, so there's no migration to run.
+
 ### Added
 
 - Worker and insert middleware (FR-EXE-09, FR-INS-10):
@@ -238,7 +247,8 @@ First preview (milestone M1, schema and insert): migrate a PostgreSQL database t
 - PostgreSQL: the River-compatible migration line `main`, versions 1–8, matching River v0.51.2. Every version leaves the same catalog as River's CLI, up and down, so KopiQueue and River can each continue a schema the other migrated. Works with a custom schema and table prefix. ([#12](https://github.com/sujanto-gaws/KopiQueue/issues/12))
 - Migration engine: embedded, versioned up/down SQL per migration line, a lock so concurrent runners apply each version once, and one transaction per migration together with its version row. Failures raise `KopiQueueMigrationException`. ([#11](https://github.com/sujanto-gaws/KopiQueue/issues/11))
 
-[Unreleased]: https://github.com/sujanto-gaws/KopiQueue/compare/v0.5.0-beta.1...HEAD
+[Unreleased]: https://github.com/sujanto-gaws/KopiQueue/compare/v0.6.0-beta.1...HEAD
+[0.6.0-beta.1]: https://github.com/sujanto-gaws/KopiQueue/compare/v0.5.0-beta.1...v0.6.0-beta.1
 [0.5.0-beta.1]: https://github.com/sujanto-gaws/KopiQueue/compare/v0.4.0-beta.1...v0.5.0-beta.1
 [0.4.0-beta.1]: https://github.com/sujanto-gaws/KopiQueue/compare/v0.1.0-alpha.1...v0.4.0-beta.1
 [0.1.0-alpha.1]: https://github.com/sujanto-gaws/KopiQueue/releases/tag/v0.1.0-alpha.1
