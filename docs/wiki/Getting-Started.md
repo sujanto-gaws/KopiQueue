@@ -1,7 +1,5 @@
 This page builds a console app that defines a job, inserts one and runs it on PostgreSQL. You need the .NET 10 SDK or later, and a PostgreSQL database that you can create tables in.
 
-> **This page needs version 0.6, which isn't released yet.** With `0.5.0-beta.1`, the program doesn't compile, because `MigrateOnStartup` is new in 0.6.
-
 ## Create the project
 
 ```bash

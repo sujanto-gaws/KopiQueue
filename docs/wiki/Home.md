@@ -5,7 +5,7 @@ KopiQueue is a background job queue for .NET that keeps its jobs in your **Postg
 - **Run as many instances as you like.** Each job goes to one client at a time, and one elected leader handles scheduling, rescues and clean-up.
 - **Change databases with one line.** Your jobs, workers and settings stay the same. The [PostgreSQL](PostgreSQL) and [SQL Server](SQL-Server-and-Azure-SQL) pages cover the differences.
 
-> **These pages describe version 0.6**, which isn't released yet. The [changelog](https://github.com/sujanto-gaws/KopiQueue/blob/main/CHANGELOG.md) lists what has changed since the [latest release](https://github.com/sujanto-gaws/KopiQueue/releases).
+> **These pages describe version 0.6.** The [changelog](https://github.com/sujanto-gaws/KopiQueue/blob/main/CHANGELOG.md) lists what changed in each [release](https://github.com/sujanto-gaws/KopiQueue/releases).
 
 > **Jobs can run more than once.** KopiQueue delivers each job *at least* once, so [make your workers idempotent](Jobs-and-Workers#make-workers-idempotent).
 
