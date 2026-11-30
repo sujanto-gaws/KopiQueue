@@ -29,10 +29,23 @@ public sealed class QueueListParams
     public int Limit { get; init; } = 100;
 
     /// <summary>
-    /// Returns only queues whose name sorts after this one: pass the last name of a page to get the next. <c>null</c>
-    /// starts from the first queue.
+    /// Returns only queues whose name sorts after this one: pass the previous page's
+    /// <see cref="QueueListResult.NextCursor"/> to get the next. <c>null</c> starts from the first queue.
     /// </summary>
     public string? After { get; init; }
+}
+
+/// <summary>A page of queues from <see cref="IKopiClient.QueueListAsync"/>.</summary>
+public sealed class QueueListResult
+{
+    /// <summary>The queues, in name order.</summary>
+    public required IReadOnlyList<QueueRow> Queues { get; init; }
+
+    /// <summary>
+    /// Pass as <see cref="QueueListParams.After"/> to get the next page: the name of this page's last queue, or
+    /// <c>null</c> when no queue came after this page at the time of the call.
+    /// </summary>
+    public string? NextCursor { get; init; }
 }
 
 /// <summary>How <see cref="IKopiClient.QueuePauseAsync(string, QueuePauseOptions?, CancellationToken)"/> and <see cref="IKopiClient.QueueResumeAsync(string, QueuePauseOptions?, CancellationToken)"/> apply.</summary>
@@ -47,21 +60,21 @@ public sealed class QueuePauseOptions
 }
 
 /// <summary>A job or queue named in a call does not exist, or, for a local pause or resume, this client does not work the queue.</summary>
-public class KopiQueueNotFoundException : Exception
+public class KopiNotFoundException : Exception
 {
     /// <summary>Creates an exception with a default message.</summary>
-    public KopiQueueNotFoundException()
+    public KopiNotFoundException()
     {
     }
 
     /// <summary>Creates an exception with <paramref name="message"/>.</summary>
-    public KopiQueueNotFoundException(string? message)
+    public KopiNotFoundException(string? message)
         : base(message)
     {
     }
 
     /// <summary>Creates an exception with <paramref name="message"/> caused by <paramref name="innerException"/>.</summary>
-    public KopiQueueNotFoundException(string? message, Exception? innerException)
+    public KopiNotFoundException(string? message, Exception? innerException)
         : base(message, innerException)
     {
     }

@@ -261,7 +261,7 @@ public sealed partial class SqlServerDriverUnitTests
         var json = SqlServerExecutor.OutcomeBatch(
             [
                 new JobSetStateParams { Id = 7, State = JobState.Completed, FinalizedAt = at },
-                new JobSetStateParams { Id = 8, State = JobState.Retryable, Attempt = 2, Error = new AttemptError(at, 2, "x", null), ScheduledAt = at, MetadataUpdates = "{}" },
+                new JobSetStateParams { Id = 8, State = JobState.Retryable, Attempt = 2, Error = new AttemptError { At = at, Attempt = 2, Error = "x" }, ScheduledAt = at, MetadataUpdates = "{}" },
             ],
             0,
             2);

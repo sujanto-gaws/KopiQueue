@@ -19,8 +19,8 @@ public sealed class MigrateOptions
     public static readonly TimeSpan DefaultLockTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// The version to end at. Up: defaults to the latest version this library knows. Down: defaults to one version
-    /// below the current one; <c>0</c> reverts every migration.
+    /// The version to end at. Up: defaults to the latest version this library knows. Down: required; <c>0</c> reverts
+    /// every migration, which deletes the jobs too.
     /// </summary>
     public int? TargetVersion { get; init; }
 

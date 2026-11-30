@@ -42,13 +42,14 @@ public sealed class KopiMigrator
     public int LatestVersion => _migrations.Count;
 
     /// <summary>
-    /// Migrates up (by default to the latest version) or down (by default one version), as limited by
-    /// <see cref="MigrateOptions.TargetVersion"/>.
+    /// Migrates up (by default to the latest version) or down to <see cref="MigrateOptions.TargetVersion"/>. Down needs
+    /// a target, because reverting a migration can delete data.
     /// </summary>
     /// <param name="direction">Up or down.</param>
-    /// <param name="options">Target version, dry run and lock timeout. <c>null</c> uses the defaults.</param>
+    /// <param name="options">Target version, dry run and lock timeout. <c>null</c> uses the defaults, for up only.</param>
     /// <param name="cancellationToken">Cancels the run. A migration that already started is rolled back if it runs in a transaction.</param>
     /// <returns>The versions before and after, and each migration executed.</returns>
+    /// <exception cref="ArgumentException">The direction is down, and there is no <see cref="MigrateOptions.TargetVersion"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The up target is not between 1 and <see cref="LatestVersion"/>, or the down target is negative.</exception>
     /// <exception cref="KopiQueueMigrationException">
     /// The lock was not acquired in time, the recorded versions do not allow the run (for example a down target above
@@ -62,6 +63,11 @@ public sealed class KopiMigrator
         if (!Enum.IsDefined(direction))
         {
             throw new ArgumentOutOfRangeException(nameof(direction), direction, "Unknown migration direction.");
+        }
+
+        if (direction == MigrationDirection.Down && options.TargetVersion is null)
+        {
+            throw new ArgumentException("Migrating down needs a TargetVersion: the version to end at, or 0 to revert every migration.", nameof(options));
         }
 
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.LockTimeout, TimeSpan.Zero, nameof(options));

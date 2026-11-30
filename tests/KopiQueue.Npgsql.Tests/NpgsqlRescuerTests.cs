@@ -38,7 +38,7 @@ public sealed class NpgsqlRescuerTests(NpgsqlIntegrationFixture db)
                 AttemptedAt = j.Job.AttemptedAt!.Value,
                 State = j.To,
                 ScheduledAt = j.To == JobState.Discarded ? null : now.AddSeconds(1),
-                Error = new AttemptError(now, 1, "stuck", null),
+                Error = new AttemptError { At = now, Attempt = 1, Error = "stuck" },
             }),
         ];
         await using var listener = await Listener.StartAsync(Fixture.ConnectionString, schema.Name);

@@ -52,10 +52,10 @@ public abstract class EventTests<TFixture>(TFixture db)
         Assert.All(seen.Values, e =>
         {
             Assert.Equal(Queue, e.Queue);
-            Assert.InRange(e.JobStats!.QueueWaitDuration, TimeSpan.Zero, TimeSpan.FromSeconds(10));
-            Assert.InRange(e.JobStats.CompleteDuration, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+            Assert.InRange(e.Statistics!.QueueWaitDuration, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+            Assert.InRange(e.Statistics.CompleteDuration, TimeSpan.Zero, TimeSpan.FromSeconds(10));
         });
-        Assert.InRange(seen["complete"].JobStats!.RunDuration, TimeSpan.FromMilliseconds(40), TimeSpan.FromSeconds(10));
+        Assert.InRange(seen["complete"].Statistics!.RunDuration, TimeSpan.FromMilliseconds(40), TimeSpan.FromSeconds(10));
 
         await client.QueuePauseAsync(Queue, new QueuePauseOptions { LocalOnly = true }, Ct);
         await client.QueueResumeAsync(Queue, new QueuePauseOptions { LocalOnly = true }, Ct);

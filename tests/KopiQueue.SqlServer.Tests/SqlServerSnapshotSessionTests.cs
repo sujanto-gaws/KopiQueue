@@ -140,7 +140,7 @@ public sealed class SqlServerSnapshotSessionTests(SqlServerFixture db) : IClassF
                 new JobRescueParams
                 {
                     Id = rescue.Id, AttemptedAt = rescue.AttemptedAt!.Value, State = JobState.Retryable, ScheduledAt = stuck.Now,
-                    Error = new AttemptError(stuck.Now, rescue.Attempt, "stuck", null),
+                    Error = new AttemptError { At = stuck.Now, Attempt = rescue.Attempt, Error = "stuck" },
                 },
             ], Ct));
 

@@ -126,7 +126,7 @@ public sealed class InsertContext
     /// <summary>The caller's transaction, or <c>null</c> when the client inserts on a connection of its own.</summary>
     public DbTransaction? Transaction { get; }
 
-    /// <summary>Whether this is <see cref="IKopiClient.InsertManyFastAsync"/>, which returns a count instead of rows.</summary>
+    /// <summary>Whether this is an <c>InsertManyFastAsync</c> call, which returns a count instead of rows.</summary>
     public bool IsFast { get; }
 
     /// <summary>

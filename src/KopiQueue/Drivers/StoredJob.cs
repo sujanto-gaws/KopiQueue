@@ -80,6 +80,6 @@ internal static class StoredJob
         var trace = isObject && root.TryGetProperty("trace", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() is { Length: > 0 } text
             ? text
             : null;
-        return new AttemptError(at, attempt, error, trace);
+        return new AttemptError { At = at, Attempt = attempt, Error = error, Trace = trace };
     }
 }

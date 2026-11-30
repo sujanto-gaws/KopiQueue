@@ -202,6 +202,7 @@ Each task lists the requirement IDs it satisfies. Estimates are in engineer-days
 | 7.6 | Security review on both drivers | 2.5 | NFR-SEC-01..05 |
 | 7.7 | Docs polish, upgrade guide, Hangfire/Quartz migration guides, CHANGELOG | 3 | NFR-API-03 |
 | 7.8 | Bug-fix buffer | 6 | — |
+| 7.9 | Fetch settings per queue: poll interval and cooldown ([#185](https://github.com/sujanto-gaws/KopiQueue/issues/185)) | not estimated | FR-QUE-06 |
 
 **Exit criteria:** the acceptance criteria in §9 of [Requirements](01-requirements.md) are met.
 
@@ -374,3 +375,7 @@ nuget.org's documentation does not say whether a trusted publishing policy cover
    - Done 2026-11-30: 6.6 part 3, the fake client ([#61](https://github.com/sujanto-gaws/KopiQueue/issues/61)). `FakeKopiClient` inserts through the real client into memory, with unique jobs, and records the transaction each job was given. It can't follow commits and rollbacks, and supports only inserts, `JobGetAsync` and `Subscribe`. The insertion assertions work on it, and a shared suite compares its jobs with both databases' (design §11.1). This completes 6.6.
    - Done 2026-11-30: 6.7 the `kopi` tool, the EF Core migration helper and migrate-on-startup ([#62](https://github.com/sujanto-gaws/KopiQueue/issues/62)). `kopi migrate get` and the helper share one renderer, which needs no connection and also records each version, so `KopiMigrator` sees a schema installed either way. A test of the PostgreSQL line showed that version 4 must be committed before version 6 (55P04), so the helper runs version 4 outside EF Core's transaction, and `get` warns about it (design §8).
    - Decided 2026-11-30 by the owner, for the API review ([#64](https://github.com/sujanto-gaws/KopiQueue/issues/64)): pauses and external cancels keep their behaviour, and the requirements now describe it. A fetch in progress may still take jobs after a pause (FR-QUE-03). Without notifications, the limit on pauses, resumes and cancels reaching other clients includes the polling reads (FR-QUE-04, FR-DB-05). See design §3.8 and §5.8.
+   - Done 2026-11-30: 6.9 part 1, the API review ([#64](https://github.com/sujanto-gaws/KopiQueue/issues/64)). The owner approved its changes: bulk deletes without a filter must ask for all jobs, bulk inserts have separate overloads for the caller's transaction, migrating down needs a target, `QueueListAsync` returns a cursor, and some types were renamed or made smaller. Design §6.3 has the rules that keep the API compatible after the freeze.
+     - FR-EXE-07: 1.0 provides the client to workers through dependency injection, in hosted apps. A test on both databases covers it.
+     - FR-QUE-06 had no task. It's now task 7.9 ([#185](https://github.com/sujanto-gaws/KopiQueue/issues/185)), and only adds optional properties, so it can follow the freeze.
+     - Part 2 moves the API into the `PublicAPI.Shipped.txt` files. The driver API's entries keep their `[KQ0001]` marker, because it stays experimental until 2.0.

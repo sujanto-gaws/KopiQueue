@@ -47,7 +47,7 @@ public sealed class InsertOptions
     /// </summary>
     /// <remarks>
     /// Works with <see cref="IKopiClient.InsertAsync{TArgs}(TArgs, InsertOptions?, CancellationToken)"/> and
-    /// <see cref="IKopiClient.InsertManyAsync"/>, but not with <see cref="IKopiClient.InsertManyFastAsync"/>.
+    /// <c>InsertManyAsync</c>, but not with <c>InsertManyFastAsync</c>.
     /// </remarks>
     public UniqueOptions? Unique { get; init; }
 

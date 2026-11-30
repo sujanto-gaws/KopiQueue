@@ -227,7 +227,7 @@ public abstract class CancelTests<TFixture>(TFixture db)
 
         Assert.Equal(JobState.Cancelled, cancelled.State);
         Assert.Equal((JobState.Cancelled, cancelled.FinalizedAt), (again.State, again.FinalizedAt)); // finalised: left as it is
-        await Assert.ThrowsAsync<KopiQueueNotFoundException>(() => admin.JobCancelAsync(long.MaxValue, Ct));
+        await Assert.ThrowsAsync<KopiNotFoundException>(() => admin.JobCancelAsync(long.MaxValue, Ct));
     }
 
     private static async Task<KopiClient> StartedAsync(IKopiDriver driver, CancelWorker worker, NotificationMode mode, TimeSpan pollInterval)

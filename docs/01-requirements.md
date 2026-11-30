@@ -143,7 +143,7 @@ Priority: **P0** = required for 1.0 MVP · **P1** = required for 1.0 GA · **P2*
 | FR-EXE-04 | Never run more than `MaxWorkers` concurrent executions per queue per client | P0 |
 | FR-EXE-05 | Per-job timeout. A default comes from client config, a worker can override it, and an infinite timeout is allowed. On timeout the job's `CancellationToken` is cancelled and the attempt counts as an error | P0 |
 | FR-EXE-06 | Job completion is batched to reduce writes. A completed result MUST be durably written before the job is reported as completed through events | P0 |
-| FR-EXE-07 | A worker can reach the current job context (id, attempt, metadata) and the client from inside `WorkAsync` | P0 |
+| FR-EXE-07 | A worker can reach the current job context (id, attempt, metadata) and the client from inside `WorkAsync`. In 1.0, the client comes from dependency injection, in hosted apps | P0 |
 | FR-EXE-08 | Unhandled exceptions are captured and recorded in the job's `errors` history (attempt, timestamp, message, trace). They do not crash the host | P0 |
 | FR-EXE-09 | Worker middleware wraps execution in a pipeline, for example for logging, tenancy context or metrics | P1 |
 | FR-EXE-10 | A worker can record output data on the job, stored in metadata | P2 |
@@ -215,7 +215,7 @@ Priority: **P0** = required for 1.0 MVP · **P1** = required for 1.0 GA · **P2*
 |----|-------------|-----|
 | FR-ADM-01 | `JobGetAsync(id)` | P0 |
 | FR-ADM-02 | `JobListAsync(params)` with filters (kinds, queues, states, ids, priorities, metadata contains), sorting, and **cursor (keyset) pagination** | P1 |
-| FR-ADM-03 | `JobDeleteAsync(id)` (a running job cannot be deleted). Bulk `JobDeleteManyAsync(filter)` | P1 |
+| FR-ADM-03 | `JobDeleteAsync(id)` (a running job cannot be deleted). Bulk `JobDeleteManyAsync(filter)`, which refuses a call without a filter unless it asks for all jobs | P1 |
 | FR-ADM-04 | `QueueGetAsync`, `QueueListAsync`, `QueuePauseAsync`, `QueueResumeAsync`, `QueueUpdateAsync(metadata)` | P0 |
 | FR-ADM-05 | Every admin operation that changes data has a variant taking a caller transaction | P1 |
 
@@ -224,7 +224,7 @@ Priority: **P0** = required for 1.0 MVP · **P1** = required for 1.0 GA · **P2*
 | ID | Requirement | Pri |
 |----|-------------|-----|
 | FR-MIG-01 | Versioned, forward and backward migrations shipped inside the library. Applied versions are tracked in a migrations table with a "line" (`main`) | P0 |
-| FR-MIG-02 | Programmatic API: `MigrateAsync(direction, targetVersion?)`, `GetVersionsAsync`, `ValidateAsync` (is the schema current?) | P0 |
+| FR-MIG-02 | Programmatic API: `MigrateAsync(direction, targetVersion)` (the target is optional for up and required for down), `GetVersionsAsync`, `ValidateAsync` (is the schema current?) | P0 |
 | FR-MIG-03 | A `dotnet` CLI tool (`kopi migrate up|down|list|get --provider postgres|sqlserver`). `get` prints raw SQL so teams can embed it in Flyway, DbUp, SSDT/DACPAC or EF migrations | P0 |
 | FR-MIG-04 | An EF Core migration helper (`migrationBuilder.AddKopiQueueSchema(version)`) | P1 |
 | FR-MIG-05 | Custom database **schema** support (not only `public` / `dbo`) | P1 |

@@ -31,7 +31,7 @@ public abstract partial class DriverConformanceTests<TFixture>
         // A retryable job that really ran: attempt 1, attempted_at, attempted_by and one error.
         var ran = (await executor.JobInsertManyAsync([Job(kind, b)], Ct)).Single().Job;
         Assert.Single(await executor.JobGetAvailableAsync(new JobGetAvailableParams { Queue = b, Max = 1, ClientId = "worker-1" }, Ct));
-        var error = new AttemptError(past, 1, "boom", "at Worker.WorkAsync()");
+        var error = new AttemptError { At = past, Attempt = 1, Error = "boom", Trace = "at Worker.WorkAsync()" };
         await executor.JobSetStateIfRunningManyAsync([new JobSetStateParams { Id = ran.Id, State = JobState.Retryable, Error = error, ScheduledAt = past }], Ct);
 
         var due = (await executor.JobInsertManyAsync(

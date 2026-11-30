@@ -21,7 +21,7 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 - Event subscriptions (FR-OBS-01):
   - **`IKopiClient.Subscribe(params KopiEventKind[])`**, or `Subscribe(KopiSubscriptionOptions)` to set the capacity (default 100). It returns a `KopiEventSubscription` with a `ChannelReader<KopiEvent>`.
   - **Kinds:** `JobCompleted`, `JobFailed` (retry or discard; the row's state says which), `JobCancelled`, `JobSnoozed`, `QueuePaused` and `QueueResumed`.
-  - **Job events** are published after the outcome is stored, with the stored row and `JobStats`: queue wait, run and complete durations. They cover only the jobs this client works.
+  - **Job events** are published after the outcome is stored, with the stored row and `Statistics`: queue wait, run and complete durations. They cover only the jobs this client works.
   - **Delivery never slows the client.** A full subscription drops new events and counts them in `Dropped`.
   - **Lifetime:** a subscription ends when it is disposed or the client stops.
   - ([#58](https://github.com/sujanto-gaws/KopiQueue/issues/58))
@@ -76,6 +76,17 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 
 ### Changed
 
+- **Breaking, from the API review** (NFR-API-01). Code written for `0.5.0-beta.1` that uses these needs changes ([#64](https://github.com/sujanto-gaws/KopiQueue/issues/64)):
+  - **`JobDeleteManyAsync`** throws `ArgumentException` when no filter is set. Set the new `JobDeleteManyParams.AllJobs` to `true` to allow that. An empty `MetadataContains` doesn't count as a filter, because it matches every job.
+  - **`InsertManyAsync` and `InsertManyFastAsync`** have separate overloads with and without a `DbTransaction`, as `InsertAsync` does. A `null` transaction now throws `ArgumentNullException`; before, the jobs were inserted and committed outside any caller's transaction. To insert without a transaction, leave the argument out.
+  - **`KopiMigrator.MigrateAsync(MigrationDirection.Down)`** needs a `TargetVersion` (FR-MIG-02). Before, it went down one version, which on SQL Server deletes every job.
+  - **`IKopiClient.QueueListAsync`** returns a `QueueListResult`, with the `Queues` and a `NextCursor` to pass as `After`.
+  - **`AttemptError`** has `init` properties instead of a positional constructor and `Deconstruct`. `At`, `Attempt` and `Error` are required.
+  - **`KopiQueueNotFoundException`** is now `KopiNotFoundException`.
+  - **`PeriodicJob.Constructor`** is now `CreateRequest`, and the `PeriodicJob` constructor's parameter `createRequest`.
+  - **`JobKindRegistry`:** only the static `GetKind` methods are still public.
+  - **`KopiQueueBuilder`:** the `Workers`, `ArgsSerializer`, `RetryPolicy` and `PeriodicJobs` properties are no longer public. The methods that set them haven't changed.
+  - **Other implementations of `IKopiClient`** need the new bulk insert overloads and the new `QueueListAsync` result. From 1.0, new methods have a default implementation.
 - The requirements and the `QueuePauseAsync` and `JobCancelAsync` docs now describe how pauses and cancels work. Their behaviour hasn't changed ([#64](https://github.com/sujanto-gaws/KopiQueue/issues/64)):
   - **A fetch already in progress** may still take up to one batch of jobs on each client, including jobs inserted after the pause, and they run. This also applies to local pauses (FR-QUE-03).
   - **Without notifications,** a pause, resume or cancel reaches other clients within one poll interval plus the time of their polling reads before and after it (FR-QUE-04, FR-DB-05). The design lists what can add to this.

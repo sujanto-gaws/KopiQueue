@@ -30,8 +30,8 @@ public abstract partial class DriverConformanceTests<TFixture>
         var (executor, tx, jobs) = await RunningAsync(2);
         await using var _ = tx;
         var at = Microseconds(DateTimeOffset.UtcNow);
-        var withTrace = new AttemptError(at, 1, "boom \"quoted\" ü", "at Worker.WorkAsync()\n  at Executor");
-        var withoutTrace = new AttemptError(at, 1, "timed out", null);
+        var withTrace = new AttemptError { At = at, Attempt = 1, Error = "boom \"quoted\" ü", Trace = "at Worker.WorkAsync()\n  at Executor" };
+        var withoutTrace = new AttemptError { At = at, Attempt = 1, Error = "timed out" };
 
         var rows = await executor.JobSetStateIfRunningManyAsync(
             [
@@ -74,7 +74,7 @@ public abstract partial class DriverConformanceTests<TFixture>
 
         var rows = await executor.JobSetStateIfRunningManyAsync(
             [
-                new JobSetStateParams { Id = jobs[0].Id, State = JobState.Retryable, Error = new AttemptError(at, 1, "late", null), ScheduledAt = Later },
+                new JobSetStateParams { Id = jobs[0].Id, State = JobState.Retryable, Error = new AttemptError { At = at, Attempt = 1, Error = "late" }, ScheduledAt = Later },
                 new JobSetStateParams { Id = available.Id, State = JobState.Completed, FinalizedAt = at, MetadataUpdates = """{"note": "kept"}""" },
             ],
             Ct);
@@ -91,7 +91,7 @@ public abstract partial class DriverConformanceTests<TFixture>
         var (executor, tx, jobs) = await RunningAsync(4, metadata: """{"cancel_attempted_at": "2026-11-26T00:00:00Z"}""");
         await using var _ = tx;
         var at = Microseconds(DateTimeOffset.UtcNow);
-        var error = new AttemptError(at, 1, "interrupted", null);
+        var error = new AttemptError { At = at, Attempt = 1, Error = "interrupted" };
 
         var rows = await executor.JobSetStateIfRunningManyAsync(
             [

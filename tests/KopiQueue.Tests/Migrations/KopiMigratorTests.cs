@@ -35,6 +35,22 @@ public sealed class KopiMigratorTests
         Assert.Equal([1, 2, 3], driver.Applied);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MigrateAsync_down_needs_a_target(bool dryRun)
+    {
+        var driver = new FakeDriver { Applied = [1, 2, 3] };
+        var migrator = Migrator(driver, 3);
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(
+            () => migrator.MigrateAsync(MigrationDirection.Down, new MigrateOptions { DryRun = dryRun }, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => migrator.MigrateAsync(MigrationDirection.Down, cancellationToken: Ct));
+
+        Assert.Contains("TargetVersion", ex.Message, StringComparison.Ordinal);
+        Assert.Equal([1, 2, 3], driver.Applied);
+    }
+
     [Fact]
     public async Task MigrateAsync_uses_the_lock_timeout()
     {

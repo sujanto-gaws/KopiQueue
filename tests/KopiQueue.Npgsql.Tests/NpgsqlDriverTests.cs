@@ -178,7 +178,7 @@ public sealed class NpgsqlDriverTests(PostgresFixture db) : IClassFixture<Postgr
         Assert.Equal((JobState.Retryable, 1), (job.State, job.Attempt));
         Assert.Equal(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), job.AttemptedAt);
         Assert.Equal(["host-1"], job.AttemptedBy);
-        Assert.Equal([new AttemptError(new DateTimeOffset(2026, 1, 1, 0, 0, 1, 500, TimeSpan.Zero), 1, "boom", "at X")], job.Errors);
+        Assert.Equal([new AttemptError { At = new DateTimeOffset(2026, 1, 1, 0, 0, 1, 500, TimeSpan.Zero), Attempt = 1, Error = "boom", Trace = "at X" }], job.Errors);
     }
 
     [Fact]
@@ -415,10 +415,10 @@ public sealed class NpgsqlDriverTests(PostgresFixture db) : IClassFixture<Postgr
 
         Assert.Equal(
             """{"at":"2026-01-01T00:00:01.5Z","attempt":3,"error":"boom","trace":""}""",
-            StoredJob.FormatError(new AttemptError(at, 3, "boom", null)));
+            StoredJob.FormatError(new AttemptError { At = at, Attempt = 3, Error = "boom" }));
         Assert.Equal(
             """{"at":"2026-01-01T00:00:01Z","attempt":1,"error":"x","trace":"at Y"}""",
-            StoredJob.FormatError(new AttemptError(at.AddMilliseconds(-500), 1, "x", "at Y")));
+            StoredJob.FormatError(new AttemptError { At = at.AddMilliseconds(-500), Attempt = 1, Error = "x", Trace = "at Y" }));
         Assert.Null(StoredJob.ParseError("""{"at":"2026-01-01T00:00:01Z","attempt":1,"error":"x","trace":""}""").Trace);
     }
 

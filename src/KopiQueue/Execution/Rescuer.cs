@@ -169,7 +169,7 @@ internal sealed partial class Rescuer : IMaintenanceService
             return null;
         }
 
-        var error = new AttemptError(now, job.Attempt, StuckMessage(threshold), null);
+        var error = new AttemptError { At = now, Attempt = job.Attempt, Error = StuckMessage(threshold) };
         if (job.Attempt >= job.MaxAttempts)
         {
             return new JobRescueParams { Id = job.Id, AttemptedAt = attemptedAt, State = JobState.Discarded, Error = error };

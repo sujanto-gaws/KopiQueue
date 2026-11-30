@@ -429,7 +429,7 @@ public sealed partial class JobExecutorTests
 
         var completion = Assert.Single(completer.Completions);
         Assert.Equal((JobState.Cancelled, time.GetUtcNow(), (DateTimeOffset?)null), (completion.State, completion.FinalizedAt!.Value, completion.ScheduledAt));
-        Assert.Equal(new AttemptError(startedAt, 1, "customer deleted", null), completion.Error);
+        Assert.Equal(new AttemptError { At = startedAt, Attempt = 1, Error = "customer deleted" }, completion.Error);
         Assert.Null(completion.Attempt);
     }
 
@@ -546,7 +546,7 @@ public sealed partial class JobExecutorTests
         Id = 7, Kind = kind, Queue = "default", State = JobState.Running, Priority = 1, ArgsJson = args, MetadataJson = metadata,
         Tags = [], Attempt = attempt, MaxAttempts = maxAttempts, CreatedAt = DateTimeOffset.UnixEpoch, ScheduledAt = DateTimeOffset.UnixEpoch,
         AttemptedAt = DateTimeOffset.UnixEpoch, AttemptedBy = ["c"],
-        Errors = [.. Enumerable.Range(1, errors).Select(i => new AttemptError(DateTimeOffset.UnixEpoch, i, "earlier", null))],
+        Errors = [.. Enumerable.Range(1, errors).Select(i => new AttemptError { At = DateTimeOffset.UnixEpoch, Attempt = i, Error = "earlier" })],
     };
 
     [JobKind("ping")]

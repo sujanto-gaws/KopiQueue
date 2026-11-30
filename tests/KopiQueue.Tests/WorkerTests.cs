@@ -275,7 +275,7 @@ public sealed class WorkerTests
         MaxAttempts = 25,
         AttemptedAt = new DateTimeOffset(2026, 11, 26, 12, 0, 5, TimeSpan.Zero),
         AttemptedBy = ["client-1"],
-        Errors = [new AttemptError(new DateTimeOffset(2026, 11, 26, 11, 0, 0, TimeSpan.Zero), 2, "boom", null)],
+        Errors = [new AttemptError { At = new DateTimeOffset(2026, 11, 26, 11, 0, 0, TimeSpan.Zero), Attempt = 2, Error = "boom" }],
         CreatedAt = new DateTimeOffset(2026, 11, 26, 10, 0, 0, TimeSpan.Zero),
         ScheduledAt = new DateTimeOffset(2026, 11, 26, 12, 0, 0, TimeSpan.Zero),
     };
