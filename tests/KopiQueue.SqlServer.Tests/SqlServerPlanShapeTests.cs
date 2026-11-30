@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using KopiQueue.Drivers;
@@ -31,6 +32,33 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
     /// </summary>
     private const string FilteredRead = "OPTION (RECOMPILE)";
 
+    /// <summary>
+    /// Part of each statement that locks jobs, with its whitespace collapsed. The tests wait for all of them: a plan that
+    /// Query Store hasn't recorded yet isn't checked, and a number of plans doesn't show which one is missing.
+    /// </summary>
+    private static readonly string[] LockingStatements =
+    [
+        "INSERT INTO @due (id,", // schedule: locks the due jobs
+        "UPDATE j SET state = CASE WHEN c.id IS NULL", // schedule
+        "WITH locked AS (", // fetch
+        "UPDATE j SET attempt = CASE", // save
+        "UPDATE j SET state = r.state", // rescue
+        ".kopi_job SET state = CASE WHEN state = 'running'", // cancel
+        ".kopi_job SET state = 'available'", // retry
+        ".kopi_job OUTPUT deleted.id", // delete
+        "JOIN @expired AS e", // the job cleaner
+    ];
+
+    /// <summary>
+    /// Delete-many's delete. Query Store on SQL Server 2025 (17.0.1000.7) records neither of delete-many's statements, for
+    /// a reason we don't know, even after a flush. So from 2025 the tests check its plan only if it's there. Its
+    /// <c>FORCESEEK</c> still rules out a scan: SQL Server fails a statement whose hint it can't follow.
+    /// </summary>
+    private const string DeleteManyStatement = "JOIN @matched AS m";
+
+    /// <summary>Starts one job by ID, for the worker test harness. Only the small-table test runs it.</summary>
+    private const string StartStatement = ".kopi_job SET state = 'running', attempt = attempt + 1";
+
     private static readonly XNamespace Showplan = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
 
     private static readonly DateTimeOffset Past = DateTimeOffset.UtcNow.AddHours(-1);
@@ -50,7 +78,7 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
 
         await RunEveryJobStatementAsync(executor, schema);
 
-        var plans = await PlansAsync(schema);
+        var plans = await PlansAsync(schema, LockingStatements);
         Assert.True(plans.Count >= 20, $"Query Store recorded only {plans.Count} plans.");
         var scans = plans
             .Where(p => !p.Text.Contains(TestSetup, StringComparison.Ordinal) && !p.Text.Contains(FilteredRead, StringComparison.Ordinal))
@@ -88,12 +116,12 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
         await executor.JobRetryAsync(saved.Id, Ct);
         await executor.JobDeleteAsync(saved.Id, Ct);
         await executor.JobDeleteFinalizedAsync(new JobDeleteFinalizedParams { CompletedRetention = TimeSpan.FromDays(1), Max = 10 }, Ct);
-        await executor.JobDeleteManyAsync(new JobDeleteManyQuery { Filter = new JobDeleteManyParams { Queues = ["none"] }, Max = 10 }, Ct);
+        await executor.JobDeleteManyAsync(new JobDeleteManyQuery { Filter = new JobDeleteManyParams { Queues = ["default"] }, Max = 10 }, Ct);
 
-        var locking = (await PlansAsync(schema))
+        var locking = (await PlansAsync(schema, [.. LockingStatements, StartStatement]))
             .Where(p => Regex.IsMatch(p.Text, @"\b(UPDATE|DELETE|UPDLOCK)\b") && JobTableAccess(p.Plan, schema).Any())
             .ToList();
-        Assert.True(locking.Count >= 10, $"Query Store recorded only {locking.Count} plans of statements that lock jobs.");
+        Assert.True(locking.Count >= 10, $"Only {locking.Count} plans of statements that lock jobs were checked.");
         var scans = locking
             .SelectMany(p => JobTableAccess(p.Plan, schema).Where(op => !op.EndsWith("Seek", StringComparison.Ordinal)).Select(op => $"{op}: {Shorten(p.Text)}"))
             .Distinct()
@@ -204,8 +232,36 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
         }
     }
 
-    /// <summary>The text and plan of every statement Query Store recorded on <paramref name="schema"/>'s tables.</summary>
-    private async Task<List<(string Text, string Plan)>> PlansAsync(string schema)
+    /// <summary>
+    /// The text and plan of every statement Query Store recorded on <paramref name="schema"/>'s tables, once they include
+    /// each of <paramref name="expected"/> and, before SQL Server 2025, <see cref="DeleteManyStatement"/>, within 30 s.
+    /// </summary>
+    /// <remarks>
+    /// Query Store records plans in the background, so on a busy server the latest ones can be missing at first. A
+    /// statement can have several plans, so its text isn't enough: this also waits for a query that it runs last.
+    /// </remarks>
+    private async Task<List<(string Text, string Plan)>> PlansAsync(string schema, IEnumerable<string> expected)
+    {
+        await db.ScalarAsync($"SELECT COUNT(*) AS last_query FROM [{schema}].kopi_queue");
+        var major = Convert.ToInt32(await db.ScalarAsync("SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int)"), CultureInfo.InvariantCulture);
+        string[] all = [.. expected, .. major < 17 ? [DeleteManyStatement] : Array.Empty<string>(), "AS last_query"];
+        var limit = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            var plans = await RecordedPlansAsync(schema);
+            var texts = plans.Select(p => Flatten(p.Text)).ToList();
+            var missing = all.Where(e => !texts.Any(t => t.Contains(e, StringComparison.Ordinal))).ToList();
+            if (missing.Count == 0)
+            {
+                return plans;
+            }
+
+            Assert.True(DateTime.UtcNow < limit, "Query Store didn't record these statements within 30 s:\n" + string.Join("\n", missing));
+            await Task.Delay(50, Ct);
+        }
+    }
+
+    private async Task<List<(string Text, string Plan)>> RecordedPlansAsync(string schema)
     {
         await using var connection = await db.OpenConnectionAsync(Ct);
         await using var cmd = new SqlCommand(
@@ -241,9 +297,12 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
 
     private static string Shorten(string text)
     {
-        var flat = string.Join(' ', text.Split((char[])['\r', '\n', '\t', ' '], StringSplitOptions.RemoveEmptyEntries));
+        var flat = Flatten(text);
         return flat.Length <= 160 ? flat : flat[..160] + "…";
     }
+
+    private static string Flatten(string text) =>
+        string.Join(' ', text.Split((char[])['\r', '\n', '\t', ' '], StringSplitOptions.RemoveEmptyEntries));
 
     private static byte[] Key(int i)
     {
