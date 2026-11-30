@@ -6,8 +6,7 @@ using KopiQueue.Execution;
 namespace KopiQueue.Testing;
 
 /// <summary>
-/// Creates a <see cref="TestWorker{TArgs}"/>, which runs one job at a time through a worker as a client would (FR-TST-02;
-/// design §11.1).
+/// Creates a <see cref="TestWorker{TArgs}"/>, which runs one job at a time through a worker as a client would.
 /// </summary>
 /// <example>
 /// <code>

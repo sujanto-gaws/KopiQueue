@@ -4,13 +4,13 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace KopiQueue.Migrations;
 
 /// <summary>
-/// Migrates the KopiQueue schema of one migration line (FR-MIG-02). Get one from a driver package, for example
+/// Migrates the KopiQueue schema of one migration line. Get one from a driver package, for example
 /// <c>new NpgsqlDriver(dataSource).CreateMigrator()</c> in <c>KopiQueue.Npgsql</c>, or <c>IKopiDriver.CreateMigrator</c>.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Safe to run from several processes at once: <see cref="MigrateAsync"/> holds a database lock for the whole run,
-/// and a process that gets the lock after another has finished finds nothing left to do (FR-MIG-06).
+/// and a process that gets the lock after another has finished finds nothing left to do.
 /// Each migration runs in its own transaction together with the row that records it.
 /// </para>
 /// <para>Instances are thread-safe and hold no connection between calls.</para>
@@ -91,7 +91,7 @@ public sealed class KopiMigrator
         return [.. versions.OrderBy(v => v.Version)];
     }
 
-    /// <summary>Checks whether the schema is at the latest version this library knows (FR-MIG-02). Does not take the migration lock.</summary>
+    /// <summary>Checks whether the schema is at the latest version this library knows. Does not take the migration lock.</summary>
     /// <exception cref="KopiQueueMigrationException">The recorded versions have gaps.</exception>
     public async Task<MigrationValidationResult> ValidateAsync(CancellationToken cancellationToken = default)
     {

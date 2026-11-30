@@ -1,7 +1,7 @@
 namespace KopiQueue;
 
 /// <summary>
-/// Decides when a failed job runs again (FR-ERR-01, FR-ERR-02; design §5.4). A worker's <c>NextRetry</c> override wins
+/// Decides when a failed job runs again. A worker's <c>NextRetry</c> override wins
 /// over the client's policy.
 /// </summary>
 public interface IRetryPolicy

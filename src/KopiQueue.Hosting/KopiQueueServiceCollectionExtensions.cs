@@ -6,12 +6,12 @@ using Microsoft.Extensions.Options;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Registers KopiQueue with the Generic Host (FR-HST-01, FR-HST-02; design §6.2).</summary>
+/// <summary>Registers KopiQueue with the Generic Host.</summary>
 public static class KopiQueueServiceCollectionExtensions
 {
     /// <summary>
     /// Registers a <see cref="KopiClient"/> (also as <see cref="IKopiClient"/>) and a hosted service that starts it with
-    /// the host and stops it gracefully when the host stops (FR-HST-03). Without queues and workers the client is
+    /// the host and stops it gracefully when the host stops. Without queues and workers the client is
     /// insert-only and the hosted service does nothing.
     /// </summary>
     /// <remarks>

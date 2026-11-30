@@ -7,7 +7,7 @@ using KopiQueue.Drivers;
 namespace KopiQueue;
 
 /// <summary>
-/// Which jobs an admin call matches (FR-ADM-02, FR-ADM-03): the jobs that pass every filter set. A <c>null</c> filter
+/// Which jobs an admin call matches: the jobs that pass every filter set. A <c>null</c> filter
 /// matches any job; an empty list matches none.
 /// </summary>
 public abstract class JobFilter
@@ -101,7 +101,7 @@ public enum JobListOrderBy
     FinalizedAt,
 }
 
-/// <summary>Which jobs <see cref="IKopiClient.JobListAsync"/> returns, in what order, and from where (FR-ADM-02).</summary>
+/// <summary>Which jobs <see cref="IKopiClient.JobListAsync"/> returns, in what order, and from where.</summary>
 /// <example>
 /// <code>
 /// var page = await client.JobListAsync(new JobListParams { States = [JobState.Discarded], OrderBy = JobListOrderBy.FinalizedAt, Descending = true });
@@ -149,7 +149,7 @@ public sealed class JobListResult
 }
 
 /// <summary>
-/// Which jobs <see cref="IKopiClient.JobDeleteManyAsync(JobDeleteManyParams, CancellationToken)"/> deletes (FR-ADM-03).
+/// Which jobs <see cref="IKopiClient.JobDeleteManyAsync(JobDeleteManyParams, CancellationToken)"/> deletes.
 /// Set at least one filter, or <see cref="AllJobs"/>.
 /// </summary>
 public sealed class JobDeleteManyParams : JobFilter

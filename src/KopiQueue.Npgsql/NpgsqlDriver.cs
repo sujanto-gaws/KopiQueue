@@ -11,7 +11,7 @@ namespace KopiQueue.Npgsql;
 public sealed class NpgsqlDriverOptions
 {
     /// <summary>
-    /// The schema that holds the tables, for example <c>queue</c> (FR-MIG-05). It must already exist.
+    /// The schema that holds the tables, for example <c>queue</c>. It must already exist.
     /// Default: <c>null</c>, which uses the connection's <c>search_path</c>.
     /// </summary>
     /// <remarks>1-63 letters, digits or underscores, not starting with a digit.</remarks>
@@ -26,7 +26,7 @@ public sealed class NpgsqlDriverOptions
 
     /// <summary>
     /// The connection string of the notifier's LISTEN connection, when it must bypass the data source: for example when
-    /// the data source goes through PgBouncer in transaction mode or a proxy, which drop LISTEN (spike 0.7 D7).
+    /// the data source goes through PgBouncer in transaction mode or a proxy, which drop LISTEN.
     /// Default: <c>null</c>, which derives the connection from the data source, credentials included.
     /// </summary>
     /// <remarks>KopiQueue always turns pooling off on this connection and sets <see cref="NotifierKeepAlive"/>.</remarks>
@@ -34,14 +34,14 @@ public sealed class NpgsqlDriverOptions
 
     /// <summary>
     /// Npgsql's TCP keep-alive on the notifier connection, which is how a silently dead connection is found: in about
-    /// twice this time (NFR-REL-04a, spike 0.7). Default: 5 s. Rounded up to whole seconds.
+    /// twice this time. Default: 5 s. Rounded up to whole seconds.
     /// </summary>
     public TimeSpan NotifierKeepAlive { get; init; } = DefaultNotifierKeepAlive;
 
     internal static TimeSpan DefaultNotifierKeepAlive { get; } = TimeSpan.FromSeconds(5);
 }
 
-/// <summary>The PostgreSQL driver for KopiQueue, on Npgsql (FR-DB-01). The schema is River-compatible.</summary>
+/// <summary>The PostgreSQL driver for KopiQueue, on Npgsql. The schema is River-compatible.</summary>
 /// <example>
 /// <code>
 /// var driver = new NpgsqlDriver(dataSource, new NpgsqlDriverOptions { Schema = "queue" });

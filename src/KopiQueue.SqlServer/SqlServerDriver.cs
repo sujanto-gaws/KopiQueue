@@ -10,7 +10,7 @@ namespace KopiQueue.SqlServer;
 /// <summary>Where the KopiQueue schema lives in a SQL Server database.</summary>
 public sealed class SqlServerDriverOptions
 {
-    /// <summary>The schema that holds the tables, for example <c>queue</c> (FR-MIG-05). It must already exist. Default: <c>dbo</c>.</summary>
+    /// <summary>The schema that holds the tables, for example <c>queue</c>. It must already exist. Default: <c>dbo</c>.</summary>
     /// <remarks>1-63 letters, digits or underscores, not starting with a digit.</remarks>
     public string Schema { get; init; } = SqlServerMigrationDriver.DefaultSchema;
 
@@ -23,8 +23,8 @@ public sealed class SqlServerDriverOptions
 }
 
 /// <summary>
-/// The SQL Server and Azure SQL driver for KopiQueue, on Microsoft.Data.SqlClient (FR-DB-02). The schema is
-/// KopiQueue's own (design §4.4); it needs SQL Server 2019 or later, at database compatibility level 150 or later.
+/// The SQL Server and Azure SQL driver for KopiQueue, on Microsoft.Data.SqlClient. The schema is
+/// KopiQueue's own; it needs SQL Server 2019 or later, at database compatibility level 150 or later.
 /// </summary>
 /// <example>
 /// <code>
@@ -38,7 +38,7 @@ public sealed class SqlServerDriverOptions
 /// which gives them a connection pool of their own.
 /// </para>
 /// <para>
-/// SQL Server cannot notify other processes, so clients on this driver find new work by polling (FR-DB-04). Every session
+/// SQL Server cannot notify other processes, so clients on this driver find new work by polling. Every session
 /// the driver uses is first checked for the settings KopiQueue's tables need: see <see cref="CreateMigrator"/>.
 /// </para>
 /// <para>Thread-safe. The driver holds no connections of its own: it opens pooled ones per operation.</para>

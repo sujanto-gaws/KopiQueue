@@ -2,7 +2,7 @@ using KopiQueue;
 
 namespace OpenTelemetry.Metrics;
 
-/// <summary>Collects KopiQueue's metrics with OpenTelemetry (FR-OBS-03; design §10).</summary>
+/// <summary>Collects KopiQueue's metrics with OpenTelemetry.</summary>
 public static class KopiQueueMeterProviderBuilderExtensions
 {
     /// <summary>

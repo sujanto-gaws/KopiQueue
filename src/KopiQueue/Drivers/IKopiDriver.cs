@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 namespace KopiQueue.Drivers;
 
 /// <summary>
-/// A database driver: everything database-specific that the rest of KopiQueue needs (design §8).
+/// A database driver: everything database-specific that the rest of KopiQueue needs.
 /// The packages <c>KopiQueue.Npgsql</c> and <c>KopiQueue.SqlServer</c> provide one each.
 /// </summary>
 /// <remarks>
@@ -24,7 +24,7 @@ public interface IKopiDriver
 
     /// <summary>
     /// An executor that runs operations on the connection and inside the transaction of <paramref name="transaction"/>,
-    /// so they commit or roll back with it (FR-INS-02).
+    /// so they commit or roll back with it.
     /// </summary>
     /// <remarks>
     /// The caller owns the transaction: the executor never commits, rolls back or disposes it. Once it has completed,
@@ -33,40 +33,40 @@ public interface IKopiDriver
     /// <exception cref="ArgumentException">The transaction belongs to another database client, for example a <c>SqlTransaction</c> passed to the PostgreSQL driver.</exception>
     IKopiExecutor GetExecutor(DbTransaction transaction);
 
-    /// <summary>Creates a migrator for the driver's schema (FR-MIG-02).</summary>
+    /// <summary>Creates a migrator for the driver's schema.</summary>
     /// <param name="loggerFactory">Logs each migration. <c>null</c> disables logging.</param>
     KopiMigrator CreateMigrator(ILoggerFactory? loggerFactory = null);
 
     /// <summary>
-    /// Creates the listener that the client's notifier connects through (design §3, FR-EXE-03), or returns <c>null</c>
-    /// when the database cannot notify other processes, so the client polls (FR-DB-04). Returns <c>null</c> exactly
+    /// Creates the listener that the client's notifier connects through, or returns <c>null</c>
+    /// when the database cannot notify other processes, so the client polls. Returns <c>null</c> exactly
     /// when <see cref="DriverCapabilities.ListenNotify"/> is <c>false</c>.
     /// </summary>
     IKopiListener? CreateListener();
 }
 
-/// <summary>Database operations, typed: no SQL reaches the core (design §8).</summary>
+/// <summary>Database operations, typed: no SQL reaches the core.</summary>
 /// <remarks>Experimental (<c>KQ0001</c>): see <see cref="IKopiDriver"/>.</remarks>
 [Experimental(DiagnosticIds.ExperimentalDriver)]
 public interface IKopiExecutor
 {
     /// <summary>
     /// Inserts jobs and returns them as stored, in the order given. All jobs are inserted or none: in the caller's
-    /// transaction, or in the driver's own (FR-INS-04). A driver with <see cref="DriverCapabilities.MaxRowsPerStatement"/>
+    /// transaction, or in the driver's own. A driver with <see cref="DriverCapabilities.MaxRowsPerStatement"/>
     /// splits larger batches into several statements itself.
     /// </summary>
     /// <remarks>
     /// On a driver with <see cref="DriverCapabilities.ListenNotify"/>, the insert also notifies each queue that received
     /// <see cref="JobState.Available"/> jobs, once, in the same transaction, so the notification is delivered only if the
-    /// insert commits (FR-INS-07).
+    /// insert commits.
     /// </remarks>
     /// <exception cref="ArgumentException">A job is malformed in a way the database cannot represent, for example a tag containing a comma.</exception>
     /// <exception cref="NotSupportedException">A job has a unique key: unique jobs are not supported yet.</exception>
     Task<IReadOnlyList<JobInsertResult>> JobInsertManyAsync(IReadOnlyList<JobInsertParams> jobs, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Inserts jobs on the fastest path the database has and returns how many were inserted, without reading them back
-    /// (FR-INS-04): binary <c>COPY</c> when <see cref="DriverCapabilities.BulkCopy"/> is set, batched inserts otherwise.
+    /// Inserts jobs on the fastest path the database has and returns how many were inserted, without reading them back:
+    /// binary <c>COPY</c> when <see cref="DriverCapabilities.BulkCopy"/> is set, batched inserts otherwise.
     /// All jobs are inserted or none, and notifications follow the same rules as <see cref="JobInsertManyAsync"/>.
     /// </summary>
     /// <exception cref="ArgumentException">A job is malformed in a way the database cannot represent.</exception>
@@ -77,20 +77,20 @@ public interface IKopiExecutor
     Task<JobRow?> JobGetByIdAsync(long id, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Locks and starts up to <see cref="JobGetAvailableParams.Max"/> jobs of one queue for one client (design §5.1):
+    /// Locks and starts up to <see cref="JobGetAvailableParams.Max"/> jobs of one queue for one client:
     /// jobs that are <see cref="JobState.Available"/> and due by the database's clock, in the order
-    /// <c>priority, scheduled_at, id</c> (FR-EXE-02). Each returned job is <see cref="JobState.Running"/>, its
+    /// <c>priority, scheduled_at, id</c>. Each returned job is <see cref="JobState.Running"/>, its
     /// <see cref="JobRow.Attempt"/> is one higher, <see cref="JobRow.AttemptedAt"/> is the database's now, and the client
     /// ID is appended to <see cref="JobRow.AttemptedBy"/>, which keeps the newest
     /// <see cref="JobGetAvailableParams.MaxAttemptedBy"/> entries. Jobs locked by another transaction are skipped, so
-    /// concurrent fetchers never get the same job (FR-EXE-01).
+    /// concurrent fetchers never get the same job.
     /// </summary>
     /// <returns>The started jobs, in fetch order. Empty when nothing is due.</returns>
     Task<IReadOnlyList<JobRow>> JobGetAvailableAsync(JobGetAvailableParams parameters, CancellationToken cancellationToken);
 
     /// <summary>
     /// Starts job <see cref="JobStartParams.Id"/> in one statement, whatever its queue and priority and whether or not it
-    /// is due, for the worker test harness (FR-TST-02): clients fetch with <see cref="JobGetAvailableAsync"/>. A job that is
+    /// is due, for the worker test harness: clients fetch with <see cref="JobGetAvailableAsync"/>. A job that is
     /// <see cref="JobState.Available"/> or <see cref="JobState.Scheduled"/> changes as if it had been fetched; its
     /// <see cref="JobRow.ScheduledAt"/> is kept. A job in any other state is left as it is. A row that another
     /// transaction holds is waited for.
@@ -99,7 +99,7 @@ public interface IKopiExecutor
     Task<JobRow?> JobStartAsync(JobStartParams parameters, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Records the outcomes of finished attempts in one statement (design §5.3), as River's
+    /// Records the outcomes of finished attempts in one statement, as River's
     /// <c>JobSetStateIfRunningMany</c>. Only a job that is still <see cref="JobState.Running"/> changes; a job that was
     /// rescued, cancelled or deleted meanwhile keeps its row, except that <see cref="JobSetStateParams.MetadataUpdates"/>
     /// is merged either way. A running job whose cancellation was asked for (<c>cancel_attempted_at</c> in its metadata)
@@ -110,14 +110,14 @@ public interface IKopiExecutor
     Task<IReadOnlyList<JobRow>> JobSetStateIfRunningManyAsync(IReadOnlyList<JobSetStateParams> jobs, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The scheduler's batch (design §5.7, FR-SCH-01, FR-MNT-02), in one statement: makes up to
+    /// The scheduler's batch, in one statement: makes up to
     /// <see cref="JobScheduleParams.Max"/> <see cref="JobState.Scheduled"/> and <see cref="JobState.Retryable"/> jobs that
     /// are due by the database's clock <see cref="JobState.Available"/>, most overdue first. Nothing else about them
     /// changes. Jobs locked by another transaction are skipped; the statement never waits for them.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A unique job (design §5.6) whose unique states leave out <see cref="JobState.Retryable"/> may find its slot taken by
+    /// A unique job whose unique states leave out <see cref="JobState.Retryable"/> may find its slot taken by
     /// a duplicate inserted while it waited, or by another due duplicate in the same batch: the oldest due one keeps the
     /// slot if it is free. Each job that would conflict is <see cref="JobState.Discarded"/> instead, finalised at the
     /// database's now with <see cref="JobScheduleParams.UniqueConflictError"/> appended to its errors, and the rest of the
@@ -126,14 +126,14 @@ public interface IKopiExecutor
     /// </para>
     /// <para>
     /// On a driver with <see cref="DriverCapabilities.ListenNotify"/>, each queue that got an available job is notified once,
-    /// in the same transaction, so the notification is delivered only on commit (design §4.3).
+    /// in the same transaction, so the notification is delivered only on commit.
     /// </para>
     /// </remarks>
     /// <returns>The jobs the batch changed, in ID order: promoted and discarded.</returns>
     Task<IReadOnlyList<JobScheduleResult>> JobScheduleAsync(JobScheduleParams parameters, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The rescuer's candidates (design §5.7, FR-MNT-03): up to <see cref="JobListStuckParams.Max"/> jobs that are
+    /// The rescuer's candidates: up to <see cref="JobListStuckParams.Max"/> jobs that are
     /// <see cref="JobState.Running"/> and whose <see cref="JobRow.AttemptedAt"/> is more than
     /// <see cref="JobListStuckParams.StuckAfter"/> before the database's now, oldest attempt first. Nothing is locked or
     /// changed.
@@ -142,7 +142,7 @@ public interface IKopiExecutor
     Task<JobListStuckResult> JobListStuckAsync(JobListStuckParams parameters, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Rescues stuck jobs in one statement (design §5.7, FR-MNT-03, NFR-REL-02). A job changes only if it is still
+    /// Rescues stuck jobs in one statement. A job changes only if it is still
     /// <see cref="JobState.Running"/> with the <see cref="JobRow.AttemptedAt"/> the rescuer read
     /// (<see cref="JobRescueParams.AttemptedAt"/>), so a job that finished or was fetched again since is left alone; a job
     /// another transaction holds is skipped, never waited for. A changed job gets its new state, its
@@ -151,14 +151,14 @@ public interface IKopiExecutor
     /// </summary>
     /// <remarks>
     /// On a driver with <see cref="DriverCapabilities.ListenNotify"/>, each queue that got an
-    /// <see cref="JobState.Available"/> job is notified once, in the same transaction, so only on commit (design §4.3).
+    /// <see cref="JobState.Available"/> job is notified once, in the same transaction, so only on commit.
     /// </remarks>
     /// <returns>The jobs that changed, as stored afterwards, in ID order.</returns>
     /// <exception cref="ArgumentException">A rescue sets a state other than available, retryable or discarded.</exception>
     Task<IReadOnlyList<JobRow>> JobRescueManyAsync(IReadOnlyList<JobRescueParams> jobs, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The job cleaner's batch (design §5.7, FR-MNT-04), in one statement: deletes up to
+    /// The job cleaner's batch, in one statement: deletes up to
     /// <see cref="JobDeleteFinalizedParams.Max"/> jobs that are <see cref="JobState.Completed"/>,
     /// <see cref="JobState.Cancelled"/> or <see cref="JobState.Discarded"/> and whose <see cref="JobRow.FinalizedAt"/> is
     /// older than that state's retention by the database's clock, oldest first. A state without a retention is kept, and
@@ -170,7 +170,7 @@ public interface IKopiExecutor
     Task<IReadOnlyList<long>> JobDeleteFinalizedAsync(JobDeleteFinalizedParams parameters, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Cancels job <paramref name="id"/> from outside (design §5.8, FR-ERR-06), in one statement. A job that has not
+    /// Cancels job <paramref name="id"/> from outside, in one statement. A job that has not
     /// started (<see cref="JobState.Available"/>, <see cref="JobState.Scheduled"/>, <see cref="JobState.Retryable"/>,
     /// <see cref="JobState.Pending"/>) becomes <see cref="JobState.Cancelled"/> at once, finalised at the database's now,
     /// with no error appended. A <see cref="JobState.Running"/> job stays running: <c>metadata.cancel_attempted_at</c> is
@@ -182,7 +182,7 @@ public interface IKopiExecutor
     Task<JobRow?> JobCancelAsync(long id, CancellationToken cancellationToken);
 
     /// <summary>
-    /// For external cancel without notifications (design §5.8, FR-DB-05): which of <paramref name="ids"/> are still
+    /// For external cancel without notifications: which of <paramref name="ids"/> are still
     /// <see cref="JobState.Running"/> and carry <c>metadata.cancel_attempted_at</c>. Takes no locks.
     /// </summary>
     /// <returns>Their IDs, in ascending order.</returns>
@@ -190,14 +190,14 @@ public interface IKopiExecutor
 
     /// <summary>
     /// Lists jobs that pass <see cref="JobListQuery.Filter"/>, sorted by <see cref="JobListQuery.OrderBy"/> and then by
-    /// ID, in the direction asked for, starting after <see cref="JobListQuery.After"/> (FR-ADM-02). A time that is
+    /// ID, in the direction asked for, starting after <see cref="JobListQuery.After"/>. A time that is
     /// <c>null</c> sorts after every other, so last ascending and first descending. Takes no locks.
     /// </summary>
     /// <returns>Up to <see cref="JobListQuery.Max"/> jobs, in order.</returns>
     Task<IReadOnlyList<JobRow>> JobListAsync(JobListQuery query, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Deletes job <paramref name="id"/> unless it is <see cref="JobState.Running"/> (FR-ADM-03), in one statement. A
+    /// Deletes job <paramref name="id"/> unless it is <see cref="JobState.Running"/>, in one statement. A
     /// job that starts running while the statement runs is not deleted.
     /// </summary>
     /// <returns>
@@ -208,14 +208,14 @@ public interface IKopiExecutor
 
     /// <summary>
     /// Deletes up to <see cref="JobDeleteManyQuery.Max"/> jobs that pass <see cref="JobDeleteManyQuery.Filter"/>, in ID
-    /// order, in one statement (FR-ADM-03). Running jobs are never deleted, and jobs another transaction holds are
+    /// order, in one statement. Running jobs are never deleted, and jobs another transaction holds are
     /// skipped rather than waited for.
     /// </summary>
     /// <returns>The deleted jobs, as they were, in ascending ID order.</returns>
     Task<IReadOnlyList<JobRow>> JobDeleteManyAsync(JobDeleteManyQuery query, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Makes job <paramref name="id"/> available now (FR-ERR-07), in one statement, if it is
+    /// Makes job <paramref name="id"/> available now, in one statement, if it is
     /// <see cref="JobState.Scheduled"/>, <see cref="JobState.Retryable"/>, <see cref="JobState.Completed"/>,
     /// <see cref="JobState.Cancelled"/> or <see cref="JobState.Discarded"/>: its state becomes
     /// <see cref="JobState.Available"/>, <see cref="JobRow.ScheduledAt"/> the database's now,
@@ -232,7 +232,7 @@ public interface IKopiExecutor
     Task<JobRow?> JobRetryAsync(long id, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Tries to win the leader lease (design §5.5, FR-MNT-01): takes it when nobody holds it, when its holder's lease has
+    /// Tries to win the leader lease: takes it when nobody holds it, when its holder's lease has
     /// expired by the database's clock, or when <see cref="LeaderElectParams.LeaderId"/> already holds it, in which case
     /// the lease is extended and its election time kept. A won lease expires <see cref="LeaderElectParams.Ttl"/> after the
     /// database's now. Winning sends no notification.
@@ -241,14 +241,14 @@ public interface IKopiExecutor
     Task<bool> LeaderAttemptElectAsync(LeaderElectParams parameters, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Extends the lease of a leader (design §5.5) to <see cref="LeaderElectParams.Ttl"/> after the database's now, if
+    /// Extends the lease of a leader to <see cref="LeaderElectParams.Ttl"/> after the database's now, if
     /// <see cref="LeaderElectParams.LeaderId"/> still holds it.
     /// </summary>
     /// <returns><c>true</c> when the lease was extended; <c>false</c> when another client holds it or nobody does.</returns>
     Task<bool> LeaderAttemptReelectAsync(LeaderElectParams parameters, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Gives up the lease of <paramref name="leaderId"/>, if it holds it (design §5.5, FR-MNT-01), so that another client
+    /// Gives up the lease of <paramref name="leaderId"/>, if it holds it, so that another client
     /// can win at once. On a driver with <see cref="DriverCapabilities.ListenNotify"/> it also announces the resignation on
     /// the leadership topic, in the same statement, as River does: <c>{"leader_id": "...", "action": "resigned"}</c>.
     /// </summary>
@@ -257,7 +257,7 @@ public interface IKopiExecutor
 
     /// <summary>
     /// Deletes up to <see cref="QueueDeleteExpiredParams.Max"/> queues whose row was not updated within
-    /// <see cref="QueueDeleteExpiredParams.Retention"/>, by the database's clock (FR-MNT-05). Rows locked by another
+    /// <see cref="QueueDeleteExpiredParams.Retention"/>, by the database's clock. Rows locked by another
     /// transaction are skipped. Jobs are not touched.
     /// </summary>
     /// <returns>The names of the deleted queues.</returns>
@@ -265,7 +265,7 @@ public interface IKopiExecutor
 
     /// <summary>
     /// Creates the rows of <paramref name="names"/> that do not exist, and sets <see cref="QueueRow.UpdatedAt"/> of the
-    /// others to the database's now (FR-QUE-02): a client working the queues runs it when it starts and then regularly, so
+    /// others to the database's now: a client working the queues runs it when it starts and then regularly, so
     /// the queue cleaner keeps them. Rows are locked in name order, so clients refreshing the same queues cannot deadlock.
     /// </summary>
     /// <param name="names">The queues: not empty, without duplicates.</param>
@@ -273,18 +273,18 @@ public interface IKopiExecutor
     /// <returns>The rows, with their pause state, in no particular order.</returns>
     Task<IReadOnlyList<QueueRow>> QueueCreateOrSetUpdatedAtManyAsync(IReadOnlyList<string> names, CancellationToken cancellationToken);
 
-    /// <summary>Reads a queue (FR-ADM-04).</summary>
+    /// <summary>Reads a queue.</summary>
     /// <returns>The queue, or <c>null</c> if it does not exist.</returns>
     Task<QueueRow?> QueueGetAsync(string name, CancellationToken cancellationToken);
 
-    /// <summary>Lists queues in name order, as the database sorts them (FR-ADM-04).</summary>
+    /// <summary>Lists queues in name order, as the database sorts them.</summary>
     Task<IReadOnlyList<QueueRow>> QueueListAsync(QueueListQuery query, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Pauses queue <paramref name="name"/>, or every queue for <c>"*"</c> (FR-QUE-03), as River does: a queue not yet
+    /// Pauses queue <paramref name="name"/>, or every queue for <c>"*"</c>, as River does: a queue not yet
     /// paused gets <see cref="QueueRow.PausedAt"/> and <see cref="QueueRow.UpdatedAt"/> set to now; one already paused
     /// keeps both. Drivers that can notify then announce <c>{"action": "pause", "queue": name}</c> on the control topic,
-    /// even when nothing changed, so every client applies it (FR-QUE-04).
+    /// even when nothing changed, so every client applies it.
     /// </summary>
     /// <returns><c>false</c> if the named queue does not exist; always <c>true</c> for <c>"*"</c>.</returns>
     Task<bool> QueuePauseAsync(string name, CancellationToken cancellationToken);
@@ -297,7 +297,7 @@ public interface IKopiExecutor
     Task<bool> QueueResumeAsync(string name, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Replaces a queue's metadata and sets its <see cref="QueueRow.UpdatedAt"/> to now (FR-ADM-04), as River does.
+    /// Replaces a queue's metadata and sets its <see cref="QueueRow.UpdatedAt"/> to now, as River does.
     /// Drivers that can notify announce <c>{"action": "metadata_changed", "metadata": ..., "queue": name}</c> on the
     /// control topic.
     /// </summary>
@@ -305,14 +305,14 @@ public interface IKopiExecutor
     Task<QueueRow?> QueueUpdateAsync(QueueUpdateParams parameters, CancellationToken cancellationToken);
 }
 
-/// <summary>What a database supports. The core reads these instead of checking the driver type (FR-DB-03).</summary>
+/// <summary>What a database supports. The core reads these instead of checking the driver type.</summary>
 /// <remarks>Experimental (<c>KQ0001</c>): see <see cref="IKopiDriver"/>.</remarks>
 [Experimental(DiagnosticIds.ExperimentalDriver)]
 public sealed class DriverCapabilities
 {
     /// <summary>
     /// Whether the database can notify other processes of inserts and control messages (PostgreSQL LISTEN/NOTIFY).
-    /// When <c>false</c>, other processes find work by polling and the client wakes only its own producers (FR-DB-04).
+    /// When <c>false</c>, other processes find work by polling and the client wakes only its own producers.
     /// </summary>
     public required bool ListenNotify { get; init; }
 
@@ -325,13 +325,13 @@ public sealed class DriverCapabilities
     /// <summary>
     /// The most rows one statement may touch, or <c>null</c> for no limit. Executors split larger batches themselves, in
     /// one transaction, so a batch stays all-or-nothing; the core uses the value to cap its own batch sizes, such as
-    /// <c>FetchBatchMax</c>. SQL Server uses 1,000: its batched insert statement size (spike 0.10), safely below the
-    /// 2,000-row lock-escalation cap (spike 0.9).
+    /// <c>FetchBatchMax</c>. SQL Server uses 1,000: its batched insert statement size, safely below the
+    /// 2,000-row lock-escalation cap.
     /// </summary>
     public int? MaxRowsPerStatement { get; init; }
 
     /// <summary>
-    /// The database's name in telemetry (FR-OBS-03, FR-OBS-04): OpenTelemetry's value for <c>db.system.name</c>, such as
+    /// The database's name in telemetry: OpenTelemetry's value for <c>db.system.name</c>, such as
     /// <c>postgresql</c> or <c>microsoft.sql_server</c>. <c>null</c> leaves the attribute out.
     /// </summary>
     public string? DatabaseSystem { get; init; }
@@ -614,10 +614,10 @@ public sealed class JobInsertParams
     /// <summary>The job's tags. Default: none.</summary>
     public IReadOnlyList<string> Tags { get; init; } = [];
 
-    /// <summary>The job's unique key (design §5.6), or <c>null</c> if the job is not unique.</summary>
+    /// <summary>The job's unique key, or <c>null</c> if the job is not unique.</summary>
     public byte[]? UniqueKey { get; init; }
 
-    /// <summary>The states in which <see cref="UniqueKey"/> is enforced, as a bitmask (design §5.6).</summary>
+    /// <summary>The states in which <see cref="UniqueKey"/> is enforced, as a bitmask.</summary>
     public byte? UniqueStates { get; init; }
 }
 

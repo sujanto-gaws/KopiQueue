@@ -3,15 +3,15 @@ using System.Text.Json.Nodes;
 namespace KopiQueue;
 
 /// <summary>
-/// Options for inserting a job (FR-INS-05). Every option is optional: an unset option takes the args type's default, if it
-/// is an <see cref="IJobArgsWithInsertOptions"/> (FR-DEF-05), and otherwise the client's (<see cref="InsertDefaults"/>).
+/// Options for inserting a job. Every option is optional: an unset option takes the args type's default, if it
+/// is an <see cref="IJobArgsWithInsertOptions"/>, and otherwise the client's (<see cref="InsertDefaults"/>).
 /// </summary>
 /// <example>
 /// <code>
 /// new InsertOptions { Queue = "email", Priority = 2, ScheduledAt = DateTimeOffset.UtcNow.AddMinutes(5), Tags = ["welcome"] }
 /// </code>
 /// </example>
-/// <remarks>Options are validated when the job is inserted (FR-INS-09); an invalid option throws <see cref="ArgumentException"/>.</remarks>
+/// <remarks>Options are validated when the job is inserted; an invalid option throws <see cref="ArgumentException"/>.</remarks>
 public sealed class InsertOptions
 {
     /// <summary>
@@ -42,7 +42,7 @@ public sealed class InsertOptions
     public JsonObject? Metadata { get; init; }
 
     /// <summary>
-    /// Makes the job unique (FR-UNQ-01): if a job with the same unique key holds its slot, the insert returns that job
+    /// Makes the job unique: if a job with the same unique key holds its slot, the insert returns that job
     /// with <see cref="InsertResult.UniqueSkippedAsDuplicate"/> set, and inserts nothing. Default: <c>null</c>, not unique.
     /// </summary>
     /// <remarks>

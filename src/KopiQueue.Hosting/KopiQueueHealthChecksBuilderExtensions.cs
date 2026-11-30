@@ -4,7 +4,7 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Registers KopiQueue's health checks (FR-OBS-05; design §10).</summary>
+/// <summary>Registers KopiQueue's health checks.</summary>
 public static class KopiQueueHealthChecksBuilderExtensions
 {
     /// <summary>

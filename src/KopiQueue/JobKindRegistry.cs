@@ -5,8 +5,8 @@ using System.Reflection;
 namespace KopiQueue;
 
 /// <summary>
-/// Reads the kind a job args type declares with <see cref="JobKindAttribute"/> (FR-DEF-01). Inside the library, an
-/// instance also maps the registered workers' kinds back to their args types (FR-DEF-06).
+/// Reads the kind a job args type declares with <see cref="JobKindAttribute"/>. Inside the library, an
+/// instance also maps the registered workers' kinds back to their args types.
 /// </summary>
 /// <remarks>Thread-safe.</remarks>
 public sealed class JobKindRegistry

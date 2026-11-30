@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 
 namespace KopiQueue;
 
-/// <summary>A job handed to a worker: the stored row and its deserialised args (design §6.1).</summary>
+/// <summary>A job handed to a worker: the stored row and its deserialised args.</summary>
 /// <typeparam name="TArgs">The job args type.</typeparam>
 /// <remarks>
 /// The properties reflect the row as it was fetched for this attempt: <see cref="Attempt"/> already counts it, and

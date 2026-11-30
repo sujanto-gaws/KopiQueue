@@ -1,7 +1,7 @@
 namespace KopiQueue;
 
 /// <summary>
-/// Marks a type as the arguments of a job (FR-DEF-01). The type is usually a <c>record</c>, must be JSON-serialisable,
+/// Marks a type as the arguments of a job. The type is usually a <c>record</c>, must be JSON-serialisable,
 /// and declares its kind with <see cref="JobKindAttribute"/>.
 /// </summary>
 /// <example>
@@ -12,14 +12,14 @@ namespace KopiQueue;
 /// </example>
 /// <remarks>
 /// The kind is an attribute rather than a member so that it never ends up in the job's JSON, and so that
-/// <c>IJobArgs</c> can be used as a type argument (ADR-003).
+/// <c>IJobArgs</c> can be used as a type argument.
 /// </remarks>
 #pragma warning disable CA1040 // A marker interface is the design (ADR-003): the kind is an attribute, not a member.
 public interface IJobArgs;
 #pragma warning restore CA1040
 
 /// <summary>
-/// An args type that supplies its own default insert options (FR-DEF-05), as River's <c>JobArgsWithInsertOpts</c> does:
+/// An args type that supplies its own default insert options, as River's <c>JobArgsWithInsertOpts</c> does:
 /// every insert of it, and every periodic insert, starts from them.
 /// </summary>
 /// <remarks>
@@ -51,13 +51,13 @@ public interface IJobArgsWithInsertOptions : IJobArgs
 }
 
 /// <summary>
-/// Declares the stable kind of an <see cref="IJobArgs"/> type (FR-DEF-01). The kind is stored with each job and selects
+/// Declares the stable kind of an <see cref="IJobArgs"/> type. The kind is stored with each job and selects
 /// its worker, so it must not change once jobs of the type exist.
 /// </summary>
 /// <remarks>
 /// A kind is 1-127 characters, the limit of the <c>kind</c> column. Pick a name that survives refactoring, such as
-/// <c>send_email</c>, rather than the type's name. Kinds are checked when the type is first used or registered
-/// (FR-DEF-06), not when the attribute is declared.
+/// <c>send_email</c>, rather than the type's name. Kinds are checked when the type is first used or registered,
+/// not when the attribute is declared.
 /// </remarks>
 /// <param name="kind">The kind.</param>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false, AllowMultiple = false)]
@@ -68,7 +68,7 @@ public sealed class JobKindAttribute(string kind) : Attribute
 }
 
 /// <summary>
-/// KopiQueue is configured in a way that cannot work, for example two job args types declare the same kind (FR-DEF-06).
+/// KopiQueue is configured in a way that cannot work, for example two job args types declare the same kind.
 /// </summary>
 public class KopiQueueConfigurationException : Exception
 {

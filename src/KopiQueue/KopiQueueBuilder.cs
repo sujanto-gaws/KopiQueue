@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace KopiQueue;
 
 /// <summary>
-/// Settings of a hosted client that can come from configuration (FR-HST-02, design §7), for example the <c>KopiQueue</c>
+/// Settings of a hosted client that can come from configuration, for example the <c>KopiQueue</c>
 /// section of <c>appsettings.json</c>. Each one maps to the <see cref="KopiClientOptions"/> property of the same name.
 /// </summary>
 /// <example>
@@ -29,7 +29,7 @@ public sealed class KopiQueueOptions
 
     /// <summary>
     /// Whether to migrate KopiQueue's schema to the latest version when the host starts, before any hosted service
-    /// starts (FR-MIG-07). Default: <c>false</c>. Insert-only clients migrate too.
+    /// starts. Default: <c>false</c>. Insert-only clients migrate too.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -104,7 +104,7 @@ public sealed class QueueSettings
 }
 
 /// <summary>
-/// Configures a client registered with <c>services.AddKopiQueue(...)</c> (package <c>KopiQueue.Hosting</c>, design §6.2):
+/// Configures a client registered with <c>services.AddKopiQueue(...)</c> (package <c>KopiQueue.Hosting</c>):
 /// the database driver, the queues and the workers. Driver packages add their own methods, such as <c>UseNpgsql()</c>.
 /// </summary>
 /// <remarks>Settings made here are applied before configuration bound with <c>BindConfiguration</c>, which wins.</remarks>
@@ -151,7 +151,7 @@ public sealed class KopiQueueBuilder
         return Configure(o => o.Queues[name] = new QueueSettings { MaxWorkers = maxWorkers });
     }
 
-    /// <summary>Adds a job the leader inserts on a schedule (FR-PER-01); see <see cref="KopiClientOptions.PeriodicJobs"/>.</summary>
+    /// <summary>Adds a job the leader inserts on a schedule; see <see cref="KopiClientOptions.PeriodicJobs"/>.</summary>
     /// <param name="job">The periodic job.</param>
     /// <returns>This builder.</returns>
     /// <example>
@@ -221,7 +221,7 @@ public sealed class KopiQueueBuilder
         return this;
     }
 
-    /// <summary>Serialises job args with the source-generated <paramref name="context"/>, for trimmed and Native AOT apps (NFR-COMP-06).</summary>
+    /// <summary>Serialises job args with the source-generated <paramref name="context"/>, for trimmed and Native AOT apps.</summary>
     /// <param name="context">The application's <see cref="JsonSerializerContext"/>, which lists every args type.</param>
     /// <returns>This builder.</returns>
     public KopiQueueBuilder UseJsonContext(JsonSerializerContext context) => UseArgsSerializer(new SystemTextJsonArgsSerializer(context));

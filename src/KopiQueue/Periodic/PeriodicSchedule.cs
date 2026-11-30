@@ -4,13 +4,13 @@ using Cronos;
 namespace KopiQueue;
 
 /// <summary>
-/// When a periodic job runs (FR-PER-01): every fixed interval, or on a cron schedule in a time zone. Ticks are points in
+/// When a periodic job runs: every fixed interval, or on a cron schedule in a time zone. Ticks are points in
 /// time that every client computes alike, so a new leader continues the same series of ticks.
 /// </summary>
 /// <example>
 /// <code>
 /// PeriodicSchedule.Every(TimeSpan.FromMinutes(15));                  // :00, :15, :30 and :45 of every hour
-/// PeriodicSchedule.Cron("0 2 * * *");                                // 02:00 UTC every day (UC-3)
+/// PeriodicSchedule.Cron("0 2 * * *");                                // 02:00 UTC every day
 /// PeriodicSchedule.Cron("30 9 * * 1-5", TimeZoneInfo.FindSystemTimeZoneById("Asia/Singapore"));
 /// PeriodicSchedule.Cron("CRON_TZ=Europe/Berlin @daily");             // River's portable form
 /// </code>

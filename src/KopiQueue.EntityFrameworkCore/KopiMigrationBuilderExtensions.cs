@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace KopiQueue.EntityFrameworkCore;
 
 /// <summary>
-/// Installs, upgrades and removes KopiQueue's schema in an application's EF Core migrations (FR-MIG-04). The database is
+/// Installs, upgrades and removes KopiQueue's schema in an application's EF Core migrations. The database is
 /// the migration's provider: Npgsql's needs the <c>KopiQueue.Npgsql</c> package, SQL Server's <c>KopiQueue.SqlServer</c>.
 /// </summary>
 /// <remarks>
