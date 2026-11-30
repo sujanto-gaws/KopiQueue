@@ -73,7 +73,7 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 - EF Core migrations (FR-MIG-04): `migrationBuilder.AddKopiQueueSchema(version: 8)` installs KopiQueue's schema, and `RemoveKopiQueueSchema(version: 8)` removes it, on either database. `fromVersion` and `toVersion` make later upgrades. On PostgreSQL, version 4 runs outside EF Core's transaction, because PostgreSQL needs its new enum value committed before version 6. ([#62](https://github.com/sujanto-gaws/KopiQueue/issues/62))
 - Migrate on startup (FR-MIG-07): `KopiQueueOptions.MigrateOnStartup`, off by default, migrates the schema when the host starts, before any hosted service starts. If the migration fails, the host doesn't start. A database newer than the library is left alone with a warning. ([#62](https://github.com/sujanto-gaws/KopiQueue/issues/62))
 - Log events keep their IDs, levels and names from release to release (FR-OBS-02). A test now checks this, and the design (§10) lists the ID ranges. No released ID changed. ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
-- A user guide in `docs/wiki/`, written for the GitHub wiki. It has a hello world, guides, pages for PostgreSQL and SQL Server, and a list of the main types. It isn't published yet. ([#63](https://github.com/sujanto-gaws/KopiQueue/issues/63))
+- A [user guide](https://github.com/sujanto-gaws/KopiQueue/wiki) in the GitHub wiki. It has a hello world, guides, pages for PostgreSQL and SQL Server, and a list of the main types. Its source is in `docs/wiki/`. ([#63](https://github.com/sujanto-gaws/KopiQueue/issues/63))
 
 ### Changed
 
