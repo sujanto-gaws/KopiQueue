@@ -203,7 +203,12 @@ Each task lists the requirement IDs it satisfies. Estimates are in engineer-days
 | 7.7 | Docs polish, upgrade guide, Hangfire/Quartz migration guides, CHANGELOG | 3 | NFR-API-03 |
 | 7.8 | Bug-fix buffer | 6 | — |
 | 7.9 | Fetch settings per queue: poll interval and cooldown ([#185](https://github.com/sujanto-gaws/KopiQueue/issues/185)) | not estimated | FR-QUE-06 |
-| 7.10 | Generated API reference, covering every public member | not estimated | NFR-API-03 |
+| 7.10 | Generated API reference, covering every public member ([#196](https://github.com/sujanto-gaws/KopiQueue/issues/196)) | not estimated | NFR-API-03 |
+
+**Other open issues** (not tasks, and not estimated):
+
+- [#195](https://github.com/sujanto-gaws/KopiQueue/issues/195): the scheduler's on-time test failed once, locally on SQL Server 2025. The cause isn't known, and the failure message was lost. If it fails again, save the evidence before rerunning it.
+- [#197](https://github.com/sujanto-gaws/KopiQueue/issues/197): on the SQL Server 2025 version tested locally, Query Store doesn't record delete-many's statements, so the plan-shape tests can't check its delete there, as design §8.1 rule 5 asks. Its `FORCESEEK` hint still rules out a scan. CI's 2025 version hasn't been checked.
 
 **Exit criteria:** the acceptance criteria in §9 of [Requirements](01-requirements.md) are met.
 
