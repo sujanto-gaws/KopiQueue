@@ -9,6 +9,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- For `kopi migrate get`, which renders the migrations without connecting (FR-MIG-03). -->
+    <InternalsVisibleTo Include="KopiQueue.Cli" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\KopiQueue\KopiQueue.csproj" />
   </ItemGroup>
 

@@ -26,13 +26,13 @@ KopiQueue.EntityFrameworkCore  InsertAsync(DbContext ...), commit interceptor (l
                                Provider-neutral: picks the driver from the DbContext's connection type.
 KopiQueue.OpenTelemetry        AddKopiQueueInstrumentation() for TracerProvider/MeterProvider.
 KopiQueue.Testing              Assertions, TestWorker harness, fake insert client.
-KopiQueue.Cli (dotnet tool)    `kopi migrate ... --provider postgres|sqlserver`, `kopi bench`, `kopi validate`.
+KopiQueue.Cli (dotnet tool)    `kopi migrate ... --provider postgres|sqlserver`, `kopi validate`. (`kopi bench`: not built yet.)
 ```
 
 Why split Hosting from Core: a console app or an Azure Function that only inserts jobs should not need `Microsoft.Extensions.Hosting`.
 Users install `KopiQueue.Hosting` plus exactly one driver package (`KopiQueue.Npgsql` or `KopiQueue.SqlServer`).
 `KopiQueue.EntityFrameworkCore` references only the core. It finds the driver at runtime from the registered client,
-so it does not drag in both database clients.
+and for migrations from the EF Core provider's name (§8), so it does not drag in both database clients.
 `KopiQueue.Hosting` references only the core too (plan task 2.8). `KopiQueueBuilder`, the object `AddKopiQueue` hands
 to its callback, lives in the core, which already depends on the DI abstractions, so each driver package adds its own
 `Use…()` method (`UseNpgsql()`) without depending on Hosting, and Hosting never drags in a database client.
@@ -1100,7 +1100,7 @@ builder.Services.AddKopiQueue(kq =>
 .BindConfiguration("KopiQueue");                     // appsettings: queues, timeouts, retention
 ```
 
-**Hosting (plan task 2.8, FR-HST-01, -02, -04).** `AddKopiQueue` registers one `KopiClient` as itself and as `IKopiClient`, and an `IHostedService` that calls `StartAsync` when the host starts and `StopAsync` with the host's shutdown token, so `HostOptions.ShutdownTimeout` ends the soft stop. The settings that suit configuration are `KopiQueueOptions` (§7; `Queues:<name>:MaxWorkers`, times as `hh:mm:ss`, modes by name), bound with `BindConfiguration(section)` through the configuration binding source generator, so binding works in trimmed and Native AOT apps. Values bound from configuration override those set in code. The rest is code only, on the builder: the driver, workers, serialiser and retry policy. `IValidateOptions<KopiQueueOptions>` with `ValidateOnStart` runs the client's own checks (`KopiClient.StartAsync`) plus "a driver is configured" when the host starts, and fails startup with every problem listed. Without queues and workers the hosted client is insert-only and starts nothing. Several clients in one process (FR-HST-05, P2) are refused for now: a second `AddKopiQueue` throws. The health checks are in §10; migrate-on-startup (FR-MIG-07) comes later. `samples/WorkerService` runs the whole thing on PostgreSQL, in both `Auto` and `PollOnly` modes, or on SQL Server with `Sample:Database=SqlServer`.
+**Hosting (plan task 2.8, FR-HST-01, -02, -04).** `AddKopiQueue` registers one `KopiClient` as itself and as `IKopiClient`, and an `IHostedService` that calls `StartAsync` when the host starts and `StopAsync` with the host's shutdown token, so `HostOptions.ShutdownTimeout` ends the soft stop. The settings that suit configuration are `KopiQueueOptions` (§7; `Queues:<name>:MaxWorkers`, times as `hh:mm:ss`, modes by name), bound with `BindConfiguration(section)` through the configuration binding source generator, so binding works in trimmed and Native AOT apps. Values bound from configuration override those set in code. The rest is code only, on the builder: the driver, workers, serialiser and retry policy. `IValidateOptions<KopiQueueOptions>` with `ValidateOnStart` runs the client's own checks (`KopiClient.StartAsync`) plus "a driver is configured" when the host starts, and fails startup with every problem listed. Without queues and workers the hosted client is insert-only and starts nothing. Several clients in one process (FR-HST-05, P2) are refused for now: a second `AddKopiQueue` throws. The health checks are in §10; migrate-on-startup (FR-MIG-07) is in §8. `samples/WorkerService` runs the whole thing on PostgreSQL, in both `Auto` and `PollOnly` modes, or on SQL Server with `Sample:Database=SqlServer`.
 
 **SQL Server registration (plan task 5.8, FR-DB-03).** `UseSqlServer(connectionString, options)` in `KopiQueue.SqlServer`, or `UseSqlServer(sp => …, options)` to read the connection string from the application's services, such as `IConfiguration`, when the client is created. SqlClient has no data source to register in DI, as Npgsql has, so there is no parameterless form. The driver gives its connections `Application Name=KopiQueue`, and so a pool of their own, unless the string names an application. Swapping `UseNpgsql()` for `UseSqlServer(…)` is the only code change between the databases, as the sample shows.
 
@@ -1261,6 +1261,7 @@ With no middleware registered, inserts take exactly the path they took before.
 | `SoftStopTimeout` | null (use host token) | |
 | `HardStopGrace` | 5 s | After a hard stop: how long to wait for workers to unwind, and again for the completer to write |
 | `CompleterMode` | `Batch` | `Batch` \| `Async` \| `Inline` |
+| `MigrateOnStartup` | `false` | Hosted clients only (task 6.7, FR-MIG-07, §8) |
 
 All options are validated at startup with `IValidateOptions<KopiQueueOptions>`. Invalid configuration fails host startup.
 
@@ -1325,6 +1326,7 @@ The interface was kept, with these changes from the original sketch: `JobInsertR
 - Files: `Migrations/<line>/<NNN>_<name>.<up|down>.sql`, embedded with the logical name `kopi-migrations/<line>/...`. A line's versions run from 1 with no gaps, and every version needs both scripts. The loader rejects anything else at startup.
 - Placeholders: write table names as `{{schema}}{{prefix}}job`. `{{schema}}` becomes the quoted schema plus a dot, or nothing when no schema is configured (the connection's `search_path` or default schema applies). An unknown placeholder is an error.
 - Each script runs in its own transaction together with its version row. Up runs the SQL and then inserts the row; down deletes the row and then runs the SQL. A script whose leading comments contain `-- kopi:no-transaction` runs outside a transaction (for `CREATE INDEX CONCURRENTLY`). Such a script must hold a single statement, because PostgreSQL treats a multi-statement batch as an implicit transaction.
+- A script whose leading comments contain `-- kopi:commit-after` must be committed before later versions run. The engine always commits between versions, so this only matters for SQL that another tool runs (below). Version 4 of the PostgreSQL line has it: it adds the enum value `pending`, which version 6's function uses. In one transaction, PostgreSQL 14–16 always refuse that (55P04). PostgreSQL 17 and later allow it only if the type was also created in that transaction, so an upgrade from version 3 fails there too.
 - Planning: up applies the missing versions up to the target (default: the latest). Down reverts down to the target (default: one step; `0` reverts the whole line). Recorded versions must form a gap-free 1..N. A database that is newer than the library is a no-op for up and an error for down.
 - Lock: the runner polls `TryAcquireLock` every 200 ms until `LockTimeout` (default 30 s). PostgreSQL uses a session-level `pg_try_advisory_lock` whose key is the first 8 bytes of SHA-256(`kopi_migrate:<schema>.<prefix>`), so separate schemas migrate independently. SQL Server uses `sp_getapplock` (§8.1). River's CLI does not take this lock, so do not run both against the same schema at once.
 - On PostgreSQL, the migration table is created by version 1 of the `main` line, in River's original shape, and replaced by the `(line, version)` shape in version 5 (§4.1.1). The driver handles both, so `main` must reach version 5 before any other line is applied. On SQL Server, version 1 creates it in the `(line, version)` shape (§4.4), so any line can follow it.
@@ -1345,8 +1347,17 @@ public sealed class KopiMigrator
 ```
 
 - Only `MigrateAsync` takes the migration lock. `GetVersionsAsync` and `ValidateAsync` only read, so health checks can call them while a migration runs.
-- `ValidateAsync` reports a database newer than the library (`IsDatabaseNewer`) separately from a current one. Migrate-on-startup (FR-MIG-07) will decide what to do with it. The health checks (§10) don't look at versions.
+- `ValidateAsync` reports a database newer than the library (`IsDatabaseNewer`) separately from a current one. Migrate-on-startup leaves such a database alone (below). The health checks (§10) don't look at versions.
 - The migration driver contract (`IMigrationDriver`) stays internal: a driver exposes migrations through `IKopiDriver.CreateMigrator`, so third-party drivers need no access to the engine.
+
+**Migrations as SQL, EF Core and startup (plan task 6.7, FR-MIG-03, -04, -07).** `MigrationDialect` (internal, one per driver package) renders the `main` line as SQL without connecting. `kopi migrate get` and the EF Core helper both use it.
+
+- **Recorded versions.** The SQL adds each version's row after its up script, and removes it before its down script, as the engine does. A schema installed by another tool then looks the same to `KopiMigrator`. On PostgreSQL the row's shape depends on the version: no `line` column before version 5. The SQL doesn't take the migration lock, so don't run it at the same time as `KopiMigrator`.
+- **EF Core.** `AddKopiQueueSchema(version, fromVersion, schema, tablePrefix)` and `RemoveKopiQueueSchema(version, toVersion, ...)` add one SQL operation per batch. The version is required, so a migration does the same whatever library version runs it. The package references only the core, so it picks the dialect by `ActiveProvider` and finds the class with constant `Type.GetType` names, which the trimmer understands.
+- **Version 4 under EF Core** uses `suppressTransaction`: EF Core commits what came before, runs version 4 and its row as one command (which PostgreSQL makes atomic), and starts a new transaction. If a later step fails, versions 1–4 stay applied without EF Core's history row. The XML docs say how to recover.
+- **`kopi migrate get`** starts SQL Server scripts with the SET options §8.1 needs, because sqlcmd turns QUOTED_IDENTIFIER off, and ends each batch with `GO`. It warns where a commit is needed. Scripts must be ASCII: redirected output on Windows isn't UTF-8.
+- **`kopi` and secrets.** Errors never repeat arguments, or the parser's message for a bad connection string, since either could hold part of a password. `kopi migrate down` requires `--target`: on SQL Server, one step down from version 1 drops every table.
+- **Migrate on startup** (`KopiQueueOptions.MigrateOnStartup`) runs in `IHostedLifecycleService.StartingAsync`, which the host calls on every service before starting any. Services registered before KopiQueue can then insert jobs as they start. Options are validated first. A failed migration fails host startup. A newer database is left alone with a warning (EventId 4003) and the host starts; failing would break rollbacks, and restarts of old instances during a rolling deployment.
 
 ### 8.1 SQL Server driver: algorithm variants
 

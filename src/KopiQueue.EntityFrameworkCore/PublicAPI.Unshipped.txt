@@ -6,3 +6,6 @@ static KopiQueue.EntityFrameworkCore.KopiDbContextExtensions.InsertManyFastAsync
 KopiQueue.EntityFrameworkCore.KopiDbContextOptionsExtensions
 static KopiQueue.EntityFrameworkCore.KopiDbContextOptionsExtensions.AddKopiQueueCommitInterceptor(this Microsoft.EntityFrameworkCore.DbContextOptionsBuilder! optionsBuilder) -> Microsoft.EntityFrameworkCore.DbContextOptionsBuilder!
 static KopiQueue.EntityFrameworkCore.KopiDbContextOptionsExtensions.AddKopiQueueCommitInterceptor<TContext>(this Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext!>! optionsBuilder) -> Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext!>!
+KopiQueue.EntityFrameworkCore.KopiMigrationBuilderExtensions
+static KopiQueue.EntityFrameworkCore.KopiMigrationBuilderExtensions.AddKopiQueueSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, int version, int fromVersion = 0, string? schema = null, string? tablePrefix = null) -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
+static KopiQueue.EntityFrameworkCore.KopiMigrationBuilderExtensions.RemoveKopiQueueSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, int version, int toVersion = 0, string? schema = null, string? tablePrefix = null) -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!

@@ -1,3 +1,5 @@
+using KopiQueue.Migrations;
+using KopiQueue.Tests.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -124,6 +126,79 @@ public sealed class HostingTests
 
         Assert.True(working);
         Assert.False(client.IsWorking);
+    }
+
+    [Fact]
+    public async Task Migrate_on_startup_migrates_before_any_hosted_service_starts()
+    {
+        var database = new FakeDriver();
+        var builder = Microsoft.Extensions.Hosting.Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["KopiQueue:MigrateOnStartup"] = "true" });
+        builder.Services.AddSingleton<IHostedService>(new OnStart(() => database.Log.Add("app started"))); // before KopiQueue's
+        builder.Services.AddKopiQueue(kq => kq.UseDriver(_ => new KopiClientLifecycleTests.IdleDriver { Migrator = Migrator(database) }))
+            .BindConfiguration("KopiQueue");
+        using var host = builder.Build();
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+
+        Assert.Equal([1, 2], database.Applied);
+        Assert.Equal("app started", database.Log[^1]);
+    }
+
+    [Fact]
+    public async Task Migrate_on_startup_leaves_a_newer_database_alone_and_starts()
+    {
+        var database = new FakeDriver { Applied = [1, 2, 3] };
+        using var host = Host(kq => kq.UseDriver(_ => new KopiClientLifecycleTests.IdleDriver { Migrator = Migrator(database) })
+            .Configure(o => o.MigrateOnStartup = true));
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+
+        Assert.Equal([1, 2, 3], database.Applied);
+        Assert.DoesNotContain(database.Log, entry => entry.StartsWith("exec", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_failed_migration_on_startup_fails_host_startup_before_the_client_starts()
+    {
+        var database = new FakeDriver { FailOn = 2 };
+        var driver = new KopiClientLifecycleTests.IdleDriver { Migrator = Migrator(database) };
+        using var host = Host(kq => kq.UseDriver(_ => driver).AddQueue("default", 1).AddWorker(new KopiClientLifecycleTests.NoopWorker())
+            .UseArgsSerializer(KopiClientLifecycleTests.Json).Configure(o => o.MigrateOnStartup = true));
+
+        await Assert.ThrowsAsync<KopiQueueMigrationException>(() => host.StartAsync(Ct));
+
+        Assert.False(host.Services.GetRequiredService<KopiClient>().IsWorking);
+        Assert.Equal(0, driver.Fetches);
+    }
+
+    [Fact]
+    public async Task By_default_startup_does_not_migrate()
+    {
+        var database = new FakeDriver();
+        using var host = Host(kq => kq.UseDriver(_ => new KopiClientLifecycleTests.IdleDriver { Migrator = Migrator(database) }));
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+
+        Assert.Empty(database.Log);
+    }
+
+    private static KopiMigrator Migrator(FakeDriver database) => new(
+        database, "main",
+        [.. Enumerable.Range(1, 2).Select(v => new Migration("main", v, $"v{v}", new MigrationScript("UP", true), new MigrationScript("DOWN", true)))]);
+
+    private sealed class OnStart(Action start) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            start();
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     [Fact]

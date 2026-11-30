@@ -1,4 +1,6 @@
+-- kopi:commit-after
 -- Allowed in a transaction on PostgreSQL 12+, as long as the new value is not used in the same transaction.
+-- Version 6 uses it, so this version must be committed first.
 ALTER TYPE {{schema}}{{prefix}}job_state ADD VALUE IF NOT EXISTS 'pending' AFTER 'discarded';
 
 UPDATE {{schema}}{{prefix}}job SET args = '{}' WHERE args IS NULL;

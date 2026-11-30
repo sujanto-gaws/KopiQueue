@@ -18,7 +18,12 @@ internal sealed record Migration(string Line, int Version, string Name, Migratio
 /// <c>false</c> when the script starts with the <c>-- kopi:no-transaction</c> directive, for statements such as
 /// <c>CREATE INDEX CONCURRENTLY</c> that cannot run in a transaction.
 /// </param>
-internal sealed record MigrationScript(string Sql, bool InTransaction);
+/// <param name="CommitAfter">
+/// <c>true</c> when the script starts with the <c>-- kopi:commit-after</c> directive: later versions fail in the same
+/// transaction, for example because they use an enum value it adds. <see cref="MigrationRunner"/> commits after every
+/// step anyway, so this matters only for SQL that something else runs (<see cref="MigrationDialect"/>).
+/// </param>
+internal sealed record MigrationScript(string Sql, bool InTransaction, bool CommitAfter = false);
 
 /// <summary>One step of a run: rendered SQL for one migration in one direction, ready for the driver.</summary>
 internal sealed record MigrationStep(string Line, int Version, string Name, MigrationDirection Direction, string Sql, bool InTransaction);

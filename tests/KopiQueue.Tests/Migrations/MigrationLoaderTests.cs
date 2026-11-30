@@ -100,6 +100,17 @@ public sealed class MigrationLoaderTests
         Assert.Equal(inTransaction, MigrationLoader.ParseScript(sql).InTransaction);
     }
 
+    [Theory]
+    [InlineData("-- kopi:commit-after\n-- why\nALTER TYPE t ADD VALUE 'x';", true)]
+    [InlineData("SELECT 1;\n-- kopi:commit-after", false)]
+    [InlineData("SELECT 1;", false)]
+    public void Reads_the_commit_after_directive_from_the_leading_comments(string sql, bool commitAfter)
+    {
+        var script = MigrationLoader.ParseScript(sql);
+
+        Assert.Equal((true, commitAfter), (script.InTransaction, script.CommitAfter));
+    }
+
     private static IEnumerable<(string, string)> Pairs(string line, int from, int to)
     {
         for (var v = from; v <= to; v++)

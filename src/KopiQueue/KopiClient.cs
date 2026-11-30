@@ -694,6 +694,9 @@ public sealed partial class KopiClient : IKopiClient
     /// <summary>What reads and writes this client's job args, for the test assertions (FR-TST-01).</summary>
     internal IJobArgsSerializer ArgsSerializer => _serializer;
 
+    /// <summary>The client's driver, for migrate-on-startup (FR-MIG-07).</summary>
+    internal IKopiDriver Driver => _driver;
+
     /// <summary>The client's options, as given (for tests of how they are mapped).</summary>
     internal KopiClientOptions Options => _options;
 
