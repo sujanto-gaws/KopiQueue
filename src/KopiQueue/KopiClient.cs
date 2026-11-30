@@ -11,8 +11,7 @@ using Microsoft.Extensions.Logging;
 namespace KopiQueue;
 
 /// <summary>
-/// Inserts jobs, manages jobs and queues, and subscribes to the client's events. <see cref="KopiClient"/> implements it
-/// (design §6.3).
+/// Inserts jobs, manages jobs and queues, and subscribes to the client's events. <see cref="KopiClient"/> implements it.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -28,8 +27,8 @@ namespace KopiQueue;
 public interface IKopiClient
 {
     /// <summary>
-    /// Inserts a job on a connection the client takes from its pool, and commits it (FR-INS-01).
-    /// Listening producers of the job's queue are notified when it commits (FR-INS-07).
+    /// Inserts a job on a connection the client takes from its pool, and commits it.
+    /// Listening producers of the job's queue are notified when it commits.
     /// </summary>
     /// <typeparam name="TArgs">The job's args type, with a <see cref="JobKindAttribute"/>.</typeparam>
     /// <param name="args">The job's arguments.</param>
@@ -43,8 +42,8 @@ public interface IKopiClient
         where TArgs : IJobArgs;
 
     /// <summary>
-    /// Inserts a job inside the caller's transaction (FR-INS-02): the job commits or rolls back with it, and listening
-    /// producers are notified only if it commits (FR-INS-07). The caller keeps ownership of the transaction.
+    /// Inserts a job inside the caller's transaction: the job commits or rolls back with it, and listening
+    /// producers are notified only if it commits. The caller keeps ownership of the transaction.
     /// </summary>
     /// <typeparam name="TArgs">The job's args type, with a <see cref="JobKindAttribute"/>.</typeparam>
     /// <param name="args">The job's arguments.</param>
@@ -63,7 +62,7 @@ public interface IKopiClient
         where TArgs : IJobArgs;
 
     /// <summary>
-    /// Inserts several jobs and returns them as stored, in the order given (FR-INS-04). All are inserted or none, in a
+    /// Inserts several jobs and returns them as stored, in the order given. All are inserted or none, in a
     /// transaction of the client's own. Listening producers are notified once per queue when it commits.
     /// </summary>
     /// <param name="jobs">The jobs. Each one's kind is read from its args' runtime type.</param>
@@ -74,7 +73,7 @@ public interface IKopiClient
     Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Inserts several jobs inside the caller's transaction (FR-INS-02, FR-INS-04), as
+    /// Inserts several jobs inside the caller's transaction, as
     /// <see cref="InsertManyAsync(IEnumerable{InsertRequest}, CancellationToken)"/> does: they commit or roll
     /// back with it, and producers are notified only if it commits. The caller keeps ownership of the transaction.
     /// </summary>
@@ -94,8 +93,8 @@ public interface IKopiClient
     Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, DbTransaction transaction, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Inserts several jobs on the database's fastest path and returns how many were inserted, without reading them back
-    /// (FR-INS-04): binary <c>COPY</c> on PostgreSQL. Atomicity, validation and notifications are as for
+    /// Inserts several jobs on the database's fastest path and returns how many were inserted, without reading them back:
+    /// binary <c>COPY</c> on PostgreSQL. Atomicity, validation and notifications are as for
     /// <see cref="InsertManyAsync(IEnumerable{InsertRequest}, CancellationToken)"/>.
     /// </summary>
     /// <param name="jobs">The jobs. Each one's kind is read from its args' runtime type.</param>
@@ -107,7 +106,7 @@ public interface IKopiClient
     Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Inserts several jobs on the database's fastest path, inside the caller's transaction (FR-INS-02, FR-INS-04), as
+    /// Inserts several jobs on the database's fastest path, inside the caller's transaction, as
     /// <see cref="InsertManyFastAsync(IEnumerable{InsertRequest}, CancellationToken)"/> does: they commit or
     /// roll back with it, and producers are notified only if it commits. The caller keeps ownership of the transaction.
     /// </summary>
@@ -125,12 +124,12 @@ public interface IKopiClient
     Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, DbTransaction transaction, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Cancels a job (FR-ERR-06, FR-ADM-05, design §5.8), on a connection the client takes from its pool.
+    /// Cancels a job, on a connection the client takes from its pool.
     /// <list type="bullet">
     /// <item>A job that has not started (available, scheduled, retryable, pending) is cancelled at once and never runs.</item>
     /// <item>
     /// A running job is asked to stop: the client running it cancels the worker's <see cref="CancellationToken"/>, at once
-    /// through a notification, or by polling without notifications (FR-DB-05). If the worker then throws, the cancelled
+    /// through a notification, or by polling without notifications. If the worker then throws, the cancelled
     /// token's <see cref="OperationCanceledException"/> included, the job is cancelled for good, whatever attempts are
     /// left, with that exception as its error; if it returns, the job is completed. An attempt that ended before the
     /// request arrived keeps its outcome, except that a retry or a snooze becomes a cancel. A worker that ignores its
@@ -151,7 +150,7 @@ public interface IKopiClient
     Task<JobRow> JobCancelAsync(long id, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Cancels a job inside the caller's transaction (FR-ADM-05), as <see cref="JobCancelAsync(long, CancellationToken)"/>
+    /// Cancels a job inside the caller's transaction, as <see cref="JobCancelAsync(long, CancellationToken)"/>
     /// does: the change commits or rolls back with the transaction, and the client running the job learns of it only if
     /// it commits. The caller keeps ownership of the transaction.
     /// </summary>
@@ -163,14 +162,14 @@ public interface IKopiClient
     /// <exception cref="ArgumentException"><paramref name="transaction"/> belongs to another database client.</exception>
     Task<JobRow> JobCancelAsync(long id, DbTransaction transaction, CancellationToken cancellationToken = default);
 
-    /// <summary>Reads a job (FR-ADM-01).</summary>
+    /// <summary>Reads a job.</summary>
     /// <param name="id">The job's ID.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <returns>The job, or <c>null</c> if no job has that ID.</returns>
     Task<JobRow?> JobGetAsync(long id, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Lists jobs, a page at a time (FR-ADM-02): those that pass every filter of <paramref name="parameters"/>, sorted by
+    /// Lists jobs, a page at a time: those that pass every filter of <paramref name="parameters"/>, sorted by
     /// <see cref="JobListParams.OrderBy"/> and then by ID. Pages are keyset pages: pass
     /// <see cref="JobListResult.NextCursor"/> as <see cref="JobListParams.After"/> to get the next one. Takes no locks.
     /// </summary>
@@ -185,7 +184,7 @@ public interface IKopiClient
     Task<JobListResult> JobListAsync(JobListParams? parameters = null, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Deletes a job, in any state but running (FR-ADM-03), on a connection the client takes from its pool. Cancel a
+    /// Deletes a job, in any state but running, on a connection the client takes from its pool. Cancel a
     /// running job first (<see cref="JobCancelAsync(long, CancellationToken)"/>), and delete it once it has stopped.
     /// </summary>
     /// <param name="id">The job's ID.</param>
@@ -195,7 +194,7 @@ public interface IKopiClient
     Task<JobRow?> JobDeleteAsync(long id, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Deletes a job inside the caller's transaction (FR-ADM-05), as <see cref="JobDeleteAsync(long, CancellationToken)"/>
+    /// Deletes a job inside the caller's transaction, as <see cref="JobDeleteAsync(long, CancellationToken)"/>
     /// does: the delete commits or rolls back with the transaction. The caller keeps ownership of the transaction.
     /// </summary>
     /// <param name="id">The job's ID.</param>
@@ -208,7 +207,7 @@ public interface IKopiClient
 
     /// <summary>
     /// Deletes up to <see cref="JobDeleteManyParams.Limit"/> jobs that pass every filter of
-    /// <paramref name="parameters"/>, in ID order, in one statement (FR-ADM-03). Running jobs are never deleted, and jobs
+    /// <paramref name="parameters"/>, in ID order, in one statement. Running jobs are never deleted, and jobs
     /// being fetched or changed at that moment are skipped rather than waited for. Call it again until it returns
     /// nothing to delete every match.
     /// </summary>
@@ -223,7 +222,7 @@ public interface IKopiClient
     Task<IReadOnlyList<JobRow>> JobDeleteManyAsync(JobDeleteManyParams parameters, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Deletes jobs inside the caller's transaction (FR-ADM-05), as
+    /// Deletes jobs inside the caller's transaction, as
     /// <see cref="JobDeleteManyAsync(JobDeleteManyParams, CancellationToken)"/> does. The caller keeps ownership of the
     /// transaction.
     /// </summary>
@@ -240,7 +239,7 @@ public interface IKopiClient
     Task<IReadOnlyList<JobRow>> JobDeleteManyAsync(JobDeleteManyParams parameters, DbTransaction transaction, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Makes a job available now (FR-ERR-07), on a connection the client takes from its pool, and wakes the producers of
+    /// Makes a job available now, on a connection the client takes from its pool, and wakes the producers of
     /// its queue.
     /// <list type="bullet">
     /// <item>
@@ -261,7 +260,7 @@ public interface IKopiClient
     Task<JobRow> JobRetryAsync(long id, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Makes a job available inside the caller's transaction (FR-ADM-05), as
+    /// Makes a job available inside the caller's transaction, as
     /// <see cref="JobRetryAsync(long, CancellationToken)"/> does: the change commits or rolls back with the transaction,
     /// and producers learn of it only if it commits. The caller keeps ownership of the transaction.
     /// </summary>
@@ -277,13 +276,13 @@ public interface IKopiClient
     /// <exception cref="ArgumentException"><paramref name="transaction"/> belongs to another database client.</exception>
     Task<JobRow> JobRetryAsync(long id, DbTransaction transaction, CancellationToken cancellationToken = default);
 
-    /// <summary>Reads a queue (FR-ADM-04).</summary>
+    /// <summary>Reads a queue.</summary>
     /// <param name="name">The queue.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <returns>The queue, or <c>null</c> if it does not exist.</returns>
     Task<QueueRow?> QueueGetAsync(string name, CancellationToken cancellationToken = default);
 
-    /// <summary>Lists queues in name order, a page at a time (FR-ADM-04).</summary>
+    /// <summary>Lists queues in name order, a page at a time.</summary>
     /// <param name="parameters">The page size and where to start. <c>null</c> returns the first 100.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <returns>The page, and where the next one starts if there is one.</returns>
@@ -291,10 +290,10 @@ public interface IKopiClient
     Task<QueueListResult> QueueListAsync(QueueListParams? parameters = null, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Pauses a queue, or every queue for <c>"*"</c> (FR-QUE-03): once a client has applied the pause, it starts no new
+    /// Pauses a queue, or every queue for <c>"*"</c>: once a client has applied the pause, it starts no new
     /// fetches for the queue until it is resumed, and jobs already running finish. Everywhere by default: the pause is
     /// stored, every client working the queue learns of it at once through a notification, or by polling without
-    /// notifications (FR-QUE-04), and River clients sharing the schema obey it too. With
+    /// notifications, and River clients sharing the schema obey it too. With
     /// <see cref="QueuePauseOptions.LocalOnly"/>, only this client stops. Pausing a paused queue changes nothing.
     /// </summary>
     /// <remarks>
@@ -316,7 +315,7 @@ public interface IKopiClient
     Task QueuePauseAsync(string name, QueuePauseOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Pauses a queue everywhere, or every queue for <c>"*"</c>, inside the caller's transaction (FR-ADM-05), as
+    /// Pauses a queue everywhere, or every queue for <c>"*"</c>, inside the caller's transaction, as
     /// <see cref="QueuePauseAsync(string, QueuePauseOptions?, CancellationToken)"/> does: clients learn of the pause only
     /// if the transaction commits. The caller keeps ownership of the transaction.
     /// </summary>
@@ -340,7 +339,7 @@ public interface IKopiClient
     Task QueueResumeAsync(string name, QueuePauseOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Resumes a queue everywhere, or every queue for <c>"*"</c>, inside the caller's transaction (FR-ADM-05): the reverse
+    /// Resumes a queue everywhere, or every queue for <c>"*"</c>, inside the caller's transaction: the reverse
     /// of <see cref="QueuePauseAsync(string, DbTransaction, CancellationToken)"/>.
     /// </summary>
     /// <param name="name">The queue, or <c>"*"</c> for all.</param>
@@ -350,7 +349,7 @@ public interface IKopiClient
     /// <exception cref="ArgumentException"><paramref name="transaction"/> belongs to another database client.</exception>
     Task QueueResumeAsync(string name, DbTransaction transaction, CancellationToken cancellationToken = default);
 
-    /// <summary>Replaces a queue's metadata (FR-ADM-04).</summary>
+    /// <summary>Replaces a queue's metadata.</summary>
     /// <param name="name">The queue.</param>
     /// <param name="metadata">The new metadata, which replaces the old.</param>
     /// <param name="cancellationToken">Cancels the update.</param>
@@ -358,7 +357,7 @@ public interface IKopiClient
     /// <exception cref="KopiNotFoundException">The queue does not exist.</exception>
     Task<QueueRow> QueueUpdateAsync(string name, JsonObject metadata, CancellationToken cancellationToken = default);
 
-    /// <summary>Replaces a queue's metadata inside the caller's transaction (FR-ADM-05). The caller keeps ownership of the transaction.</summary>
+    /// <summary>Replaces a queue's metadata inside the caller's transaction. The caller keeps ownership of the transaction.</summary>
     /// <param name="name">The queue.</param>
     /// <param name="metadata">The new metadata, which replaces the old.</param>
     /// <param name="transaction">The caller's transaction, of the configured driver's database client.</param>
@@ -369,7 +368,7 @@ public interface IKopiClient
     Task<QueueRow> QueueUpdateAsync(string name, JsonObject metadata, DbTransaction transaction, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Subscribes to this client's events of <paramref name="kinds"/> (FR-OBS-01), with room for 100 events; see
+    /// Subscribes to this client's events of <paramref name="kinds"/>, with room for 100 events; see
     /// <see cref="KopiEventSubscription"/>.
     /// </summary>
     /// <param name="kinds">The kinds of event to deliver; at least one.</param>
@@ -377,7 +376,7 @@ public interface IKopiClient
     /// <exception cref="ArgumentException"><paramref name="kinds"/> is empty.</exception>
     KopiEventSubscription Subscribe(params KopiEventKind[] kinds);
 
-    /// <summary>Subscribes to this client's events as <paramref name="options"/> say (FR-OBS-01); see <see cref="KopiEventSubscription"/>.</summary>
+    /// <summary>Subscribes to this client's events as <paramref name="options"/> say; see <see cref="KopiEventSubscription"/>.</summary>
     /// <param name="options">The kinds of event and the buffer's capacity.</param>
     /// <returns>The subscription. Dispose it when done.</returns>
     /// <exception cref="ArgumentException">No kinds are given, or the capacity is out of range.</exception>
@@ -410,7 +409,7 @@ public sealed class InsertRequest
     public InsertOptions? Options { get; }
 }
 
-/// <summary>The outcome of inserting one job (FR-INS-06).</summary>
+/// <summary>The outcome of inserting one job.</summary>
 public class InsertResult
 {
     internal InsertResult(JobRow job, bool uniqueSkippedAsDuplicate)
@@ -422,7 +421,7 @@ public class InsertResult
     /// <summary>The job as stored. When <see cref="UniqueSkippedAsDuplicate"/> is <c>true</c>, the existing job.</summary>
     public JobRow Job { get; }
 
-    /// <summary>Whether no job was inserted because a unique job with the same key exists (FR-UNQ-03).</summary>
+    /// <summary>Whether no job was inserted because a unique job with the same key exists.</summary>
     public bool UniqueSkippedAsDuplicate { get; }
 }
 
@@ -445,9 +444,9 @@ public sealed class InsertResult<TArgs> : InsertResult
 public sealed class KopiClientOptions
 {
     /// <summary>
-    /// Serialises job args (design §9). Default: <see cref="SystemTextJsonArgsSerializer.Default"/>, which uses reflection.
+    /// Serialises job args. Default: <see cref="SystemTextJsonArgsSerializer.Default"/>, which uses reflection.
     /// Trimmed and Native AOT apps set a <see cref="SystemTextJsonArgsSerializer"/> created from their
-    /// <c>JsonSerializerContext</c> (NFR-COMP-06).
+    /// <c>JsonSerializerContext</c>.
     /// </summary>
     /// <remarks>
     /// A client that works jobs does not start if a <see cref="SystemTextJsonArgsSerializer"/> has no JSON metadata for
@@ -462,16 +461,16 @@ public sealed class KopiClientOptions
     public TimeProvider? TimeProvider { get; init; }
 
     /// <summary>
-    /// The queues this client works, by name, each with its concurrency (FR-QUE-01). Empty (the default) makes an
+    /// The queues this client works, by name, each with its concurrency. Empty (the default) makes an
     /// insert-only client, which <see cref="KopiClient.StartAsync"/> leaves idle.
     /// </summary>
     public IReadOnlyDictionary<string, QueueOptions>? Queues { get; init; }
 
-    /// <summary>The workers, one per job kind (FR-DEF-02). Required when <see cref="Queues"/> is set.</summary>
+    /// <summary>The workers, one per job kind. Required when <see cref="Queues"/> is set.</summary>
     public WorkerRegistry? Workers { get; init; }
 
     /// <summary>
-    /// Resolves workers and their dependencies, in a new scope per job (FR-DEF-03). Default: none; workers are then
+    /// Resolves workers and their dependencies, in a new scope per job. Default: none; workers are then
     /// created with their public constructor, or registered as instances.
     /// </summary>
     public IServiceProvider? Services { get; init; }
@@ -480,7 +479,7 @@ public sealed class KopiClientOptions
     public ILoggerFactory? LoggerFactory { get; init; }
 
     /// <summary>
-    /// Creates the meter for the client's metrics (FR-OBS-03; <see cref="KopiQueueDiagnostics.MeterName"/>). Default: one
+    /// Creates the meter for the client's metrics (<see cref="KopiQueueDiagnostics.MeterName"/>). Default: one
     /// meter that the process shares. A hosted client uses the application's, if it has one.
     /// </summary>
     public IMeterFactory? MeterFactory { get; init; }
@@ -491,32 +490,32 @@ public sealed class KopiClientOptions
     /// </summary>
     public string? ClientId { get; init; }
 
-    /// <summary>How long a job may run unless its worker says (FR-EXE-05). Default: 1 minute; <see cref="Timeout.InfiniteTimeSpan"/> for no limit.</summary>
+    /// <summary>How long a job may run unless its worker says. Default: 1 minute; <see cref="Timeout.InfiniteTimeSpan"/> for no limit.</summary>
     public TimeSpan JobTimeout { get; init; } = TimeSpan.FromMinutes(1);
 
-    /// <summary>When a failed job runs again, unless its worker says (FR-ERR-02). Default: <see cref="DefaultRetryPolicy"/>.</summary>
+    /// <summary>When a failed job runs again, unless its worker says. Default: <see cref="DefaultRetryPolicy"/>.</summary>
     public IRetryPolicy? RetryPolicy { get; init; }
 
     /// <summary>
-    /// Middleware around every insert through this client, the first outermost (FR-INS-10; see
+    /// Middleware around every insert through this client, the first outermost (see
     /// <see cref="IJobInsertMiddleware"/>). Default: none.
     /// </summary>
     public IReadOnlyList<IJobInsertMiddleware>? InsertMiddleware { get; init; }
 
     /// <summary>
-    /// Middleware around every attempt this client works, the first outermost (FR-EXE-09; see
+    /// Middleware around every attempt this client works, the first outermost (see
     /// <see cref="IWorkerMiddleware"/>). Default: none.
     /// </summary>
     public IReadOnlyList<IWorkerMiddleware>? WorkerMiddleware { get; init; }
 
     /// <summary>
-    /// Hears about every failed attempt this client works, and may cancel the job instead of retrying it (FR-ERR-05; see
+    /// Hears about every failed attempt this client works, and may cancel the job instead of retrying it (see
     /// <see cref="IJobErrorHandler"/>). Default: none; failures are logged either way.
     /// </summary>
     public IJobErrorHandler? ErrorHandler { get; init; }
 
     /// <summary>
-    /// How often each queue looks for jobs when nothing wakes it (FR-EXE-03). Default: 1 s. In poll-only mode this bounds
+    /// How often each queue looks for jobs when nothing wakes it. Default: 1 s. In poll-only mode this bounds
     /// how long a job inserted by another process waits.
     /// </summary>
     public TimeSpan FetchPollInterval { get; init; } = TimeSpan.FromSeconds(1);
@@ -527,14 +526,14 @@ public sealed class KopiClientOptions
     /// <summary>The most jobs one fetch takes. Default: 1,000.</summary>
     public int FetchBatchMax { get; init; } = 1_000;
 
-    /// <summary>Whether fetching listens for insert notifications or only polls (FR-EXE-03, FR-DB-04). Default: <see cref="KopiQueue.NotificationMode.Auto"/>.</summary>
+    /// <summary>Whether fetching listens for insert notifications or only polls. Default: <see cref="KopiQueue.NotificationMode.Auto"/>.</summary>
     public NotificationMode NotificationMode { get; init; } = NotificationMode.Auto;
 
-    /// <summary>How finished jobs are written (design §5.3). Default: <see cref="KopiQueue.CompleterMode.Batch"/>.</summary>
+    /// <summary>How finished jobs are written. Default: <see cref="KopiQueue.CompleterMode.Batch"/>.</summary>
     public CompleterMode CompleterMode { get; init; } = CompleterMode.Batch;
 
     /// <summary>
-    /// How long <see cref="KopiClient.StopAsync"/> waits for running jobs before it cancels them (FR-HST-03). Default:
+    /// How long <see cref="KopiClient.StopAsync"/> waits for running jobs before it cancels them. Default:
     /// <c>null</c>, which waits until the stop's token fires.
     /// </summary>
     public TimeSpan? SoftStopTimeout { get; init; }
@@ -546,8 +545,8 @@ public sealed class KopiClientOptions
     public TimeSpan HardStopGrace { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// How often a client that works jobs tries to become leader, and how often the leader renews its lease (FR-MNT-01,
-    /// design §5.5). Default: 5 s.
+    /// How often a client that works jobs tries to become leader, and how often the leader renews its lease.
+    /// Default: 5 s.
     /// </summary>
     public TimeSpan ElectInterval { get; init; } = TimeSpan.FromSeconds(5);
 
@@ -558,22 +557,22 @@ public sealed class KopiClientOptions
     public TimeSpan LeaderTtl { get; init; } = TimeSpan.FromSeconds(15);
 
     /// <summary>
-    /// How long the leader keeps a queue's row after no client has worked the queue (FR-MNT-05). The row holds the
+    /// How long the leader keeps a queue's row after no client has worked the queue. The row holds the
     /// queue's pause state and metadata; its jobs are never deleted with it. Clients mark the queues they work every
     /// minute, so it must be at least 5 minutes. Default: 24 hours; <c>null</c> keeps queue rows forever.
     /// </summary>
     public TimeSpan? QueueRetention { get; init; } = TimeSpan.FromHours(24);
 
     /// <summary>
-    /// How often the leader's scheduler makes due scheduled and retryable jobs available (FR-SCH-01, FR-SCH-02, design
-    /// §5.7), with ±10% jitter. A job is therefore eligible within about this long after its due time. A retry or snooze
+    /// How often the leader's scheduler makes due scheduled and retryable jobs available,
+    /// with ±10% jitter. A job is therefore eligible within about this long after its due time. A retry or snooze
     /// due within one interval is made available at once instead. Default: 5 s.
     /// </summary>
     public TimeSpan SchedulerInterval { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// How long a job may be <c>running</c> before the leader's rescuer takes it for stuck, for example because the client
-    /// running it crashed (FR-MNT-03, NFR-REL-02, design §5.7), and retries or discards it. A job whose worker's timeout
+    /// running it crashed, and retries or discards it. A job whose worker's timeout
     /// is longer gets at least that long; a job with no timeout (<see cref="Timeout.InfiniteTimeSpan"/>, from its worker or
     /// from <see cref="JobTimeout"/>) is never rescued by age. Delivery is at least once: a rescued attempt may still be
     /// running somewhere, so this is also an upper bound on how long a job may run. Must be greater than
@@ -583,46 +582,46 @@ public sealed class KopiClientOptions
     public TimeSpan? RescueStuckJobsAfter { get; init; }
 
     /// <summary>
-    /// How long the leader keeps a completed job after it finished, before the job cleaner deletes it (FR-MNT-04, design
-    /// §5.7). A completed unique job holds its unique slot until then (design §5.6). Default: 24 hours; <c>null</c> keeps
+    /// How long the leader keeps a completed job after it finished, before the job cleaner deletes it.
+    /// A completed unique job holds its unique slot until then. Default: 24 hours; <c>null</c> keeps
     /// completed jobs forever.
     /// </summary>
     public TimeSpan? CompletedJobRetention { get; init; } = TimeSpan.FromHours(24);
 
     /// <summary>
-    /// How long the leader keeps a cancelled job after it was cancelled, before the job cleaner deletes it (FR-MNT-04).
+    /// How long the leader keeps a cancelled job after it was cancelled, before the job cleaner deletes it.
     /// Default: 24 hours; <c>null</c> keeps cancelled jobs forever.
     /// </summary>
     public TimeSpan? CancelledJobRetention { get; init; } = TimeSpan.FromHours(24);
 
     /// <summary>
     /// How long the leader keeps a discarded job (one that ran out of attempts) after it was discarded, before the job
-    /// cleaner deletes it (FR-MNT-04). Default: 7 days; <c>null</c> keeps discarded jobs forever.
+    /// cleaner deletes it. Default: 7 days; <c>null</c> keeps discarded jobs forever.
     /// </summary>
     public TimeSpan? DiscardedJobRetention { get; init; } = TimeSpan.FromDays(7);
 
     /// <summary>
-    /// How the args of unique jobs are written into their unique keys (DQ-8). Default:
+    /// How the args of unique jobs are written into their unique keys. Default:
     /// <see cref="UniqueArgsEncoding.GoCompatible"/>, which gives River's key for the same values however the args were
     /// serialised.
     /// </summary>
     public UniqueArgsEncoding UniqueArgsEncoding { get; init; } = UniqueArgsEncoding.GoCompatible;
 
     /// <summary>
-    /// Jobs the leader inserts on a schedule (FR-PER-01). Give every client that can lead the same list. They can change
+    /// Jobs the leader inserts on a schedule. Give every client that can lead the same list. They can change
     /// at runtime through <see cref="KopiClient.PeriodicJobs"/>. An insert-only client never inserts them. Default: none.
     /// </summary>
     public IReadOnlyList<PeriodicJob>? PeriodicJobs { get; init; }
 }
 
-/// <summary>Settings of one queue (design §7).</summary>
+/// <summary>Settings of one queue.</summary>
 public sealed class QueueOptions
 {
-    /// <summary>The most jobs of the queue this client runs at once (FR-EXE-04): 1 to 10,000.</summary>
+    /// <summary>The most jobs of the queue this client runs at once: 1 to 10,000.</summary>
     public required int MaxWorkers { get; init; }
 }
 
-/// <summary>How a client learns about new jobs (FR-EXE-03, FR-DB-04; design §3.3).</summary>
+/// <summary>How a client learns about new jobs.</summary>
 public enum NotificationMode
 {
     /// <summary>Listen when the driver can (PostgreSQL), otherwise poll.</summary>
@@ -635,7 +634,7 @@ public enum NotificationMode
     PollOnly,
 }
 
-/// <summary>How a client writes finished jobs (design §5.3).</summary>
+/// <summary>How a client writes finished jobs.</summary>
 public enum CompleterMode
 {
     /// <summary>In batches of up to 2,000 every 50 ms: the fewest writes.</summary>
@@ -648,7 +647,7 @@ public enum CompleterMode
     Inline,
 }
 
-/// <summary>The KopiQueue client (design §6.3).</summary>
+/// <summary>The KopiQueue client.</summary>
 /// <example>
 /// <code>
 /// var client = new KopiClient(new NpgsqlDriver(dataSource));
@@ -661,14 +660,14 @@ public enum CompleterMode
 /// defaults (camel-case names) unless configured, for example with a <c>JsonSerializerContext</c> for Native AOT.
 /// </para>
 /// <para>
-/// Inserting needs no queues, workers or start step (FR-INS-08), so the client suits insert-only processes such as web
+/// Inserting needs no queues, workers or start step, so the client suits insert-only processes such as web
 /// front-ends. It holds no connection of its own and runs no background work: each insert borrows a pooled connection
 /// from the driver and returns it. One client can be shared by any number of concurrent callers, and creating one per
 /// request is cheap; there is nothing to dispose.
 /// </para>
 /// <para>
 /// To work jobs, configure <see cref="KopiClientOptions.Queues"/> and <see cref="KopiClientOptions.Workers"/>, call
-/// <see cref="StartAsync"/>, and call <see cref="StopAsync"/> before the process exits (FR-HST-03). Hosting does both
+/// <see cref="StartAsync"/>, and call <see cref="StopAsync"/> before the process exits. Hosting does both
 /// with the application.
 /// </para>
 /// </remarks>
@@ -712,7 +711,7 @@ public sealed partial class KopiClient : IKopiClient
     }
 
     /// <summary>
-    /// This client's periodic jobs (FR-PER-03): those in <see cref="KopiClientOptions.PeriodicJobs"/>, and any added since.
+    /// This client's periodic jobs: those in <see cref="KopiClientOptions.PeriodicJobs"/>, and any added since.
     /// While this client leads, changes take effect at once; apply them on every client that can lead.
     /// </summary>
     public PeriodicJobBundle PeriodicJobs { get; }

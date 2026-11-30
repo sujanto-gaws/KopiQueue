@@ -93,6 +93,7 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - **A fetch already in progress** may still take up to one batch of jobs on each client, including jobs inserted after the pause, and they run. This also applies to local pauses (FR-QUE-03).
   - **Without notifications,** a pause, resume or cancel reaches other clients within one poll interval plus the time of their polling reads before and after it (FR-QUE-04, FR-DB-05). The design lists what can add to this.
 - A client that works jobs no longer starts if its `SystemTextJsonArgsSerializer` can't read a worker's args type (FR-DEF-06, NFR-COMP-06). Usually the type is missing from the app's `JsonSerializerContext`, or reflection-based JSON is turned off and no context is set. `StartAsync`, or the host's startup, lists every such kind and what to add. Before, the client started, and each of those jobs failed when its args were read. Custom serializers and insert-only clients aren't checked.
+- The XML docs of the public API no longer refer to KopiQueue's internal documents, such as `FR-INS-01` or `design §5.6`. ([#63](https://github.com/sujanto-gaws/KopiQueue/issues/63))
 
 ### Fixed
 

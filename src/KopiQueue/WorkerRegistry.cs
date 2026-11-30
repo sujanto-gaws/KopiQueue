@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace KopiQueue;
 
 /// <summary>
-/// The workers a client runs, one per job kind (FR-DEF-02, FR-DEF-06). Register every worker before the client starts
+/// The workers a client runs, one per job kind. Register every worker before the client starts
 /// working jobs.
 /// </summary>
 /// <example>

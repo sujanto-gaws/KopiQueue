@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace KopiQueue;
 
 /// <summary>
-/// Wraps each insert through a client (FR-INS-10, design §6.4), for example to add tracing context or a tenant to the
+/// Wraps each insert through a client, for example to add tracing context or a tenant to the
 /// jobs' metadata. Register it with <see cref="KopiClientOptions.InsertMiddleware"/> or <c>AddInsertMiddleware</c>.
 /// </summary>
 /// <remarks>
@@ -62,7 +62,7 @@ public interface IJobInsertMiddleware
 }
 
 /// <summary>
-/// Wraps each attempt to work a job (FR-EXE-09, design §5.2 and §6.4), for example for a logging scope, a tenant
+/// Wraps each attempt to work a job, for example for a logging scope, a tenant
 /// context or metrics. Register it with <see cref="KopiClientOptions.WorkerMiddleware"/> or <c>AddWorkerMiddleware</c>.
 /// </summary>
 /// <remarks>

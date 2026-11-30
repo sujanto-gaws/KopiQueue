@@ -5,7 +5,7 @@ using System.Text;
 namespace KopiQueue.Testing;
 
 /// <summary>
-/// Assertions about the jobs that a test inserted, for any test framework and either database (FR-TST-01; design §11.1).
+/// Assertions about the jobs that a test inserted, for any test framework and either database.
 /// They fail with a <see cref="KopiAssertionException"/> that lists the jobs found.
 /// </summary>
 /// <remarks>

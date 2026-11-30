@@ -1,7 +1,7 @@
 namespace KopiQueue;
 
 /// <summary>
-/// A queue as stored in the database (FR-QUE-02): created when a client first works it, and kept while clients work it
+/// A queue as stored in the database: created when a client first works it, and kept while clients work it
 /// (the queue cleaner deletes it after <see cref="KopiClientOptions.QueueRetention"/> without).
 /// </summary>
 public sealed class QueueRow

@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 namespace KopiQueue.EntityFrameworkCore;
 
 /// <summary>
-/// Adds KopiQueue's commit interceptor to a <see cref="DbContext"/>'s options (design §6.3, FR-DB-04).
+/// Adds KopiQueue's commit interceptor to a <see cref="DbContext"/>'s options.
 /// </summary>
 /// <remarks>
 /// <para>

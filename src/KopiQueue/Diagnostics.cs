@@ -7,17 +7,17 @@ using KopiQueue.Execution;
 
 namespace KopiQueue;
 
-/// <summary>The names to collect KopiQueue's telemetry by (design §10).</summary>
+/// <summary>The names to collect KopiQueue's telemetry by.</summary>
 public static class KopiQueueDiagnostics
 {
     /// <summary>
-    /// The name of the meter with KopiQueue's metrics (FR-OBS-03), for example for OpenTelemetry's <c>AddMeter</c> or
+    /// The name of the meter with KopiQueue's metrics, for example for OpenTelemetry's <c>AddMeter</c> or
     /// <c>dotnet-counters monitor --counters KopiQueue</c>.
     /// </summary>
     public const string MeterName = "KopiQueue";
 
     /// <summary>
-    /// The name of the activity source with KopiQueue's spans (FR-OBS-04), for example for OpenTelemetry's
+    /// The name of the activity source with KopiQueue's spans, for example for OpenTelemetry's
     /// <c>AddSource</c>.
     /// </summary>
     public const string ActivitySourceName = "KopiQueue";

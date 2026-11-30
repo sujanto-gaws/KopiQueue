@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace KopiQueue.Serialization;
 
-/// <summary>Turns job args into the JSON stored with a job, and back (design §9, §6.4).</summary>
+/// <summary>Turns job args into the JSON stored with a job, and back.</summary>
 /// <remarks>Implementations must be thread-safe: one instance serves every insert and every worker.</remarks>
 public interface IJobArgsSerializer
 {
@@ -22,7 +22,7 @@ public interface IJobArgsSerializer
 
     /// <summary>
     /// The JSON names of the members of <paramref name="argsType"/> marked <see cref="UniqueKeyAttribute"/>, as this
-    /// serialiser writes them, for unique jobs by args (FR-UNQ-01). Empty when no member is marked.
+    /// serialiser writes them, for unique jobs by args. Empty when no member is marked.
     /// </summary>
     /// <param name="argsType">The args type, as passed to <see cref="Serialize"/>.</param>
     /// <returns>The names; KopiQueue caches them per type.</returns>
@@ -59,8 +59,8 @@ internal static class UniqueMemberNames
 }
 
 /// <summary>
-/// The default args serialiser, on <c>System.Text.Json</c> (design §9). For trimmed and Native AOT apps, create it from
-/// a <see cref="JsonSerializerContext"/> that lists every args type (NFR-COMP-06).
+/// The default args serialiser, on <c>System.Text.Json</c>. For trimmed and Native AOT apps, create it from
+/// a <see cref="JsonSerializerContext"/> that lists every args type.
 /// </summary>
 /// <example>
 /// <code>

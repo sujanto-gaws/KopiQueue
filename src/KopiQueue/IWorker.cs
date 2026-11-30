@@ -1,22 +1,22 @@
 namespace KopiQueue;
 
 /// <summary>
-/// Works jobs whose args are <typeparamref name="TArgs"/> (FR-DEF-02). Most workers derive from
+/// Works jobs whose args are <typeparamref name="TArgs"/>. Most workers derive from
 /// <see cref="Worker{TArgs}"/>, which implements this interface with overridable defaults.
 /// </summary>
 /// <typeparam name="TArgs">The job args type. Its <see cref="JobKindAttribute"/> selects the jobs this worker gets.</typeparam>
 /// <remarks>
 /// <para>
-/// A worker is created in a new dependency-injection scope for each job (FR-DEF-03, ADR-005), so it can take scoped
+/// A worker is created in a new dependency-injection scope for each job, so it can take scoped
 /// services such as a <c>DbContext</c> in its constructor. A worker registered as an instance
 /// (<see cref="WorkerRegistry.Add{TArgs}(IWorker{TArgs})"/>) is shared by every job instead, and must be thread-safe.
 /// </para>
 /// <para>
 /// A job completes when <see cref="WorkAsync"/> returns. It fails, and is retried or discarded, when <c>WorkAsync</c>
-/// throws. Workers cancel or snooze a job by throwing the exceptions that <c>JobControl</c> creates (ADR-004).
+/// throws. Workers cancel or snooze a job by throwing the exceptions that <c>JobControl</c> creates.
 /// </para>
 /// <para>
-/// <c>WorkAsync</c> returns <see cref="Task"/>, not <see cref="ValueTask"/> (DQ-1): a synchronous worker returns the
+/// <c>WorkAsync</c> returns <see cref="Task"/>, not <see cref="ValueTask"/>: a synchronous worker returns the
 /// cached <see cref="Task.CompletedTask"/>, which allocates nothing.
 /// </para>
 /// </remarks>
@@ -33,8 +33,7 @@ public interface IWorker<TArgs>
     Task WorkAsync(Job<TArgs> job, CancellationToken cancellationToken);
 
     /// <summary>
-    /// How long <paramref name="job"/> may run before its <c>cancellationToken</c> is cancelled and the attempt fails
-    /// (FR-DEF-04).
+    /// How long <paramref name="job"/> may run before its <c>cancellationToken</c> is cancelled and the attempt fails.
     /// </summary>
     /// <param name="job">The job about to run.</param>
     /// <returns>
@@ -43,7 +42,7 @@ public interface IWorker<TArgs>
     /// </returns>
     TimeSpan? Timeout(Job<TArgs> job) => null;
 
-    /// <summary>How long to wait before retrying <paramref name="job"/> after a failed attempt (FR-DEF-04).</summary>
+    /// <summary>How long to wait before retrying <paramref name="job"/> after a failed attempt.</summary>
     /// <param name="job">The job whose attempt failed. <see cref="Job{TArgs}.Attempt"/> is the attempt that failed.</param>
     /// <returns>
     /// The delay from the failure until the retry, or <c>null</c> (the default) for the client's retry policy.
@@ -53,8 +52,8 @@ public interface IWorker<TArgs>
 }
 
 /// <summary>
-/// A base class for workers (FR-DEF-02): override <see cref="WorkAsync"/>, and <see cref="Timeout"/> or
-/// <see cref="NextRetry"/> to change the client's defaults for this kind of job (FR-DEF-04).
+/// A base class for workers: override <see cref="WorkAsync"/>, and <see cref="Timeout"/> or
+/// <see cref="NextRetry"/> to change the client's defaults for this kind of job.
 /// </summary>
 /// <example>
 /// <code>

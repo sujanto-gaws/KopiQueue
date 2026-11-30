@@ -1,21 +1,21 @@
 namespace KopiQueue;
 
 /// <summary>
-/// Makes a job unique (design §5.6, FR-UNQ-01): while a job with the same unique key is in one of the unique states, an
-/// insert returns that job instead, with <see cref="InsertResult.UniqueSkippedAsDuplicate"/> set (FR-UNQ-03).
+/// Makes a job unique: while a job with the same unique key is in one of the unique states, an
+/// insert returns that job instead, with <see cref="InsertResult.UniqueSkippedAsDuplicate"/> set.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The key is built from the job's kind (unless <see cref="ExcludeKind"/> is set) and each dimension that is set:
 /// <see cref="ByArgs"/>, <see cref="ByPeriod"/> and <see cref="ByQueue"/>. It is the key River computes for the same
-/// options, so KopiQueue and River producers that share a database dedupe against each other (FR-UNQ-06).
+/// options, so KopiQueue and River producers that share a database dedupe against each other.
 /// </para>
 /// <para>
 /// As in River, options with nothing set enforce nothing: the job is not unique. To make a kind unique on its own, set
 /// <see cref="ByState"/>.
 /// </para>
 /// <para>
-/// The database enforces uniqueness (FR-UNQ-02), so concurrent inserts of one key, from any number of processes, store
+/// The database enforces uniqueness, so concurrent inserts of one key, from any number of processes, store
 /// one job. Under the default <see cref="ByState"/>, a completed job keeps its slot until the job cleaner deletes it
 /// (<see cref="KopiClientOptions.CompletedJobRetention"/>).
 /// </para>
@@ -45,7 +45,7 @@ public sealed class UniqueOptions
     public bool ByQueue { get; init; }
 
     /// <summary>
-    /// The states in which a job holds its key, so that no other job with the key can be inserted (FR-UNQ-04).
+    /// The states in which a job holds its key, so that no other job with the key can be inserted.
     /// <c>null</c> for the default: every state but <see cref="JobState.Cancelled"/> and <see cref="JobState.Discarded"/>.
     /// A custom set must include <see cref="JobState.Available"/>, <see cref="JobState.Pending"/>,
     /// <see cref="JobState.Running"/> and <see cref="JobState.Scheduled"/>. The states are not part of the key.
@@ -67,7 +67,7 @@ public sealed class UniqueOptions
 }
 
 /// <summary>
-/// Marks an args member as part of the unique key when <see cref="UniqueOptions.ByArgs"/> is set (FR-UNQ-01). When an
+/// Marks an args member as part of the unique key when <see cref="UniqueOptions.ByArgs"/> is set. When an
 /// args type marks any member, only the marked members are part of the key; otherwise all are. The River equivalent
 /// is the <c>river:"unique"</c> struct tag.
 /// </summary>
@@ -84,12 +84,12 @@ public sealed class UniqueOptions
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field, Inherited = true, AllowMultiple = false)]
 public sealed class UniqueKeyAttribute : Attribute;
 
-/// <summary>How the values of a unique job's args are written into its unique key (DQ-8).</summary>
+/// <summary>How the values of a unique job's args are written into its unique key.</summary>
 public enum UniqueArgsEncoding
 {
     /// <summary>
     /// Each value is written again as Go's <c>encoding/json</c> writes it, so the key does not depend on how the args were
-    /// serialised: the same values give the same key as River's for a Go producer (the default, DQ-8).
+    /// serialised: the same values give the same key as River's for a Go producer (the default).
     /// </summary>
     GoCompatible,
 

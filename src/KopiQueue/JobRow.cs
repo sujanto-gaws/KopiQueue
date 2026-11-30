@@ -1,6 +1,6 @@
 namespace KopiQueue;
 
-/// <summary>The state of a job (design §4.2). The names and meanings match River's <c>river_job_state</c>.</summary>
+/// <summary>The state of a job. The names and meanings match River's <c>river_job_state</c>.</summary>
 public enum JobState
 {
     /// <summary>Ready to run as soon as a worker is free.</summary>

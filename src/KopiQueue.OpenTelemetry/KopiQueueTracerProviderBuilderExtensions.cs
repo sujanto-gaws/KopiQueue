@@ -2,7 +2,7 @@ using KopiQueue;
 
 namespace OpenTelemetry.Trace;
 
-/// <summary>Collects KopiQueue's spans with OpenTelemetry (FR-OBS-04; design §10).</summary>
+/// <summary>Collects KopiQueue's spans with OpenTelemetry.</summary>
 public static class KopiQueueTracerProviderBuilderExtensions
 {
     /// <summary>

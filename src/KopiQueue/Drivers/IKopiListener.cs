@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace KopiQueue.Drivers;
 
-/// <summary>What a notification is about (design §4.3). Each topic is one channel on PostgreSQL.</summary>
+/// <summary>What a notification is about. Each topic is one channel on PostgreSQL.</summary>
 /// <remarks>Experimental (<c>KQ0001</c>): see <see cref="IKopiDriver"/>.</remarks>
 [Experimental(DiagnosticIds.ExperimentalDriver)]
 public enum NotificationTopic
@@ -25,7 +25,7 @@ public enum NotificationTopic
 public sealed record KopiNotification(NotificationTopic Topic, string Payload);
 
 /// <summary>
-/// Opens listener connections for a client's notifier (design §3). The notifier owns reconnecting, backoff and
+/// Opens listener connections for a client's notifier. The notifier owns reconnecting, backoff and
 /// resyncing; a listener only knows how to open one connection that receives every <see cref="NotificationTopic"/>.
 /// </summary>
 /// <remarks>Experimental (<c>KQ0001</c>): see <see cref="IKopiDriver"/>.</remarks>
@@ -57,7 +57,7 @@ public interface IKopiListenerConnection : IAsyncDisposable
 {
     /// <summary>
     /// Waits for the next notification. A connection the database closed, or one found dead by the driver's
-    /// keep-alive, throws (NFR-REL-04a).
+    /// keep-alive, throws.
     /// </summary>
     Task<KopiNotification> WaitForNotificationAsync(CancellationToken cancellationToken);
 }

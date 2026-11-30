@@ -5,8 +5,8 @@ using System.Text.Json.Nodes;
 namespace KopiQueue.Testing;
 
 /// <summary>
-/// An <see cref="IKopiClient"/> that keeps the jobs inserted through it in memory, for unit tests without a database
-/// (FR-TST-03; design §11.1). Check them with <see cref="KopiClientAssertions"/> or <see cref="Inserted"/>.
+/// An <see cref="IKopiClient"/> that keeps the jobs inserted through it in memory, for unit tests without a database.
+/// Check them with <see cref="KopiClientAssertions"/> or <see cref="Inserted"/>.
 /// </summary>
 /// <remarks>
 /// <para>

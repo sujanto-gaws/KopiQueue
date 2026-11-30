@@ -35,7 +35,7 @@ If a variable is unset, the fixture starts a Testcontainers container. Override 
 ## Pull requests
 
 - Trunk-based: branch from `main` and keep PRs small. We squash merge. Use [Conventional Commits](https://www.conventionalcommits.org/) for titles (`feat(sqlserver): ...`).
-- Reference requirement IDs from `docs/01-requirements.md` (for example `FR-INS-02`).
+- Reference requirement IDs from `docs/01-requirements.md` (for example `FR-INS-02`) in PRs, tests, code comments and the XML docs of internal code. **Keep them, and references to the design, plan, decisions and spikes, out of the XML docs of public and protected API**, including the driver API. Users see those docs in their editor.
 - **Definition of done:** tests, XML docs on public API, `PublicAPI.Unshipped.txt` updated, a CHANGELOG entry, and a green CI on every database version in the matrix.
 - Changes to SQL, the public API or concurrency code need **two** approving reviews. SQL changes need a reviewer who knows that database.
 - The build treats warnings as errors. Fix analyzer findings rather than suppressing them. If a suppression is truly needed, add a justification.

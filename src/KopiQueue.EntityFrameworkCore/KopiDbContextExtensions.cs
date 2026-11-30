@@ -6,7 +6,7 @@ namespace KopiQueue.EntityFrameworkCore;
 
 /// <summary>
 /// Inserts jobs inside a <see cref="DbContext"/>'s current transaction, so they commit or roll back with the context's
-/// own changes (FR-INS-03). Works with any relational EF Core provider whose transaction type the configured KopiQueue
+/// own changes. Works with any relational EF Core provider whose transaction type the configured KopiQueue
 /// driver accepts: Npgsql's for <c>KopiQueue.Npgsql</c>, SQL Server's for <c>KopiQueue.SqlServer</c>. Add
 /// <see cref="KopiDbContextOptionsExtensions.AddKopiQueueCommitInterceptor(DbContextOptionsBuilder)"/> so the jobs are picked up
 /// as soon as the transaction commits.
@@ -40,7 +40,7 @@ public static class KopiDbContextExtensions
         return client.InsertAsync(args, CurrentTransaction(dbContext), options, cancellationToken);
     }
 
-    /// <summary>Inserts several jobs in <paramref name="dbContext"/>'s current transaction, returning them in order (FR-INS-04).</summary>
+    /// <summary>Inserts several jobs in <paramref name="dbContext"/>'s current transaction, returning them in order.</summary>
     /// <param name="client">The KopiQueue client.</param>
     /// <param name="jobs">The jobs.</param>
     /// <param name="dbContext">A context with a current transaction.</param>
@@ -55,7 +55,7 @@ public static class KopiDbContextExtensions
         return client.InsertManyAsync(jobs, CurrentTransaction(dbContext), cancellationToken);
     }
 
-    /// <summary>Inserts several jobs in <paramref name="dbContext"/>'s current transaction on the fast path, returning the count (FR-INS-04).</summary>
+    /// <summary>Inserts several jobs in <paramref name="dbContext"/>'s current transaction on the fast path, returning the count.</summary>
     /// <param name="client">The KopiQueue client.</param>
     /// <param name="jobs">The jobs.</param>
     /// <param name="dbContext">A context with a current transaction.</param>

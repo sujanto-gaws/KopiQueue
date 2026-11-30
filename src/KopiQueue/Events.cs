@@ -3,7 +3,7 @@ using KopiQueue.Execution;
 
 namespace KopiQueue;
 
-/// <summary>What happened (<see cref="KopiEvent.Kind"/>; FR-OBS-01).</summary>
+/// <summary>What happened (<see cref="KopiEvent.Kind"/>).</summary>
 public enum KopiEventKind
 {
     /// <summary>A job this client worked completed.</summary>
@@ -104,7 +104,7 @@ public sealed class KopiSubscriptionOptions
 }
 
 /// <summary>
-/// A subscription to a client's events (FR-OBS-01, design §3.1). Read <see cref="Reader"/>, and dispose the subscription
+/// A subscription to a client's events. Read <see cref="Reader"/>, and dispose the subscription
 /// when done.
 /// </summary>
 /// <remarks>

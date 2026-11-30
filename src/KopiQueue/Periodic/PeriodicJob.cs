@@ -3,13 +3,13 @@ using KopiQueue.Execution;
 namespace KopiQueue;
 
 /// <summary>
-/// A job the leader inserts on a schedule (FR-PER-01, FR-PER-02): at each tick it calls <see cref="CreateRequest"/> and
+/// A job the leader inserts on a schedule: at each tick it calls <see cref="CreateRequest"/> and
 /// inserts the job it returns. Register it on every client that can lead, with <see cref="KopiClientOptions.PeriodicJobs"/> or
 /// <see cref="KopiClient.PeriodicJobs"/>, so the schedule survives a change of leader.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Each tick is inserted at most once however leadership changes (FR-PER-04): unless the request's options set
+/// Each tick is inserted at most once however leadership changes: unless the request's options set
 /// <see cref="InsertOptions.Unique"/>, the job is unique for its tick, in every state. A new leader inserts the latest tick
 /// if it is recent enough that the previous leader may have missed it; if the previous leader did insert it, that insert
 /// is skipped as a duplicate. Inserted jobs carry <c>"periodic": true</c> in their metadata, as River's do.
@@ -21,7 +21,7 @@ namespace KopiQueue;
 /// </remarks>
 /// <example>
 /// <code>
-/// // UC-3: once per cluster, every night at 02:00 UTC.
+/// // Once per cluster, every night at 02:00 UTC.
 /// var rebuild = PeriodicJob.Create(PeriodicSchedule.Cron("0 2 * * *"), () => new RebuildSearchIndexArgs());
 /// </code>
 /// </example>
@@ -78,7 +78,7 @@ public sealed class PeriodicJobHandle
 }
 
 /// <summary>
-/// A client's periodic jobs (FR-PER-03), which can change while it runs. Changes take effect at once on the leader;
+/// A client's periodic jobs, which can change while it runs. Changes take effect at once on the leader;
 /// apply them on every client that can lead. Removing a job leaves the jobs it inserted alone. Thread-safe.
 /// </summary>
 public sealed class PeriodicJobBundle

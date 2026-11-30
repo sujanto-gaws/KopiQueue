@@ -3,7 +3,7 @@ using KopiQueue.SqlServer;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Uses SQL Server for a client registered with <c>AddKopiQueue</c> (FR-HST-04, FR-DB-03).</summary>
+/// <summary>Uses SQL Server for a client registered with <c>AddKopiQueue</c>.</summary>
 /// <remarks>
 /// SqlClient has no data source to register in the application's services, as Npgsql has, so the driver takes a
 /// connection string. Its connections get <c>Application Name=KopiQueue</c> unless the string names an application,

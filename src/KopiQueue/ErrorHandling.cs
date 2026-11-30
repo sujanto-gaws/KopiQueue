@@ -1,7 +1,7 @@
 namespace KopiQueue;
 
 /// <summary>
-/// Hears about every failed attempt, for telemetry or to change what happens next (FR-ERR-05, design §5.2). Register it
+/// Hears about every failed attempt, for telemetry or to change what happens next. Register it
 /// with <see cref="KopiClientOptions.ErrorHandler"/> or <c>UseErrorHandler</c>.
 /// </summary>
 /// <remarks>

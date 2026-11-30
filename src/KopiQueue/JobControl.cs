@@ -1,8 +1,8 @@
 namespace KopiQueue;
 
 /// <summary>
-/// Ends a job's attempt with an outcome other than success or error, from inside <c>WorkAsync</c> (FR-ERR-03,
-/// FR-ERR-04; ADR-004). Throw what these methods return:
+/// Ends a job's attempt with an outcome other than success or error, from inside <c>WorkAsync</c>.
+/// Throw what these methods return:
 /// <code>
 /// throw JobControl.Cancel("customer deleted");
 /// throw JobControl.Snooze(TimeSpan.FromMinutes(5));

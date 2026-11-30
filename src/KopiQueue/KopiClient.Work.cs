@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KopiQueue;
 
-/// <summary>Working jobs: starting and stopping the client (plan task 2.7, FR-HST-03; design §3.2, §5.9).</summary>
+/// <summary>Working jobs: starting and stopping the client.</summary>
 public sealed partial class KopiClient
 {
     private const int MaxQueueWorkers = 10_000;
@@ -82,7 +82,7 @@ public sealed partial class KopiClient
     /// client (no queues and no workers) has nothing to start, and stays without connections or background work.
     /// </summary>
     /// <remarks>
-    /// The configuration is checked first (FR-DEF-06), and nothing starts if it is wrong. A client starts once; after
+    /// The configuration is checked first, and nothing starts if it is wrong. A client starts once; after
     /// <see cref="StopAsync"/>, create a new one.
     /// </remarks>
     /// <param name="cancellationToken">Cancels starting.</param>
@@ -146,10 +146,10 @@ public sealed partial class KopiClient
     }
 
     /// <summary>
-    /// Stops working jobs (FR-HST-03, design §5.9): stops fetching, then waits for the running jobs (soft stop). When
+    /// Stops working jobs: stops fetching, then waits for the running jobs (soft stop). When
     /// <paramref name="cancellationToken"/> fires, or <see cref="KopiClientOptions.SoftStopTimeout"/> passes, it cancels
     /// the running jobs' tokens (hard stop) and waits at most <see cref="KopiClientOptions.HardStopGrace"/> for them.
-    /// Then it writes the pending outcomes, again within the grace period, resigns leadership if it leads (FR-MNT-01),
+    /// Then it writes the pending outcomes, again within the grace period, resigns leadership if it leads,
     /// and closes the notifier. Jobs still running after that stay <c>running</c> in the database and are rescued later
     /// (at-least-once).
     /// </summary>

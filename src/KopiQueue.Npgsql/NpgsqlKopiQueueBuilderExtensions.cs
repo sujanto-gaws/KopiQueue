@@ -4,7 +4,7 @@ using Npgsql;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Uses PostgreSQL for a client registered with <c>AddKopiQueue</c> (FR-HST-04).</summary>
+/// <summary>Uses PostgreSQL for a client registered with <c>AddKopiQueue</c>.</summary>
 public static class NpgsqlKopiQueueBuilderExtensions
 {
 #pragma warning disable RS0026 // The two UseNpgsql overloads differ by a required data source, so a call cannot be ambiguous.
