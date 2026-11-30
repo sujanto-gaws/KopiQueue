@@ -284,8 +284,11 @@ public sealed class KopiClientLifecycleTests
 
         public IKopiExecutor GetExecutor(DbTransaction transaction) => throw new NotSupportedException();
 
+        /// <summary>The migrator, for migrate-on-startup. Default: none, so asking for it throws.</summary>
+        public KopiQueue.Migrations.KopiMigrator? Migrator { get; init; }
+
         public KopiQueue.Migrations.KopiMigrator CreateMigrator(Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null) =>
-            throw new NotSupportedException();
+            Migrator ?? throw new NotSupportedException();
 
         public IKopiListener? CreateListener()
         {

@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using KopiQueue.Drivers;
+using KopiQueue.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -7,9 +8,32 @@ using Microsoft.Extensions.Options;
 
 namespace KopiQueue.Hosting;
 
-/// <summary>Starts the client with the host and stops it with the host (FR-HST-01, FR-HST-03).</summary>
-internal sealed class KopiQueueHostedService(KopiClient client) : IHostedService
+/// <summary>
+/// Starts the client with the host and stops it with the host (FR-HST-01, FR-HST-03), after migrating the schema if
+/// <see cref="KopiQueueOptions.MigrateOnStartup"/> is set (FR-MIG-07).
+/// </summary>
+internal sealed class KopiQueueHostedService(
+    KopiClient client, IOptions<KopiQueueOptions> options, ILoggerFactory? loggerFactory = null) : IHostedLifecycleService
 {
+    /// <summary>
+    /// The host calls this on every service before it starts any, so hosted services that use the client find the
+    /// schema ready, whatever order they were registered in.
+    /// </summary>
+    public async Task StartingAsync(CancellationToken cancellationToken)
+    {
+        if (options.Value.MigrateOnStartup)
+        {
+            await client.Driver.CreateMigrator(loggerFactory)
+                .MigrateAsync(MigrationDirection.Up, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
     public Task StartAsync(CancellationToken cancellationToken) => client.StartAsync(cancellationToken);
 
     /// <summary>The host's token fires at its <c>ShutdownTimeout</c>, which turns the soft stop into a hard stop.</summary>

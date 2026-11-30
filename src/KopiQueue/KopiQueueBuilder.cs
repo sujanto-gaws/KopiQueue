@@ -27,6 +27,23 @@ public sealed class KopiQueueOptions
     /// <inheritdoc cref="KopiClientOptions.ClientId"/>
     public string? ClientId { get; set; }
 
+    /// <summary>
+    /// Whether to migrate KopiQueue's schema to the latest version when the host starts, before any hosted service
+    /// starts (FR-MIG-07). Default: <c>false</c>. Insert-only clients migrate too.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The application's database user then needs permission to change the schema. If the migration fails, the host
+    /// doesn't start. Instances that start together take turns, and each waits up to
+    /// <see cref="Migrations.MigrateOptions.DefaultLockTimeout"/> for the others.
+    /// </para>
+    /// <para>
+    /// A database newer than this version of KopiQueue, as in a rolling deployment or after a rollback, is left alone
+    /// with a warning in the log, and the host starts.
+    /// </para>
+    /// </remarks>
+    public bool MigrateOnStartup { get; set; }
+
     /// <inheritdoc cref="KopiClientOptions.JobTimeout"/>
     public TimeSpan JobTimeout { get; set; } = TimeSpan.FromMinutes(1);
 

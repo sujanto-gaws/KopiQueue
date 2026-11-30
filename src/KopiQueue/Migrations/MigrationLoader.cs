@@ -22,6 +22,9 @@ internal static partial class MigrationLoader
     /// <summary>A leading comment line that makes a script run outside a transaction.</summary>
     public const string NoTransactionDirective = "-- kopi:no-transaction";
 
+    /// <summary>A leading comment line of a script that must be committed before later versions run.</summary>
+    public const string CommitAfterDirective = "-- kopi:commit-after";
+
     /// <summary>Loads every migration line embedded in <paramref name="assembly"/>, keyed by line.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<Migration>> FromAssembly(Assembly assembly)
     {
@@ -120,6 +123,7 @@ internal static partial class MigrationLoader
     internal static MigrationScript ParseScript(string content)
     {
         var inTransaction = true;
+        var commitAfter = false;
         using var reader = new StringReader(content);
         while (reader.ReadLine() is { } raw)
         {
@@ -138,9 +142,13 @@ internal static partial class MigrationLoader
             {
                 inTransaction = false;
             }
+            else if (string.Equals(line, CommitAfterDirective, StringComparison.Ordinal))
+            {
+                commitAfter = true;
+            }
         }
 
-        return new MigrationScript(content, inTransaction);
+        return new MigrationScript(content, inTransaction, commitAfter);
     }
 
     private static InvalidOperationException Duplicate(string path) => new($"Migration resource '{path}' is duplicated.");

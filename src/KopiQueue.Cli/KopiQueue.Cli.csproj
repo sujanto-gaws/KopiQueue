@@ -10,6 +10,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="KopiQueue.Tests" />
+    <InternalsVisibleTo Include="KopiQueue.Npgsql.Tests" />
+    <InternalsVisibleTo Include="KopiQueue.SqlServer.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\KopiQueue.Npgsql\KopiQueue.Npgsql.csproj" />
     <ProjectReference Include="..\KopiQueue.SqlServer\KopiQueue.SqlServer.csproj" />
   </ItemGroup>

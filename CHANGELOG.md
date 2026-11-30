@@ -64,6 +64,14 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
   - **Transactions** are only recorded. Any `DbTransaction` works, but the fake can't see a commit or a rollback, so jobs are visible at once and stay after a rollback.
   - **Not supported:** besides the inserts, only `JobGetAsync` and `Subscribe` work, and subscriptions get no events. Other members throw `NotSupportedException`.
   - ([#61](https://github.com/sujanto-gaws/KopiQueue/issues/61))
+- The `kopi` tool (FR-MIG-03), for both databases (`--provider postgres|sqlserver`):
+  - **`kopi migrate up`, `down` and `list`** run and list the migrations. `up` and `down` have `--dry-run`. `down` needs `--target`, because going down to 0 deletes every job.
+  - **`kopi migrate get`** prints the migrations as SQL without connecting, for Flyway, DbUp, SSDT or EF Core. The SQL also records each version, so `kopi` and `KopiMigrator` see the schema as installed. On PostgreSQL, version 4 must be committed before version 6 runs; `get` warns about it.
+  - **`kopi validate`** exits with 1 if the schema isn't current.
+  - **The connection string** comes from the `KOPI_CONNECTION` environment variable or `--connection`, and is never printed.
+  - ([#62](https://github.com/sujanto-gaws/KopiQueue/issues/62))
+- EF Core migrations (FR-MIG-04): `migrationBuilder.AddKopiQueueSchema(version: 8)` installs KopiQueue's schema, and `RemoveKopiQueueSchema(version: 8)` removes it, on either database. `fromVersion` and `toVersion` make later upgrades. On PostgreSQL, version 4 runs outside EF Core's transaction, because PostgreSQL needs its new enum value committed before version 6. ([#62](https://github.com/sujanto-gaws/KopiQueue/issues/62))
+- Migrate on startup (FR-MIG-07): `KopiQueueOptions.MigrateOnStartup`, off by default, migrates the schema when the host starts, before any hosted service starts. If the migration fails, the host doesn't start. A database newer than the library is left alone with a warning. ([#62](https://github.com/sujanto-gaws/KopiQueue/issues/62))
 - Log events keep their IDs, levels and names from release to release (FR-OBS-02). A test now checks this, and the design (§10) lists the ID ranges. No released ID changed. ([#59](https://github.com/sujanto-gaws/KopiQueue/issues/59))
 
 ### Changed

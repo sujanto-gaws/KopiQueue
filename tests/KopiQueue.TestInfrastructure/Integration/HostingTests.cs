@@ -123,6 +123,24 @@ public abstract class HostingTests<TFixture>(TFixture db)
         Assert.IsAssignableFrom<System.Data.Common.DbException>(missing.Entries["kopiqueue-database"].Exception);
     }
 
+    [Fact]
+    public async Task Hosts_that_migrate_on_startup_can_start_together_on_an_empty_schema()
+    {
+        // Plan task 6.7 (FR-MIG-07). CreateSchemaAsync migrates, so go back to an empty schema first.
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var migrator = schema.Driver.CreateMigrator();
+        await migrator.MigrateAsync(MigrationDirection.Down, new MigrateOptions { TargetVersion = 0 }, Ct);
+        using var first = Hosted(services => services.AddKopiQueue(kq => schema.UseIn(kq).Configure(o => o.MigrateOnStartup = true)));
+        using var second = Hosted(services => services.AddKopiQueue(kq => schema.UseIn(kq).Configure(o => o.MigrateOnStartup = true)));
+
+        await Task.WhenAll(first.StartAsync(Ct), second.StartAsync(Ct));
+
+        Assert.True((await migrator.ValidateAsync(Ct)).IsCurrent);
+        var inserted = await first.Services.GetRequiredService<IKopiClient>().InsertAsync(new HostedArgs(1), cancellationToken: Ct);
+        Assert.Equal(JobState.Available, inserted.Job.State);
+        await Task.WhenAll(first.StopAsync(Ct), second.StopAsync(Ct));
+    }
+
     /// <summary>The host's first health report that meets <paramref name="condition"/>, within 15 s.</summary>
     protected static async Task<HealthReport> HealthAsync(IHost host, Func<HealthReport, bool> condition)
     {

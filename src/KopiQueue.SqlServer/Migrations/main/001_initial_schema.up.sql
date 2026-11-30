@@ -1,4 +1,4 @@
--- KopiQueue's SQL Server schema: version 1 of the main line (design §4.4). The logical model is PostgreSQL's (§4.1),
+-- KopiQueue's SQL Server schema: version 1 of the main line (design section 4.4). The logical model is PostgreSQL's (section 4.1),
 -- but the schema is KopiQueue's own: River has no SQL Server driver, so nothing here needs River's names.
 --
 -- {{schema}} is the quoted schema and a dot, for example [dbo].; {{prefix}} is the table prefix, for example kopi_.

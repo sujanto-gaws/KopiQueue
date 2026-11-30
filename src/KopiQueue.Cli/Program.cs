@@ -1,5 +1,12 @@
-// Placeholder entry point for the `kopi` dotnet tool. Commands arrive in M6 (task 6.7):
-//   kopi migrate up|down|list|get --provider postgres|sqlserver --database-url <cs>
-//   kopi validate
-Console.Error.WriteLine("kopi: no commands are implemented yet (KopiQueue M0 skeleton).");
-return 1;
+using KopiQueue.Cli;
+
+// Ctrl+C cancels the command, so a migration in a transaction is rolled back and the migration lock released.
+using var cancellation = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true;
+    cancellation.Cancel();
+};
+
+return await new KopiCli(Console.Out, Console.Error, Environment.GetEnvironmentVariable)
+    .RunAsync(args, cancellation.Token).ConfigureAwait(false);

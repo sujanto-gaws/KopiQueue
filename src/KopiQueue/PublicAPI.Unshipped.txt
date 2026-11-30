@@ -410,6 +410,8 @@ KopiQueue.KopiQueueOptions.HardStopGrace.set -> void
 KopiQueue.KopiQueueOptions.JobTimeout.get -> System.TimeSpan
 KopiQueue.KopiQueueOptions.JobTimeout.set -> void
 KopiQueue.KopiQueueOptions.KopiQueueOptions() -> void
+KopiQueue.KopiQueueOptions.MigrateOnStartup.get -> bool
+KopiQueue.KopiQueueOptions.MigrateOnStartup.set -> void
 KopiQueue.KopiQueueOptions.NotificationMode.get -> KopiQueue.NotificationMode
 KopiQueue.KopiQueueOptions.NotificationMode.set -> void
 KopiQueue.KopiQueueOptions.Queues.get -> System.Collections.Generic.Dictionary<string!, KopiQueue.QueueSettings!>!
