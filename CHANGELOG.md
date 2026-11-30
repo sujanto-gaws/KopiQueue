@@ -107,6 +107,10 @@ Milestone M6: middleware, an error handler, events, metrics, tracing, health che
 ### Fixed
 
 - A cancel of a running job is no longer missed if it arrives while the fetch that took the job is still in progress (FR-ERR-06). The job was already running in the database, but the client didn't have it yet and ignored the cancel. With notifications, the worker's `CancellationToken` might then never be cancelled for it. Now it's cancelled before the worker starts.
+- SQL Server: on a small jobs table, saving jobs' results no longer affects other jobs. SQL Server could scan the whole table for it, and lock jobs it wasn't changing:
+  - **Other transactions could hold it up.** For example, results weren't saved while another transaction had a newly inserted job it hadn't committed.
+  - **A fetch at the same moment could skip an available job,** which then waited for another fetch, at the latest the next poll. With a long `FetchPollInterval`, that could take minutes.
+  - The statement now always seeks by job ID. So does the rescuer's update, which could also scan, and the scheduler's.
 
 ## [0.5.0-beta.1] - 2026-11-28
 
