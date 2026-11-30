@@ -287,7 +287,7 @@ public abstract partial class DriverConformanceTests<TFixture>
         var queue = UniqueQueue();
         var job = await StartOneAsync(executor, UniqueKind(), queue);
         await executor.JobCancelAsync(job.Id, Ct); // marks it with cancel_attempted_at
-        var error = new AttemptError(Microseconds(DateTimeOffset.UtcNow), 1, "boom", null);
+        var error = new AttemptError { At = Microseconds(DateTimeOffset.UtcNow), Attempt = 1, Error = "boom" };
         var finalized = Assert.Single(await executor.JobSetStateIfRunningManyAsync(
             [new JobSetStateParams { Id = job.Id, State = state, FinalizedAt = DateTimeOffset.UtcNow, Error = state == JobState.Completed ? null : error }], Ct));
         Assert.Equal(state, finalized.State);

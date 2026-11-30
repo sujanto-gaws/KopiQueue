@@ -31,19 +31,24 @@ public abstract class QueuePauseTests<TFixture>(TFixture db)
             Assert.Null(a.PausedAt);
             Assert.Null(await admin.QueueGetAsync("q_missing", Ct));
 
-            Assert.Equal(["q_a", "q_b", "q_c"], (await admin.QueueListAsync(cancellationToken: Ct)).Select(q => q.Name));
+            var all = await admin.QueueListAsync(cancellationToken: Ct);
+            Assert.Equal(["q_a", "q_b", "q_c"], all.Queues.Select(q => q.Name));
+            Assert.Null(all.NextCursor);
             var page = await admin.QueueListAsync(new QueueListParams { Limit = 2 }, Ct);
-            Assert.Equal(["q_a", "q_b"], page.Select(q => q.Name));
-            Assert.Equal(["q_c"], (await admin.QueueListAsync(new QueueListParams { Limit = 2, After = page[^1].Name }, Ct)).Select(q => q.Name));
+            Assert.Equal(["q_a", "q_b"], page.Queues.Select(q => q.Name));
+            var last = await admin.QueueListAsync(new QueueListParams { Limit = 2, After = page.NextCursor }, Ct);
+            Assert.Equal(["q_c"], last.Queues.Select(q => q.Name));
+            Assert.Null(last.NextCursor);
+            Assert.Equal(3, (await admin.QueueListAsync(new QueueListParams { Limit = 10_000 }, Ct)).Queues.Count); // the largest page
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => admin.QueueListAsync(new QueueListParams { Limit = 0 }, Ct));
 
             var updated = await admin.QueueUpdateAsync("q_b", new JsonObject { ["owner"] = "billing" }, Ct);
             Assert.Equal("billing", JsonNode.Parse(updated.MetadataJson)!["owner"]!.GetValue<string>());
 
-            await Assert.ThrowsAsync<KopiQueueNotFoundException>(() => admin.QueuePauseAsync("q_missing", cancellationToken: Ct));
-            await Assert.ThrowsAsync<KopiQueueNotFoundException>(() => admin.QueueResumeAsync("q_missing", cancellationToken: Ct));
-            await Assert.ThrowsAsync<KopiQueueNotFoundException>(() => admin.QueueUpdateAsync("q_missing", [], Ct));
-            await Assert.ThrowsAsync<KopiQueueNotFoundException>(
+            await Assert.ThrowsAsync<KopiNotFoundException>(() => admin.QueuePauseAsync("q_missing", cancellationToken: Ct));
+            await Assert.ThrowsAsync<KopiNotFoundException>(() => admin.QueueResumeAsync("q_missing", cancellationToken: Ct));
+            await Assert.ThrowsAsync<KopiNotFoundException>(() => admin.QueueUpdateAsync("q_missing", [], Ct));
+            await Assert.ThrowsAsync<KopiNotFoundException>(
                 () => admin.QueuePauseAsync("q_a", new QueuePauseOptions { LocalOnly = true }, Ct)); // works no queues
         }
         finally
@@ -156,7 +161,7 @@ public abstract class QueuePauseTests<TFixture>(TFixture db)
             await one.QueueResumeAsync(Queue, local, Ct);
             await schema.WaitForCountAsync(j => j.State == JobState.Completed, 8, TimeSpan.FromSeconds(15), Ct);
             Assert.Equal(["one", "two"], await AttemptedByAsync(schema));
-            await Assert.ThrowsAsync<KopiQueueNotFoundException>(() => one.QueuePauseAsync("elsewhere", local, Ct));
+            await Assert.ThrowsAsync<KopiNotFoundException>(() => one.QueuePauseAsync("elsewhere", local, Ct));
         }
         finally
         {

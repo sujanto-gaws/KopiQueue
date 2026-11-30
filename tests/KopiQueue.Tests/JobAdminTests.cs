@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using KopiQueue.Drivers;
 using static KopiQueue.Tests.KopiClientTests;
 
@@ -125,8 +126,9 @@ public sealed class JobAdminTests
 
     public static TheoryData<JobDeleteManyParams> BadDeletes => new()
     {
-        new JobDeleteManyParams { Limit = 0 },
-        new JobDeleteManyParams { Limit = 10_001 },
+        new JobDeleteManyParams { Ids = [1], Limit = 0 },
+        new JobDeleteManyParams { Ids = [1], Limit = 10_001 },
+        new JobDeleteManyParams { AllJobs = true, Limit = 0 },
         new JobDeleteManyParams { States = [JobState.Completed, JobState.Running] },
         new JobDeleteManyParams { Priorities = [9] },
     };
@@ -140,6 +142,79 @@ public sealed class JobAdminTests
         await Assert.ThrowsAnyAsync<ArgumentException>(() => new KopiClient(driver).JobDeleteManyAsync(parameters, Ct));
 
         Assert.Equal(0, driver.Calls);
+    }
+
+    public static TheoryData<JobDeleteManyParams> DeletesWithoutAFilter => new()
+    {
+        new JobDeleteManyParams(),
+        new JobDeleteManyParams { Limit = 1 },
+        new JobDeleteManyParams { MetadataContains = [] }, // every job's metadata contains {}
+    };
+
+    [Theory]
+    [MemberData(nameof(DeletesWithoutAFilter))]
+    public async Task A_delete_many_without_a_filter_is_refused_before_any_sql(JobDeleteManyParams parameters)
+    {
+        var driver = new RecordingDriver();
+        var client = new KopiClient(driver);
+
+        var pooled = await Assert.ThrowsAsync<ArgumentException>(() => client.JobDeleteManyAsync(parameters, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.JobDeleteManyAsync(parameters, new FakeTransaction(), Ct));
+
+        Assert.Contains("AllJobs = true", pooled.Message, StringComparison.Ordinal);
+        Assert.Equal(0, driver.Calls);
+    }
+
+    [Fact]
+    public async Task A_delete_many_of_all_jobs_needs_no_filter_but_keeps_the_ones_set()
+    {
+        var driver = new RecordingDriver();
+        var client = new KopiClient(driver);
+        var all = new JobDeleteManyParams { AllJobs = true };
+        var filtered = new JobDeleteManyParams { AllJobs = true, Kinds = ["k"] };
+
+        await client.JobDeleteManyAsync(all, Ct);
+        await client.JobDeleteManyAsync(filtered, Ct);
+        Assert.Empty(await client.JobDeleteManyAsync(new JobDeleteManyParams { AllJobs = true, Ids = [] }, Ct));
+
+        Assert.Equal<JobFilter>([all, filtered], driver.DeleteManys.Select(q => q.Filter)); // the empty list ran no SQL
+    }
+
+    public static TheoryData<JobDeleteManyParams> SingleFilters => new()
+    {
+        new JobDeleteManyParams { Ids = [1] },
+        new JobDeleteManyParams { Kinds = ["k"] },
+        new JobDeleteManyParams { Queues = ["q"] },
+        new JobDeleteManyParams { States = [JobState.Completed] },
+        new JobDeleteManyParams { Priorities = [1] },
+        new JobDeleteManyParams { MetadataContains = new JsonObject { ["tenant"] = "acme" } },
+    };
+
+    [Theory]
+    [MemberData(nameof(SingleFilters))]
+    public async Task Any_one_filter_is_enough_for_a_delete_many(JobDeleteManyParams parameters)
+    {
+        var driver = new RecordingDriver();
+
+        await new KopiClient(driver).JobDeleteManyAsync(parameters, Ct);
+
+        Assert.Same(parameters, Assert.Single(driver.DeleteManys).Filter);
+    }
+
+    [Theory]
+    [InlineData(1, 1, "a")]
+    [InlineData(2, 2, "b")]
+    [InlineData(3, 3, null)] // exactly one page
+    [InlineData(10_000, 3, null)]
+    public async Task A_queue_list_has_a_cursor_only_when_more_queues_follow(int limit, int count, string? cursor)
+    {
+        var driver = new RecordingDriver { QueueListResult = [Queue("a"), Queue("b"), Queue("c")] };
+
+        var page = await new KopiClient(driver).QueueListAsync(new QueueListParams { Limit = limit, After = "0" }, Ct);
+
+        Assert.Equal((count, cursor), (page.Queues.Count, page.NextCursor));
+        var query = Assert.Single(driver.QueueLists);
+        Assert.Equal((limit + 1, "0"), (query.Max, query.After)); // one more, to see whether another page follows
     }
 
     [Fact]
@@ -160,10 +235,12 @@ public sealed class JobAdminTests
     {
         var client = new KopiClient(new RecordingDriver());
 
-        await Assert.ThrowsAsync<KopiQueueNotFoundException>(() => client.JobRetryAsync(42, Ct));
+        await Assert.ThrowsAsync<KopiNotFoundException>(() => client.JobRetryAsync(42, Ct));
         Assert.Null(await client.JobDeleteAsync(42, Ct));
         Assert.Null(await client.JobGetAsync(42, Ct));
     }
+
+    private static QueueRow Queue(string name) => new() { Name = name, CreatedAt = Base, UpdatedAt = Base, MetadataJson = "{}" };
 
     private static JobRow Row(long id, DateTimeOffset? finalizedAt = null) => new()
     {

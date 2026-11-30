@@ -135,7 +135,7 @@ It stops them in reverse order. The completer is stopped last among the executio
   - Any other exception, a timeout included, is an error recorded as `{at, attempt, error, trace}`: `at` is when the attempt started, the message is the error and `Exception.ToString()` the trace. A timeout records "The job did not finish within its timeout of …".
   - An error retries after the worker's `NextRetry(job)` (ignored if it throws or is negative), else the default backoff (§5.4), until `attempt ≥ max_attempts` discards the job. A retry due within the scheduler interval (default 5 s) makes the job `available` at once rather than `retryable`, so short retries are not held up by the scheduler.
 - **Unknown kinds** follow DQ-3: an error like any other.
-- **Job context** (FR-EXE-07): `Job<TArgs>` carries the ID, attempt, metadata and the rest of the row. Reaching the client from a worker comes with the client lifecycle and DI registration (tasks 2.7, 2.8).
+- **Job context** (FR-EXE-07): `Job<TArgs>` carries the ID, attempt, metadata and the rest of the row. A worker of a hosted client gets the client by taking `IKopiClient` in its constructor. 1.0 has no other way to reach it, such as through `Job<TArgs>` (decided in task 6.9).
 - **Job control** (task 2.5, FR-ERR-03, FR-ERR-04): `throw JobControl.Cancel(reason)` finalises the job as `cancelled` with the reason in its errors, whatever attempts are left. `throw JobControl.Snooze(delay)` reschedules it without using an attempt: `attempt − 1`, `metadata.snoozes` plus one (read leniently, as River), no error, and `available` at once when due within the scheduler interval. Both are found when wrapped, for example in an `AggregateException` or as an inner exception.
 - **Retry policy** (task 2.5, FR-ERR-01, FR-ERR-02): the public `IRetryPolicy`, with `DefaultRetryPolicy` (`n^4` seconds ±10% for the `n`th error, `MaxDelay` default 24 h). The worker's `NextRetry` wins; a policy that throws, or returns a time in the past, falls back to the default policy, as in River. The client option that sets it arrives with the client options in task 2.7.
 
@@ -160,13 +160,13 @@ It stops them in reverse order. The completer is stopped last among the executio
 FR-QUE-02..04, FR-ADM-04, FR-DB-05. Every client that works queues runs a **QueueMaintainer** (`Execution/QueueMaintainer`), leader or not:
 
 - **Rows:** when it starts, it creates its queues' rows or marks them worked (`QueueCreateOrSetUpdatedAtManyAsync`: an `INSERT … ON CONFLICT DO UPDATE SET updated_at`, in name order so clients cannot deadlock), then repeats that every minute, so the queue cleaner (task 3.5) keeps them. `QueueRetention` must therefore be at least 5 minutes. The first refresh applies the pause state before any producer fetches, so a queue paused while no client ran is never fetched. A failed refresh is logged and retried at the next poll.
-- **Pause everywhere:** `QueuePauseAsync(name)` / `QueueResumeAsync(name)`, `"*"` for all, store the state and announce it on `river_control` in one statement (§4.3). They behave as River's did in the black-box runs of tasks 2.10 and 3.6 (since removed, ADR-008): pausing sets `paused_at` and `updated_at` only on a queue not yet paused, resuming clears it only on a paused one, the notification goes out even when nothing changed, and an unknown queue is an error (`KopiQueueNotFoundException`; River's "not found") with no notification.
+- **Pause everywhere:** `QueuePauseAsync(name)` / `QueueResumeAsync(name)`, `"*"` for all, store the state and announce it on `river_control` in one statement (§4.3). They behave as River's did in the black-box runs of tasks 2.10 and 3.6 (since removed, ADR-008): pausing sets `paused_at` and `updated_at` only on a queue not yet paused, resuming clears it only on a paused one, the notification goes out even when nothing changed, and an unknown queue is an error (`KopiNotFoundException`; River's "not found") with no notification.
 - **Reaching other clients (FR-QUE-04):** a control notification pauses or resumes the producers at once. While the notifier is not connected, or in poll-only mode, or on a driver without notifications (FR-DB-05), the maintainer reads its queues' `paused_at` every `FetchPollInterval` (1 s) instead, and once after the notifier reconnects. A read that a notification overtook is discarded and repeated, so a stale row cannot undo a newer pause. The calling client applies its own pause at once.
 - **How long polling takes (FR-QUE-04, FR-DB-05):** the maintainer waits `FetchPollInterval` after each round of reads, not from its start. A round reads the pause state (or refreshes the queues' rows, once a minute), then checks this client's running jobs for cancels. A pause that just misses one read waits for the rest of that round, then the interval, then the next read. A cancel waits in the same way, and its next read comes after that round's pause read. A failed read is tried again at the next poll, which adds to this. If the pause read or the refresh fails, that round's cancel check is skipped too. §5.8 has two more cases for cancels.
 - **Pause locally:** `QueuePauseOptions.LocalOnly` pauses this client's producer only and stores nothing. A producer fetches only while it is resumed both locally and everywhere.
 - **Producers** (§3.4) start no new fetches while paused; jobs already running finish. Resuming wakes the producer, which fetches at once.
 - **A fetch in progress (FR-QUE-03, decided 2026-11-30 by the owner):** a producer checks for a pause before a fetch, not after it. A fetch that has passed its check may still take jobs, including jobs inserted after the pause, and they run. That is at most one batch per client for each queue, up to its free slots and `FetchBatchMax`. It can happen after a local pause too, and KopiQueue sets no time limit on a fetch. Putting the jobs back would need another write, because the fetch has already marked them running and counted the attempt. Reading `paused_at` in the fetch would slow every fetch, miss local pauses, and still not be a strict cutoff without locking.
-- **Admin (FR-ADM-04):** `QueueGetAsync`, `QueueListAsync` (name order, `Limit` up to 10,000, keyset `After`) and `QueueUpdateAsync(name, metadata)`, which replaces the metadata, sets `updated_at` and announces `{"action": "metadata_changed", "metadata": …, "queue": …}` as River does. Caller-transaction variants come with task 4.4 (FR-ADM-05).
+- **Admin (FR-ADM-04):** `QueueGetAsync`, `QueueListAsync` (name order, `Limit` up to 10,000, keyset `After`; the result's `NextCursor` is the page's last name, or `null` on the last page, found by reading one row more than the page) and `QueueUpdateAsync(name, metadata)`, which replaces the metadata, sets `updated_at` and announces `{"action": "metadata_changed", "metadata": …, "queue": …}` as River does. Caller-transaction variants come with task 4.4 (FR-ADM-05).
 
 ## 4. Data model
 
@@ -902,20 +902,20 @@ KopiQueue does the same, with these choices of its own:
 - **Public API:**
   - `PeriodicSchedule.Every(interval)`, at least a second;
   - `PeriodicSchedule.Cron(expression, timeZone)`: Cronos, 5 or 6 fields or a macro, UTC by default, and River's `CRON_TZ=` prefix;
-  - `PeriodicJob(schedule, constructor)` with `RunOnStart` and `Id`, and `PeriodicJob.Create<TArgs>`. The constructor returns an `InsertRequest`, or `null` to skip the tick;
+  - `PeriodicJob(schedule, createRequest)` with `RunOnStart` and `Id`, and `PeriodicJob.Create<TArgs>`. `CreateRequest` returns an `InsertRequest`, or `null` to skip the tick;
   - `KopiClientOptions.PeriodicJobs` and `KopiQueueBuilder.AddPeriodicJob`;
   - at runtime, `KopiClient.PeriodicJobs`, a `PeriodicJobBundle` with `Add`, `AddMany` (all or none), `Remove`, `RemoveById` and `Clear`. IDs are unique per client.
 - **Interval ticks are anchored to the Unix epoch,** not to when a client started. Every client then computes the same ticks, so a new leader continues the series, and an interval that divides a day starts at midnight UTC. River's docs don't say how its intervals are anchored.
 - **Each tick is unique for its tick:**
-  - Unless the constructor's options set `Unique`, the job's key is the SHA-256 of its kind, queue, args and tick (`&periodic_tick=`). Its unique states are all eight, so a tick is never inserted twice, even once its job has finished.
+  - Unless the request's options set `Unique`, the job's key is the SHA-256 of its kind, queue, args and tick (`&periodic_tick=`). Its unique states are all eight, so a tick is never inserted twice, even once its job has finished.
   - River keys never contain `&periodic_tick=`, so the two can't collide.
   - A `RunOnStart` insert is not a tick, and is not unique unless its options say so.
 - **Catch-up:** River's docs accept a skipped tick across a change of leader. FR-PER-04 says a change "SHOULD NOT skip more than one tick", so a new leader also inserts the latest tick if it is within the catch-up window, `LeaderTtl + ElectInterval`. If the previous leader inserted it, the tick key makes the insert a duplicate.
 - **Falling behind:** an enqueuer that falls behind by more than a tick inserts the latest one and continues from now.
 - **The loop:** the enqueuer is an `IMaintenanceService` that overrides the new `WaitAsync` default: it waits until the next tick or a change to the bundle, and at most an hour.
   - The host gives it a new cancellation token each time the client becomes leader, which is how it tells a new leadership.
-  - Ticks advance only after their batch is inserted. A failed batch is tried again after 5 s with the same tick keys, and its constructors run again.
-  - A constructor that throws, or returns invalid options, skips its tick, and the error is logged (EventId 2700).
+  - Ticks advance only after their batch is inserted. A failed batch is tried again after 5 s with the same tick keys, and each job's `CreateRequest` runs again.
+  - A `CreateRequest` that throws, or returns invalid options, skips its tick, and the error is logged (EventId 2700).
   - The client's insert middleware wraps each batch (§6.4, DQ-9). Tick keys are computed before it runs.
 - **Tests:**
   - `PeriodicJobTests`: schedules, including time zones and daylight saving; the bundle; and the enqueuer's ticks, keys, catch-up, `RunOnStart`, failures and waits.
@@ -938,7 +938,7 @@ This spec is for the contributor who writes external cancel (#39).
 **The API**
 - `IKopiClient.JobCancelAsync(long id, CancellationToken)`, plus a variant that takes the caller's `DbTransaction` (FR-ADM-05). It returns the job's row after the call.
 - In the transactional variant, the change and its notification take effect when the caller commits. The notification is sent inside the transaction, so it is delivered only on commit, as with inserts (FR-INS-07).
-- An unknown id throws `KopiQueueNotFoundException`, as the queue API does for an unknown queue (§3.8).
+- An unknown id throws `KopiNotFoundException`, as the queue API does for an unknown queue (§3.8).
 
 **What happens, by the job's state at the time of the call** (one statement, then the notification)
 1. **Not started** (`available`, `scheduled`, `retryable`, `pending`): the job becomes `cancelled` at once, with `finalized_at` set to the database's now, and is never attempted again. River's docs: the job is "immediately and atomically marked as `cancelled`". No error is appended (see open questions).
@@ -994,7 +994,7 @@ This spec is for the contributor who writes external cancel (#39).
 - **Already-finalized jobs:** the spec returns the row without error, following River's "no changes are made". If callers should be able to tell whether the cancel took effect, the result could carry a flag instead.
 
 **Implemented** (task 3.7, #39), from this spec only:
-- **API:** `IKopiClient.JobCancelAsync(id)` and `JobCancelAsync(id, transaction)` return the job's row after the call. An unknown id throws `KopiQueueNotFoundException`.
+- **API:** `IKopiClient.JobCancelAsync(id)` and `JobCancelAsync(id, transaction)` return the job's row after the call. An unknown id throws `KopiNotFoundException`.
   - The pooled call also cancels the job's token at once if this client runs it, as a pause applies here at once. It doesn't wait for its own notification or poll.
 - **Driver operations** (experimental, `KQ0001`):
   - `JobCancelAsync(id)`, PostgreSQL `job_cancel.sql`: one statement does (1)–(3) and, for a running job, sends the control notification with the same statement, so it is delivered on commit. It returns `null` for an unknown id.
@@ -1063,7 +1063,7 @@ public sealed class SendEmailWorker(IEmailSender sender, ILogger<SendEmailWorker
 **Kinds and insert options (plan task 1.5, FR-DEF-01, FR-DEF-06, FR-INS-05, FR-INS-09).**
 
 - `JobKindRegistry.GetKind<TArgs>()` reads `[JobKind]` (not inherited) and caches it. A missing attribute or a kind outside 1–127 characters throws `KopiQueueConfigurationException`, naming the type. A failure is not cached, so a fixed type works without a restart.
-- A `JobKindRegistry` instance maps kinds back to args types for the client. Registering a second type with an existing kind throws `KopiQueueConfigurationException`. Kinds are compared ordinally, so `Send_Email` and `send_email` are different kinds.
+- A `JobKindRegistry` instance maps kinds back to args types for `WorkerRegistry`. Only the static `GetKind` methods are public. Registering a second type with an existing kind throws `KopiQueueConfigurationException`. Kinds are compared ordinally, so `Send_Email` and `send_email` are different kinds.
 - `InsertOptions` has `Queue`, `Priority`, `ScheduledAt`, `MaxAttempts`, `Tags` and `Metadata` (a `JsonObject`). Unset options take `InsertDefaults`: queue `default`, priority 1, 25 attempts, scheduled now by the database's clock. `Unique` came with task 4.2 (§5.6).
 - **Args-level defaults** (task 4.5, #45, FR-DEF-05):
   - An args type can implement `IJobArgsWithInsertOptions`, whose `GetInsertOptions()` returns its default `InsertOptions`, after River's documented `JobArgsWithInsertOpts`. It is a method, not a property, so it never ends up in the args JSON. It is read at each insert, so it can depend on the args' values, for example a queue per tenant.
@@ -1111,8 +1111,10 @@ public interface IKopiClient
 {
     Task<InsertResult<TArgs>> InsertAsync<TArgs>(TArgs args, InsertOptions? opts = null, CancellationToken ct = default) where TArgs : IJobArgs;
     Task<InsertResult<TArgs>> InsertAsync<TArgs>(TArgs args, DbTransaction tx, InsertOptions? opts = null, CancellationToken ct = default) where TArgs : IJobArgs;
-    Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, DbTransaction? tx = null, CancellationToken ct = default);
-    Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, DbTransaction? tx = null, CancellationToken ct = default); // COPY
+    Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, CancellationToken ct = default);
+    Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, DbTransaction tx, CancellationToken ct = default);
+    Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, CancellationToken ct = default); // COPY
+    Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, DbTransaction tx, CancellationToken ct = default);
 
     // Admin (FR-ADM): every call that changes data also has an overload taking the caller's DbTransaction (FR-ADM-05).
     Task<JobRow?> JobGetAsync(long id, CancellationToken ct = default);
@@ -1123,7 +1125,7 @@ public interface IKopiClient
     Task<IReadOnlyList<JobRow>> JobDeleteManyAsync(JobDeleteManyParams p, CancellationToken ct = default);
 
     Task<QueueRow?> QueueGetAsync(string name, CancellationToken ct = default);
-    Task<IReadOnlyList<QueueRow>> QueueListAsync(QueueListParams? p = null, CancellationToken ct = default);
+    Task<QueueListResult> QueueListAsync(QueueListParams? p = null, CancellationToken ct = default);     // keyset pages
     Task QueuePauseAsync(string name, QueuePauseOptions? opts = null, CancellationToken ct = default);   // "*" = all queues
     Task QueueResumeAsync(string name, QueuePauseOptions? opts = null, CancellationToken ct = default);
     Task<QueueRow> QueueUpdateAsync(string name, JsonObject metadata, CancellationToken ct = default);
@@ -1131,6 +1133,15 @@ public interface IKopiClient
     KopiEventSubscription Subscribe(params KopiEventKind[] kinds);        // .Reader: ChannelReader<KopiEvent>; §10
 }
 ```
+
+**Keeping the API compatible (plan task 6.9, NFR-API-01).** Within a major version, the stable API only grows. Two kinds of addition would still break existing code, so:
+
+- **A new `IKopiClient` method has a default implementation that throws `NotSupportedException`.** Other implementations, such as an application's test doubles, then still compile and load. `KopiClient` always overrides it.
+- **An existing type never gains a `required` member,** because code that creates the type would stop compiling. New members are optional, and their defaults keep the old behaviour.
+
+Neither rule covers the driver API, which is experimental until 2.0 (§8).
+
+**`IKopiClient` never takes a transaction as an optional parameter.** Each call that can use the caller's transaction has an overload that requires one, and `null` throws `ArgumentNullException`. With an optional parameter, a transaction that was `null` by mistake would commit the jobs on their own.
 
 ```csharp
 // Npgsql
@@ -1154,8 +1165,8 @@ await tx.CommitAsync(ct);
   - `JobGetAsync(id)` returns `null` for an unknown ID.
   - `JobListAsync(JobListParams)` filters by IDs, kinds, queues, states, priorities and `MetadataContains` (`@>`, served by River's GIN index). A `null` filter matches any job; an empty list matches none.
   - `JobDeleteAsync(id)` returns the deleted row, or `null` for an unknown ID. A running job throws `KopiQueueJobRunningException`, an `InvalidOperationException`.
-  - `JobDeleteManyAsync(JobDeleteManyParams)` takes the same filters and a `Limit` (1,000 by default, at most 10,000). It deletes in ID order in one statement. It never deletes a running job (`States` containing `Running` is an argument error), skips rows another transaction holds, and returns the deleted rows. Callers loop until it returns none.
-  - `JobRetryAsync(id)`: a scheduled, retryable or finalised job becomes available now. An available, pending or running job is returned unchanged. An unknown ID throws `KopiQueueNotFoundException`, as cancel does.
+  - `JobDeleteManyAsync(JobDeleteManyParams)` takes the same filters and a `Limit` (1,000 by default, at most 10,000). Without a filter it throws `ArgumentException`, unless `AllJobs` is `true`, so a forgotten filter can't delete jobs of every kind. An empty `MetadataContains` doesn't count as a filter, because it matches every job. An empty list does, and matches none. With `AllJobs`, any filters set still apply. It deletes in ID order in one statement. It never deletes a running job (`States` containing `Running` is an argument error), skips rows another transaction holds, and returns the deleted rows. Callers loop until it returns none.
+  - `JobRetryAsync(id)`: a scheduled, retryable or finalised job becomes available now. An available, pending or running job is returned unchanged. An unknown ID throws `KopiNotFoundException`, as cancel does.
 - **Transaction variants:** every call that changes data has an overload taking the caller's `DbTransaction`: retry, delete, delete many, and queue pause, resume and update. Like cancel, these overloads skip the client's local shortcut (waking its own producer, or applying a pause at once). Clients learn of the change through the notification, or the poll, once the transaction commits.
 - **Keyset pages:**
   - `OrderBy` is `Id` (the default, ascending), `CreatedAt`, `ScheduledAt`, `AttemptedAt` or `FinalizedAt`. The ID breaks ties, and a missing time sorts as `infinity`: last ascending, first descending.
@@ -1327,7 +1338,7 @@ The interface was kept, with these changes from the original sketch: `JobInsertR
 - Placeholders: write table names as `{{schema}}{{prefix}}job`. `{{schema}}` becomes the quoted schema plus a dot, or nothing when no schema is configured (the connection's `search_path` or default schema applies). An unknown placeholder is an error.
 - Each script runs in its own transaction together with its version row. Up runs the SQL and then inserts the row; down deletes the row and then runs the SQL. A script whose leading comments contain `-- kopi:no-transaction` runs outside a transaction (for `CREATE INDEX CONCURRENTLY`). Such a script must hold a single statement, because PostgreSQL treats a multi-statement batch as an implicit transaction.
 - A script whose leading comments contain `-- kopi:commit-after` must be committed before later versions run. The engine always commits between versions, so this only matters for SQL that another tool runs (below). Version 4 of the PostgreSQL line has it: it adds the enum value `pending`, which version 6's function uses. In one transaction, PostgreSQL 14–16 always refuse that (55P04). PostgreSQL 17 and later allow it only if the type was also created in that transaction, so an upgrade from version 3 fails there too.
-- Planning: up applies the missing versions up to the target (default: the latest). Down reverts down to the target (default: one step; `0` reverts the whole line). Recorded versions must form a gap-free 1..N. A database that is newer than the library is a no-op for up and an error for down.
+- Planning: up applies the missing versions up to the target (default: the latest). Down reverts down to the target (`0` reverts the whole line). `KopiMigrator.MigrateAsync` requires a target for down, as `kopi migrate down` does; only the internal planner has a default, of one step. Recorded versions must form a gap-free 1..N. A database that is newer than the library is a no-op for up and an error for down.
 - Lock: the runner polls `TryAcquireLock` every 200 ms until `LockTimeout` (default 30 s). PostgreSQL uses a session-level `pg_try_advisory_lock` whose key is the first 8 bytes of SHA-256(`kopi_migrate:<schema>.<prefix>`), so separate schemas migrate independently. SQL Server uses `sp_getapplock` (§8.1). River's CLI does not take this lock, so do not run both against the same schema at once.
 - On PostgreSQL, the migration table is created by version 1 of the `main` line, in River's original shape, and replaced by the `(line, version)` shape in version 5 (§4.1.1). The driver handles both, so `main` must reach version 5 before any other line is applied. On SQL Server, version 1 creates it in the `(line, version)` shape (§4.4), so any line can follow it.
 - A failed step is wrapped in `KopiQueueMigrationException` with the database error as the inner exception. Earlier steps stay applied.
@@ -1348,7 +1359,7 @@ public sealed class KopiMigrator
 
 - Only `MigrateAsync` takes the migration lock. `GetVersionsAsync` and `ValidateAsync` only read, so health checks can call them while a migration runs.
 - `ValidateAsync` reports a database newer than the library (`IsDatabaseNewer`) separately from a current one. Migrate-on-startup leaves such a database alone (below). The health checks (§10) don't look at versions.
-- The migration driver contract (`IMigrationDriver`) stays internal: a driver exposes migrations through `IKopiDriver.CreateMigrator`, so third-party drivers need no access to the engine.
+- The migration driver contract (`IMigrationDriver`) stays internal: a driver exposes migrations through `IKopiDriver.CreateMigrator`. Third-party drivers can't provide migrations yet, because it returns a `KopiMigrator`, whose constructor is internal. Support for that comes later, while the driver API is still experimental (§8).
 
 **Migrations as SQL, EF Core and startup (plan task 6.7, FR-MIG-03, -04, -07).** `MigrationDialect` (internal, one per driver package) renders the `main` line as SQL without connecting. `kopi migrate get` and the EF Core helper both use it.
 
@@ -1566,11 +1577,11 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
     - A row that ends `cancelled` is `JobCancelled`, whatever the worker did, so a job cancelled from outside while it ran reports as cancelled.
     - A failure is `JobFailed` whether it will retry or was discarded; `Job.State` tells which.
     - An interrupted attempt has no event, and neither has a write that changed nothing because the job was no longer running.
-  - **`JobStats`** has three durations:
+  - **`Statistics`** has three durations:
     - `QueueWaitDuration`: the fetched row's `attempted_at` minus its `scheduled_at`, both from the database's clock, and zero when negative.
     - `RunDuration`: the executor's measure of the worker and its middleware.
     - `CompleteDuration`: from the executor handing the outcome over to the write's commit.
-  - **Queue events** fire when one of this client's producers stops or starts fetching. That happens for a pause everywhere or a local one, and for a queue already paused when the client starts. `Job` and `JobStats` are then `null`, and `Queue` is the queue's name.
+  - **Queue events** fire when one of this client's producers stops or starts fetching. That happens for a pause everywhere or a local one, and for a queue already paused when the client starts. `Job` and `Statistics` are then `null`, and `Queue` is the queue's name.
   - **Delivery** never waits. Each subscription is a bounded channel (`DropWrite`), and an event that finds it full is dropped and counted.
   - **Lifetime:** subscribing before `StartAsync` sees the first jobs. Disposing the subscription ends it, and so does the client's `StopAsync`, after the last outcomes are written; a client can't start again. Buffered events can still be read after that, and a subscription made after the stop is already complete.
   - Events are for observing work, not for durable business events: those should be jobs.

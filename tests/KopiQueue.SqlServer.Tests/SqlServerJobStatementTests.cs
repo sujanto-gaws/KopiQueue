@@ -143,10 +143,10 @@ public sealed class SqlServerJobStatementTests(SqlServerFixture db) : IClassFixt
         var at = new DateTimeOffset(2026, 11, 28, 1, 2, 3, TimeSpan.Zero);
 
         await driver.Executor().JobSetStateIfRunningManyAsync(
-            [new JobSetStateParams { Id = job.Id, State = JobState.Retryable, Error = new AttemptError(at, 1, "first", "trace"), ScheduledAt = at }], Ct);
+            [new JobSetStateParams { Id = job.Id, State = JobState.Retryable, Error = new AttemptError { At = at, Attempt = 1, Error = "first", Trace = "trace" }, ScheduledAt = at }], Ct);
         await db.ExecuteAsync($"UPDATE [{schema}].kopi_job SET state = 'running' WHERE id = {job.Id}");
         var row = Assert.Single(await driver.Executor().JobSetStateIfRunningManyAsync(
-            [new JobSetStateParams { Id = job.Id, State = JobState.Discarded, Error = new AttemptError(at, 2, "second", null), FinalizedAt = at }], Ct));
+            [new JobSetStateParams { Id = job.Id, State = JobState.Discarded, Error = new AttemptError { At = at, Attempt = 2, Error = "second" }, FinalizedAt = at }], Ct));
 
         Assert.Equal(["first", "second"], row.Errors.Select(e => e.Error));
         Assert.Equal(

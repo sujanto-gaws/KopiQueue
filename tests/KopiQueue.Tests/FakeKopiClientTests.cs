@@ -177,6 +177,8 @@ public sealed class FakeKopiClientTests
         await Assert.ThrowsAsync<NotSupportedException>(
             () => kopi.InsertManyFastAsync([new(new RebuildIndexArgs("a")), new(new RebuildIndexArgs("b"), UniqueByArgs)], cancellationToken: Ct));
         await Assert.ThrowsAsync<ArgumentNullException>(() => kopi.InsertAsync(new RebuildIndexArgs("a"), (DbTransaction)null!, cancellationToken: Ct));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => kopi.InsertManyAsync([new(new RebuildIndexArgs("a"))], (DbTransaction)null!, Ct));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => kopi.InsertManyFastAsync([new(new RebuildIndexArgs("a"))], (DbTransaction)null!, Ct));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => kopi.InsertAsync(new RebuildIndexArgs("a"), cancellationToken: cancelled.Token));
 
         Assert.Contains("Job 1: ", batch.Message, StringComparison.Ordinal);

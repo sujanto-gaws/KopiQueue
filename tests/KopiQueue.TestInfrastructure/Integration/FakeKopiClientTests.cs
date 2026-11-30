@@ -53,18 +53,20 @@ public abstract class FakeKopiClientTests<TFixture>(TFixture db)
                 transaction is null
                     ? await client.InsertAsync(new FakedArgs("full, \"quoted\" é", 2), full, Ct)
                     : await client.InsertAsync(new FakedArgs("full, \"quoted\" é", 2), transaction, full, Ct),
-                .. await client.InsertManyAsync(
-                    [
-                        new(new FakedArgs("unique", 3), unique),
-                        new(new FakedArgs("plain", 4)),
-                        new(new FakedArgs("unique", 3), unique), // a duplicate in the batch
-                    ],
-                    transaction,
-                    Ct),
-                .. await client.InsertManyAsync([new(new FakedArgs("unique", 3), unique), new(new FakedArgs("unique", 5), unique)], transaction, Ct),
+                .. await InsertManyAsync(
+                    new(new FakedArgs("unique", 3), unique),
+                    new(new FakedArgs("plain", 4)),
+                    new(new FakedArgs("unique", 3), unique)), // a duplicate in the batch
+                .. await InsertManyAsync(new(new FakedArgs("unique", 3), unique), new(new FakedArgs("unique", 5), unique)),
             ];
-            var fast = await client.InsertManyFastAsync([new(new FakedArgs("fast", 6), full)], transaction, Ct);
+            InsertRequest[] copied = [new(new FakedArgs("fast", 6), full)];
+            var fast = transaction is null
+                ? await client.InsertManyFastAsync(copied, Ct)
+                : await client.InsertManyFastAsync(copied, transaction, Ct);
             return [.. results.Select(r => $"{r.UniqueSkippedAsDuplicate} #{results.FindIndex(other => other.Job.Id == r.Job.Id)} {Describe(r.Job)}"), $"{fast} fast"];
+
+            Task<IReadOnlyList<InsertResult>> InsertManyAsync(params InsertRequest[] jobs) =>
+                transaction is null ? client.InsertManyAsync(jobs, Ct) : client.InsertManyAsync(jobs, transaction, Ct);
         }
 
         // Not the IDs and the exact times, which differ, or the JSON's own layout: PostgreSQL's jsonb writes it again.

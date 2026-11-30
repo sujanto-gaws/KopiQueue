@@ -206,7 +206,7 @@ public sealed class JobCompleterTests
     [Fact]
     public async Task Completions_map_onto_the_drivers_parameters()
     {
-        var error = new AttemptError(DateTimeOffset.UnixEpoch, 2, "x", null);
+        var error = new AttemptError { At = DateTimeOffset.UnixEpoch, Attempt = 2, Error = "x" };
         var completion = new JobCompletion(
             Row(9), JobState.Scheduled, null, DateTimeOffset.UnixEpoch.AddHours(1), error, TimeSpan.Zero, Attempt: 1, MetadataUpdates: """{"snoozes":1}""");
         var driver = new FakeDriver();

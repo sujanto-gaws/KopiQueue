@@ -93,7 +93,7 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
             [.. stuck.Jobs.Take(500).Select(j => new JobRescueParams
             {
                 Id = j.Id, AttemptedAt = j.AttemptedAt!.Value, State = JobState.Retryable, ScheduledAt = Past,
-                Error = new AttemptError(stuck.Now, j.Attempt, "stuck", null),
+                Error = new AttemptError { At = stuck.Now, Attempt = j.Attempt, Error = "stuck" },
             })], Ct);
         await executor.JobSetStateIfRunningManyAsync(
             [.. running.Skip(500).Take(Full).Select(j => new JobSetStateParams { Id = j.Id, State = JobState.Completed, FinalizedAt = DateTimeOffset.UtcNow })], Ct);

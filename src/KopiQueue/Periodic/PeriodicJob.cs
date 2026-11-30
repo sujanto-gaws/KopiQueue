@@ -3,19 +3,19 @@ using KopiQueue.Execution;
 namespace KopiQueue;
 
 /// <summary>
-/// A job the leader inserts on a schedule (FR-PER-01, FR-PER-02): at each tick it calls the constructor and inserts the
-/// job it returns. Register it on every client that can lead, with <see cref="KopiClientOptions.PeriodicJobs"/> or
+/// A job the leader inserts on a schedule (FR-PER-01, FR-PER-02): at each tick it calls <see cref="CreateRequest"/> and
+/// inserts the job it returns. Register it on every client that can lead, with <see cref="KopiClientOptions.PeriodicJobs"/> or
 /// <see cref="KopiClient.PeriodicJobs"/>, so the schedule survives a change of leader.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Each tick is inserted at most once however leadership changes (FR-PER-04): unless the constructor's options set
+/// Each tick is inserted at most once however leadership changes (FR-PER-04): unless the request's options set
 /// <see cref="InsertOptions.Unique"/>, the job is unique for its tick, in every state. A new leader inserts the latest tick
 /// if it is recent enough that the previous leader may have missed it; if the previous leader did insert it, that insert
 /// is skipped as a duplicate. Inserted jobs carry <c>"periodic": true</c> in their metadata, as River's do.
 /// </para>
 /// <para>
-/// The constructor runs on the leader at each tick. It can return <c>null</c> to skip the tick. If it throws, or returns
+/// <see cref="CreateRequest"/> runs on the leader at each tick. It can return <c>null</c> to skip the tick. If it throws, or returns
 /// options that are not valid, the tick is skipped and the error is logged.
 /// </para>
 /// </remarks>
@@ -27,26 +27,26 @@ namespace KopiQueue;
 /// </example>
 public sealed class PeriodicJob
 {
-    /// <summary>Creates a periodic job whose constructor returns the job to insert at each tick.</summary>
+    /// <summary>Creates a periodic job that inserts the job <paramref name="createRequest"/> returns at each tick.</summary>
     /// <param name="schedule">When it runs.</param>
-    /// <param name="constructor">The args and options to insert at a tick, or <c>null</c> to skip it.</param>
-    public PeriodicJob(PeriodicSchedule schedule, Func<InsertRequest?> constructor)
+    /// <param name="createRequest">Returns the args and options to insert at a tick, or <c>null</c> to skip it.</param>
+    public PeriodicJob(PeriodicSchedule schedule, Func<InsertRequest?> createRequest)
     {
         ArgumentNullException.ThrowIfNull(schedule);
-        ArgumentNullException.ThrowIfNull(constructor);
+        ArgumentNullException.ThrowIfNull(createRequest);
         Schedule = schedule;
-        Constructor = constructor;
+        CreateRequest = createRequest;
     }
 
     /// <summary>When the job runs.</summary>
     public PeriodicSchedule Schedule { get; }
 
     /// <summary>Returns the job to insert at a tick, or <c>null</c> to skip it.</summary>
-    public Func<InsertRequest?> Constructor { get; }
+    public Func<InsertRequest?> CreateRequest { get; }
 
     /// <summary>
     /// Also inserts the job as soon as a client becomes leader, and when the job is added to the leader at runtime. That
-    /// insert is not a tick, so it is not unique unless the constructor's options say so. Default: <c>false</c>.
+    /// insert is not a tick, so it is not unique unless the request's options say so. Default: <c>false</c>.
     /// </summary>
     public bool RunOnStart { get; init; }
 

@@ -95,7 +95,7 @@ public abstract partial class DriverConformanceTests<TFixture>
         var now = Microseconds(DateTimeOffset.UtcNow);
         var later = Microseconds(now.AddMinutes(30));
         var soon = Microseconds(now.AddSeconds(2));
-        AttemptError Stuck(JobRow job) => new(now, job.Attempt, "rescued: still running after the threshold", null);
+        AttemptError Stuck(JobRow job) => new() { At = now, Attempt = job.Attempt, Error = "rescued: still running after the threshold" };
 
         var rescued = await executor.JobRescueManyAsync(
             [
@@ -160,7 +160,7 @@ public abstract partial class DriverConformanceTests<TFixture>
         var schema = await MigratedAsync();
 
         await Assert.ThrowsAsync<ArgumentException>(() => schema.Driver.GetExecutor().JobRescueManyAsync(
-            [new JobRescueParams { Id = 1, AttemptedAt = DateTimeOffset.UtcNow, State = state, Error = new AttemptError(DateTimeOffset.UtcNow, 1, "x", null) }],
+            [new JobRescueParams { Id = 1, AttemptedAt = DateTimeOffset.UtcNow, State = state, Error = new AttemptError { At = DateTimeOffset.UtcNow, Attempt = 1, Error = "x" } }],
             Ct));
     }
 
@@ -178,6 +178,6 @@ public abstract partial class DriverConformanceTests<TFixture>
         AttemptedAt = job.AttemptedAt!.Value,
         State = JobState.Retryable,
         ScheduledAt = now.AddMinutes(10),
-        Error = new AttemptError(now, job.Attempt, "rescued", null),
+        Error = new AttemptError { At = now, Attempt = job.Attempt, Error = "rescued" },
     };
 }

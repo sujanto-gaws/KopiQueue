@@ -69,7 +69,7 @@ public sealed class NpgsqlMigratorApiTests(PostgresFixture db) : IClassFixture<P
         Assert.Equal(Enumerable.Range(1, 8).Reverse(), planned.Steps.Select(s => s.Version));
         Assert.True((await migrator.ValidateAsync(Ct)).IsCurrent);
 
-        var oneDown = await migrator.MigrateAsync(MigrationDirection.Down, cancellationToken: Ct);
+        var oneDown = await migrator.MigrateAsync(MigrationDirection.Down, new MigrateOptions { TargetVersion = 7 }, Ct);
         Assert.Equal((8, 7), (oneDown.VersionBefore, oneDown.VersionAfter));
         Assert.Equal([8], (await migrator.ValidateAsync(Ct)).PendingVersions);
     }

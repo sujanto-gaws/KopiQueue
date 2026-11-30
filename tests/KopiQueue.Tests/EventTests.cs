@@ -55,10 +55,10 @@ public sealed class EventTests
         Assert.Equal((KopiEventKind.JobCompleted, "default", JobState.Completed), (first.Kind, first.Queue, first.Job!.State));
         Assert.Equal(
             (TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(40)),
-            (first.JobStats!.QueueWaitDuration, first.JobStats.RunDuration, first.JobStats.CompleteDuration));
+            (first.Statistics!.QueueWaitDuration, first.Statistics.RunDuration, first.Statistics.CompleteDuration));
         Assert.Equal(KopiEventKind.JobFailed, (await all.Reader.ReadAsync(Ct)).Kind);
         var paused = await all.Reader.ReadAsync(Ct);
-        Assert.Equal((KopiEventKind.QueuePaused, "email", (JobRow?)null, (JobStatistics?)null), (paused.Kind, paused.Queue, paused.Job, paused.JobStats));
+        Assert.Equal((KopiEventKind.QueuePaused, "email", (JobRow?)null, (JobStatistics?)null), (paused.Kind, paused.Queue, paused.Job, paused.Statistics));
         Assert.Equal(KopiEventKind.JobFailed, (await failures.Reader.ReadAsync(Ct)).Kind);
         Assert.False(failures.Reader.TryRead(out _));
     }
@@ -73,8 +73,8 @@ public sealed class EventTests
         hub.PublishCompleted([new(Completion("completed", JobState.Completed, early), Row(JobState.Completed)), new(Completion("completed", JobState.Completed), null)], new FakeTimeProvider(Now));
 
         Assert.True(all.Reader.TryRead(out var e));
-        Assert.Equal(TimeSpan.Zero, e.JobStats!.QueueWaitDuration);
-        Assert.Equal(TimeSpan.Zero, e.JobStats.CompleteDuration); // no hand-over time recorded
+        Assert.Equal(TimeSpan.Zero, e.Statistics!.QueueWaitDuration);
+        Assert.Equal(TimeSpan.Zero, e.Statistics.CompleteDuration); // no hand-over time recorded
         Assert.False(all.Reader.TryRead(out _));
     }
 
@@ -151,7 +151,7 @@ public sealed class EventTests
     internal static JobCompletion Completion(string outcome, JobState state, JobRow? job = null)
     {
         job ??= Row();
-        var error = new AttemptError(Now, 1, "boom", null);
+        var error = new AttemptError { At = Now, Attempt = 1, Error = "boom" };
         var run = TimeSpan.FromSeconds(4);
         return outcome switch
         {

@@ -122,16 +122,16 @@ public sealed class KopiQueueBuilder
     public IServiceCollection Services { get; }
 
     /// <summary>The workers, one per job kind. The <c>AddWorker</c> methods add to it.</summary>
-    public WorkerRegistry Workers { get; } = new();
+    internal WorkerRegistry Workers { get; } = new();
 
     /// <summary>The args serialiser set with <see cref="UseArgsSerializer"/> or <see cref="UseJsonContext"/>, if any.</summary>
-    public IJobArgsSerializer? ArgsSerializer { get; private set; }
+    internal IJobArgsSerializer? ArgsSerializer { get; private set; }
 
     /// <summary>The retry policy set with <see cref="UseRetryPolicy"/>, if any.</summary>
-    public IRetryPolicy? RetryPolicy { get; private set; }
+    internal IRetryPolicy? RetryPolicy { get; private set; }
 
     /// <summary>The periodic jobs added with <see cref="AddPeriodicJob"/>.</summary>
-    public IReadOnlyList<PeriodicJob> PeriodicJobs => _periodicJobs;
+    internal IReadOnlyList<PeriodicJob> PeriodicJobs => _periodicJobs;
 
     private readonly List<PeriodicJob> _periodicJobs = [];
     private readonly List<Func<IServiceProvider, IJobInsertMiddleware>> _insertMiddleware = [];

@@ -146,6 +146,21 @@ public sealed partial class KopiClientTests
     }
 
     [Fact]
+    public async Task A_bulk_insert_refuses_a_null_transaction_rather_than_committing_on_its_own()
+    {
+        var driver = new RecordingDriver();
+        var client = new KopiClient(driver, new KopiClientOptions { ArgsSerializer = Json });
+        InsertRequest[] jobs = [new(new ResizeArgs(1))];
+
+        var many = await Assert.ThrowsAsync<ArgumentNullException>(() => client.InsertManyAsync(jobs, (DbTransaction)null!, Ct));
+        var fast = await Assert.ThrowsAsync<ArgumentNullException>(() => client.InsertManyFastAsync(jobs, (DbTransaction)null!, Ct));
+
+        Assert.Equal(("transaction", "transaction"), (many.ParamName, fast.ParamName));
+        Assert.Equal(0, driver.Calls);
+        Assert.Equal(0, driver.FastCalls);
+    }
+
+    [Fact]
     public async Task Insert_many_fast_returns_the_drivers_count_and_uses_the_transaction()
     {
         var driver = new RecordingDriver();
@@ -340,8 +355,17 @@ public sealed partial class KopiClientTests
 
         public Task<QueueRow?> QueueGetAsync(string name, CancellationToken cancellationToken) => Task.FromResult<QueueRow?>(null);
 
-        public Task<IReadOnlyList<QueueRow>> QueueListAsync(QueueListQuery query, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<QueueRow>>([]);
+        /// <summary>The queue list queries received, in order.</summary>
+        public List<QueueListQuery> QueueLists { get; } = [];
+
+        /// <summary>What a queue list returns, cut to the query's maximum.</summary>
+        public IReadOnlyList<QueueRow> QueueListResult { get; set; } = [];
+
+        public Task<IReadOnlyList<QueueRow>> QueueListAsync(QueueListQuery query, CancellationToken cancellationToken)
+        {
+            QueueLists.Add(query);
+            return Task.FromResult<IReadOnlyList<QueueRow>>([.. QueueListResult.Take(query.Max)]);
+        }
 
         public Task<bool> QueuePauseAsync(string name, CancellationToken cancellationToken) => Task.FromResult(false);
 

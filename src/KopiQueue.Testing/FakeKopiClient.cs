@@ -84,28 +84,36 @@ public sealed class FakeKopiClient : IKopiClient
         where TArgs : IJobArgs =>
         Client.InsertAsync(args, transaction, options, cancellationToken);
 
+    /// <inheritdoc />
+    public Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, CancellationToken cancellationToken = default) =>
+        Client.InsertManyAsync(jobs, cancellationToken);
+
     /// <summary>Inserts several jobs, all or none, and records <paramref name="transaction"/> with them.</summary>
     /// <param name="jobs">The jobs. Each one's kind is read from its args' runtime type.</param>
-    /// <param name="transaction">Any transaction, or <c>null</c>. It is not used.</param>
+    /// <param name="transaction">Any transaction. It is not used.</param>
     /// <param name="cancellationToken">Cancels the insert.</param>
     /// <returns>One result per job, in input order.</returns>
     /// <exception cref="ArgumentException">A job or its options are not valid; the message names the job's index. Nothing is inserted.</exception>
     /// <exception cref="KopiQueueConfigurationException">An args type has no valid <see cref="JobKindAttribute"/>.</exception>
-    public Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, DbTransaction? transaction = null, CancellationToken cancellationToken = default) =>
+    public Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, DbTransaction transaction, CancellationToken cancellationToken = default) =>
         Client.InsertManyAsync(jobs, transaction, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, CancellationToken cancellationToken = default) =>
+        Client.InsertManyFastAsync(jobs, cancellationToken);
 
     /// <summary>
     /// Inserts several jobs, all or none, records <paramref name="transaction"/> with them, and returns how many there are.
     /// As with a real client, unique jobs are refused.
     /// </summary>
     /// <param name="jobs">The jobs. Each one's kind is read from its args' runtime type.</param>
-    /// <param name="transaction">Any transaction, or <c>null</c>. It is not used.</param>
+    /// <param name="transaction">Any transaction. It is not used.</param>
     /// <param name="cancellationToken">Cancels the insert.</param>
     /// <returns>The number of jobs inserted.</returns>
     /// <exception cref="ArgumentException">A job or its options are not valid; the message names the job's index. Nothing is inserted.</exception>
     /// <exception cref="KopiQueueConfigurationException">An args type has no valid <see cref="JobKindAttribute"/>.</exception>
     /// <exception cref="NotSupportedException">A job is unique. Nothing is inserted.</exception>
-    public Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, DbTransaction? transaction = null, CancellationToken cancellationToken = default) =>
+    public Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, DbTransaction transaction, CancellationToken cancellationToken = default) =>
         Client.InsertManyFastAsync(jobs, transaction, cancellationToken);
 
     /// <summary>Reads a job inserted through this fake, in a transaction or not.</summary>
@@ -169,7 +177,7 @@ public sealed class FakeKopiClient : IKopiClient
 
     /// <summary>Not supported.</summary>
     /// <exception cref="NotSupportedException">Always.</exception>
-    public Task<IReadOnlyList<QueueRow>> QueueListAsync(QueueListParams? parameters = null, CancellationToken cancellationToken = default) => throw Unsupported();
+    public Task<QueueListResult> QueueListAsync(QueueListParams? parameters = null, CancellationToken cancellationToken = default) => throw Unsupported();
 
     /// <summary>Not supported.</summary>
     /// <exception cref="NotSupportedException">Always.</exception>

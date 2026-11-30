@@ -5,8 +5,8 @@ using System.Reflection;
 namespace KopiQueue;
 
 /// <summary>
-/// Maps job args types to their kinds and back (FR-DEF-01, FR-DEF-06). The client builds one from its registered workers
-/// at startup; reading a single type's kind needs no registry (<see cref="GetKind{TArgs}"/>).
+/// Reads the kind a job args type declares with <see cref="JobKindAttribute"/> (FR-DEF-01). Inside the library, an
+/// instance also maps the registered workers' kinds back to their args types (FR-DEF-06).
 /// </summary>
 /// <remarks>Thread-safe.</remarks>
 public sealed class JobKindRegistry
@@ -15,8 +15,12 @@ public sealed class JobKindRegistry
 
     private readonly ConcurrentDictionary<string, Type> _types = new(StringComparer.Ordinal);
 
+    internal JobKindRegistry()
+    {
+    }
+
     /// <summary>The registered kinds.</summary>
-    public IReadOnlyCollection<string> Kinds => [.. _types.Keys];
+    internal IReadOnlyCollection<string> Kinds => [.. _types.Keys];
 
     /// <summary>Returns the kind declared by <typeparamref name="TArgs"/>.</summary>
     /// <exception cref="KopiQueueConfigurationException">The type has no <see cref="JobKindAttribute"/>, or its kind is not valid.</exception>
@@ -43,7 +47,7 @@ public sealed class JobKindRegistry
     /// <exception cref="KopiQueueConfigurationException">
     /// The type's kind is missing or not valid, or another type is registered with the same kind.
     /// </exception>
-    public string Register<TArgs>()
+    internal string Register<TArgs>()
         where TArgs : IJobArgs =>
         Register(typeof(TArgs));
 
@@ -53,7 +57,7 @@ public sealed class JobKindRegistry
     /// <exception cref="KopiQueueConfigurationException">
     /// The type's kind is missing or not valid, or another type is registered with the same kind.
     /// </exception>
-    public string Register(Type argsType)
+    internal string Register(Type argsType)
     {
         var kind = GetKind(argsType);
         var registered = _types.GetOrAdd(kind, argsType);
@@ -68,7 +72,7 @@ public sealed class JobKindRegistry
 
     /// <summary>Finds the args type registered for <paramref name="kind"/>.</summary>
     /// <returns><c>true</c> if a type is registered for the kind.</returns>
-    public bool TryGetType(string kind, [NotNullWhen(true)] out Type? argsType)
+    internal bool TryGetType(string kind, [NotNullWhen(true)] out Type? argsType)
     {
         ArgumentNullException.ThrowIfNull(kind);
         return _types.TryGetValue(kind, out argsType);

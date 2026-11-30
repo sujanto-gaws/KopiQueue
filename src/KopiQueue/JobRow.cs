@@ -29,11 +29,20 @@ public enum JobState
 }
 
 /// <summary>One failed attempt of a job, as recorded in <see cref="JobRow.Errors"/>.</summary>
-/// <param name="At">When the attempt failed.</param>
-/// <param name="Attempt">The attempt number, from 1.</param>
-/// <param name="Error">The error message.</param>
-/// <param name="Trace">The stack trace, truncated, if one was recorded.</param>
-public sealed record AttemptError(DateTimeOffset At, int Attempt, string Error, string? Trace);
+public sealed record AttemptError
+{
+    /// <summary>When the attempt failed.</summary>
+    public required DateTimeOffset At { get; init; }
+
+    /// <summary>The attempt number, from 1.</summary>
+    public required int Attempt { get; init; }
+
+    /// <summary>The error message.</summary>
+    public required string Error { get; init; }
+
+    /// <summary>The stack trace, truncated, if one was recorded.</summary>
+    public string? Trace { get; init; }
+}
 
 /// <summary>A job as stored in the database.</summary>
 public sealed class JobRow

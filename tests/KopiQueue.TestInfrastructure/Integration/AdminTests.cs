@@ -215,6 +215,25 @@ public abstract class AdminTests<TFixture>(TFixture db)
         }
     }
 
+    [Fact]
+    public async Task Deleting_every_job_has_to_be_asked_for()
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var client = new KopiClient(schema.Driver);
+        var ids = (await client.InsertManyAsync(
+            [.. Enumerable.Range(0, 3).Select(i => new InsertRequest(new AdminArgs(i), new InsertOptions { Queue = $"q{i}" }))],
+            cancellationToken: Ct)).Select(r => r.Job.Id).ToArray();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.JobDeleteManyAsync(new JobDeleteManyParams(), Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.JobDeleteManyAsync(new JobDeleteManyParams { MetadataContains = [] }, Ct));
+        Assert.Equal(ids, (await client.JobListAsync(cancellationToken: Ct)).Jobs.Select(j => j.Id));
+
+        var deleted = await client.JobDeleteManyAsync(new JobDeleteManyParams { AllJobs = true }, Ct);
+
+        Assert.Equal(ids, deleted.Select(j => j.Id));
+        Assert.Empty((await client.JobListAsync(cancellationToken: Ct)).Jobs);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -240,7 +259,7 @@ public abstract class AdminTests<TFixture>(TFixture db)
             await client.QueueUpdateAsync("q2", new JsonObject { ["owner"] = "ops" }, tx, Ct);
             await client.QueuePauseAsync("q2", tx, Ct);
             await client.QueueResumeAsync("q2", tx, Ct);
-            await Assert.ThrowsAsync<KopiQueueNotFoundException>(() => client.QueuePauseAsync("missing", tx, Ct));
+            await Assert.ThrowsAsync<KopiNotFoundException>(() => client.QueuePauseAsync("missing", tx, Ct));
             if (commit)
             {
                 await tx.CommitAsync(Ct);

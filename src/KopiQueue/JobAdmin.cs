@@ -42,6 +42,14 @@ public abstract class JobFilter
     internal bool MatchesNothing =>
         Ids is { Count: 0 } || Kinds is { Count: 0 } || Queues is { Count: 0 } || States is { Count: 0 } || Priorities is { Count: 0 };
 
+    /// <summary>
+    /// Whether any filter is set, so not every job has to match. An empty list is one (it matches nothing); an empty
+    /// <see cref="MetadataContains"/> is not (every job's metadata contains it).
+    /// </summary>
+    internal bool HasFilter =>
+        Ids is not null || Kinds is not null || Queues is not null || States is not null || Priorities is not null
+        || MetadataContains is { Count: > 0 };
+
     /// <summary>Checks the filters, before any SQL runs.</summary>
     /// <exception cref="ArgumentException">A filter holds a value no job can have.</exception>
     internal void Validate(string paramName)
@@ -140,11 +148,21 @@ public sealed class JobListResult
     public string? NextCursor { get; init; }
 }
 
-/// <summary>Which jobs <see cref="IKopiClient.JobDeleteManyAsync(JobDeleteManyParams, CancellationToken)"/> deletes (FR-ADM-03).</summary>
+/// <summary>
+/// Which jobs <see cref="IKopiClient.JobDeleteManyAsync(JobDeleteManyParams, CancellationToken)"/> deletes (FR-ADM-03).
+/// Set at least one filter, or <see cref="AllJobs"/>.
+/// </summary>
 public sealed class JobDeleteManyParams : JobFilter
 {
     /// <summary>The most jobs to delete in one call, from 1 to 10,000. Default: 1,000.</summary>
     public int Limit { get; init; } = 1_000;
+
+    /// <summary>
+    /// Allows a call without any filter, which matches jobs of every kind, queue and state. Without this, such a call is
+    /// refused, so that a forgotten filter can't delete them; an empty <see cref="JobFilter.MetadataContains"/> is not a
+    /// filter. Any filters that are set still apply, and running jobs are still kept. Default: <c>false</c>.
+    /// </summary>
+    public bool AllJobs { get; init; }
 }
 
 /// <summary>A job cannot be deleted because it is running (<see cref="IKopiClient.JobDeleteAsync(long, CancellationToken)"/>).</summary>

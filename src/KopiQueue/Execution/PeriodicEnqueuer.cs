@@ -291,7 +291,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
     {
         try
         {
-            if (handle.Job.Constructor() is not { } request)
+            if (handle.Job.CreateRequest() is not { } request)
             {
                 return;
             }
@@ -305,7 +305,7 @@ internal sealed partial class PeriodicEnqueuer : IMaintenanceService
         }
     }
 
-    [LoggerMessage(EventId = 2700, Level = LogLevel.Error, Message = "Periodic job {Job} skipped its tick {Tick}: its constructor or options failed")]
+    [LoggerMessage(EventId = 2700, Level = LogLevel.Error, Message = "Periodic job {Job} skipped its tick {Tick}: its request could not be created or is not valid")]
     private partial void LogSkipped(Exception exception, string job, DateTimeOffset? tick);
 
     [LoggerMessage(EventId = 2701, Level = LogLevel.Error, Message = "An insert middleware failed after {Count} periodic jobs were inserted; they stay inserted")]

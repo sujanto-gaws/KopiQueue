@@ -148,7 +148,7 @@ public abstract partial class DriverConformanceTests<TFixture>
         }
 
         var at = Microseconds(DateTimeOffset.UtcNow);
-        var error = new AttemptError(at, 1, "boom", null);
+        var error = new AttemptError { At = at, Attempt = 1, Error = "boom" };
         var rows = await executor.JobSetStateIfRunningManyAsync(
             [
                 new JobSetStateParams { Id = jobs[0].Id, State = JobState.Completed, FinalizedAt = at },

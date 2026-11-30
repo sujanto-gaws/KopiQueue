@@ -39,8 +39,8 @@ public sealed class SqlServerExecutorTests(SqlServerFixture db) : IClassFixture<
         Assert.Equal(["client-a", "client-b"], job.AttemptedBy);
         Assert.Equal(
             [
-                new AttemptError(Utc(2026, 1, 2, 3, 0, 0).AddMilliseconds(500), 1, "boom", "at X"),
-                new AttemptError(Utc(2026, 1, 2, 3, 1, 0), 2, "again", null),
+                new AttemptError { At = Utc(2026, 1, 2, 3, 0, 0).AddMilliseconds(500), Attempt = 1, Error = "boom", Trace = "at X" },
+                new AttemptError { At = Utc(2026, 1, 2, 3, 1, 0), Attempt = 2, Error = "again" },
             ],
             job.Errors);
         Assert.Equal(Utc(2026, 1, 2, 3, 4, 5).AddTicks(1_234_560), job.AttemptedAt);

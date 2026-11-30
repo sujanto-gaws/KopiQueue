@@ -10,10 +10,19 @@ using Microsoft.Extensions.Logging;
 
 namespace KopiQueue;
 
-/// <summary>Inserts jobs (design §6.3). Further operations (bulk insert, job and queue admin) arrive in later tasks.</summary>
+/// <summary>
+/// Inserts jobs, manages jobs and queues, and subscribes to the client's events. <see cref="KopiClient"/> implements it
+/// (design §6.3).
+/// </summary>
 /// <remarks>
-/// The two <c>InsertAsync</c> overloads differ by a required <see cref="DbTransaction"/>, so their optional parameters
-/// never make a call ambiguous (RS0026 is suppressed for them).
+/// <para>
+/// Every call that changes data has an overload that takes the caller's <see cref="DbTransaction"/>. The transaction is
+/// required there, and <c>null</c> is refused, so a missing transaction can't commit the change on its own.
+/// </para>
+/// <para>
+/// A method added after 1.0 has a default implementation that throws <see cref="NotSupportedException"/>, so other
+/// implementations of this interface, such as test doubles, keep working.
+/// </para>
 /// </remarks>
 #pragma warning disable RS0026 // Overloads with optional parameters: they differ by a required DbTransaction (design §6.3).
 public interface IKopiClient
@@ -54,30 +63,66 @@ public interface IKopiClient
         where TArgs : IJobArgs;
 
     /// <summary>
-    /// Inserts several jobs and returns them as stored, in the order given (FR-INS-04). All are inserted or none: in
-    /// <paramref name="transaction"/> when given, otherwise in a transaction of the client's own. Listening producers
-    /// are notified once per queue when it commits.
+    /// Inserts several jobs and returns them as stored, in the order given (FR-INS-04). All are inserted or none, in a
+    /// transaction of the client's own. Listening producers are notified once per queue when it commits.
     /// </summary>
     /// <param name="jobs">The jobs. Each one's kind is read from its args' runtime type.</param>
-    /// <param name="transaction">The caller's transaction, or <c>null</c> to use a pooled connection.</param>
     /// <param name="cancellationToken">Cancels the insert.</param>
     /// <returns>One result per job, in input order. An empty input returns an empty list without touching the database.</returns>
     /// <exception cref="ArgumentException">A job or its options are not valid; the message names the job's index. Nothing is inserted.</exception>
     /// <exception cref="KopiQueueConfigurationException">An args type has no valid <see cref="JobKindAttribute"/>.</exception>
-    Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, DbTransaction? transaction = null, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Inserts several jobs inside the caller's transaction (FR-INS-02, FR-INS-04), as
+    /// <see cref="InsertManyAsync(IEnumerable{InsertRequest}, CancellationToken)"/> does: they commit or roll
+    /// back with it, and producers are notified only if it commits. The caller keeps ownership of the transaction.
+    /// </summary>
+    /// <param name="jobs">The jobs. Each one's kind is read from its args' runtime type.</param>
+    /// <param name="transaction">The caller's transaction, of the configured driver's database client.</param>
+    /// <param name="cancellationToken">Cancels the insert.</param>
+    /// <returns>
+    /// One result per job, in input order, visible to others once the transaction commits. An empty input returns an
+    /// empty list without touching the database.
+    /// </returns>
+    /// <exception cref="ArgumentException">
+    /// A job or its options are not valid (the message names the job's index), or <paramref name="transaction"/> belongs
+    /// to another database client. Nothing is inserted.
+    /// </exception>
+    /// <exception cref="InvalidOperationException"><paramref name="transaction"/> has already completed.</exception>
+    /// <exception cref="KopiQueueConfigurationException">An args type has no valid <see cref="JobKindAttribute"/>.</exception>
+    Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, DbTransaction transaction, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Inserts several jobs on the database's fastest path and returns how many were inserted, without reading them back
     /// (FR-INS-04): binary <c>COPY</c> on PostgreSQL. Atomicity, validation and notifications are as for
-    /// <see cref="InsertManyAsync"/>.
+    /// <see cref="InsertManyAsync(IEnumerable{InsertRequest}, CancellationToken)"/>.
     /// </summary>
     /// <param name="jobs">The jobs. Each one's kind is read from its args' runtime type.</param>
-    /// <param name="transaction">The caller's transaction, or <c>null</c> to use a pooled connection.</param>
     /// <param name="cancellationToken">Cancels the insert.</param>
     /// <returns>The number of jobs inserted.</returns>
     /// <exception cref="ArgumentException">A job or its options are not valid; the message names the job's index. Nothing is inserted.</exception>
     /// <exception cref="KopiQueueConfigurationException">An args type has no valid <see cref="JobKindAttribute"/>.</exception>
-    Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, DbTransaction? transaction = null, CancellationToken cancellationToken = default);
+    /// <exception cref="NotSupportedException">A job is unique. Nothing is inserted.</exception>
+    Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Inserts several jobs on the database's fastest path, inside the caller's transaction (FR-INS-02, FR-INS-04), as
+    /// <see cref="InsertManyFastAsync(IEnumerable{InsertRequest}, CancellationToken)"/> does: they commit or
+    /// roll back with it, and producers are notified only if it commits. The caller keeps ownership of the transaction.
+    /// </summary>
+    /// <param name="jobs">The jobs. Each one's kind is read from its args' runtime type.</param>
+    /// <param name="transaction">The caller's transaction, of the configured driver's database client.</param>
+    /// <param name="cancellationToken">Cancels the insert.</param>
+    /// <returns>The number of jobs inserted, visible to others once the transaction commits.</returns>
+    /// <exception cref="ArgumentException">
+    /// A job or its options are not valid (the message names the job's index), or <paramref name="transaction"/> belongs
+    /// to another database client. Nothing is inserted.
+    /// </exception>
+    /// <exception cref="InvalidOperationException"><paramref name="transaction"/> has already completed.</exception>
+    /// <exception cref="KopiQueueConfigurationException">An args type has no valid <see cref="JobKindAttribute"/>.</exception>
+    /// <exception cref="NotSupportedException">A job is unique. Nothing is inserted.</exception>
+    Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, DbTransaction transaction, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Cancels a job (FR-ERR-06, FR-ADM-05, design §5.8), on a connection the client takes from its pool.
@@ -102,7 +147,7 @@ public interface IKopiClient
     /// <param name="id">The job's ID.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>The job as it is after the call: running is still <see cref="JobState.Running"/>.</returns>
-    /// <exception cref="KopiQueueNotFoundException">No job has that ID.</exception>
+    /// <exception cref="KopiNotFoundException">No job has that ID.</exception>
     Task<JobRow> JobCancelAsync(long id, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -114,7 +159,7 @@ public interface IKopiClient
     /// <param name="transaction">The caller's transaction, of the configured driver's database client.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>The job as it is after the call, visible to others once the transaction commits.</returns>
-    /// <exception cref="KopiQueueNotFoundException">No job has that ID.</exception>
+    /// <exception cref="KopiNotFoundException">No job has that ID.</exception>
     /// <exception cref="ArgumentException"><paramref name="transaction"/> belongs to another database client.</exception>
     Task<JobRow> JobCancelAsync(long id, DbTransaction transaction, CancellationToken cancellationToken = default);
 
@@ -172,7 +217,8 @@ public interface IKopiClient
     /// <returns>The deleted jobs as they were, in ascending ID order.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="JobDeleteManyParams.Limit"/> is not from 1 to 10,000.</exception>
     /// <exception cref="ArgumentException">
-    /// A filter holds a value no job can have, or <see cref="JobFilter.States"/> includes <see cref="JobState.Running"/>.
+    /// No filter is set and <see cref="JobDeleteManyParams.AllJobs"/> is <c>false</c>, a filter holds a value no job can
+    /// have, or <see cref="JobFilter.States"/> includes <see cref="JobState.Running"/>.
     /// </exception>
     Task<IReadOnlyList<JobRow>> JobDeleteManyAsync(JobDeleteManyParams parameters, CancellationToken cancellationToken = default);
 
@@ -187,8 +233,9 @@ public interface IKopiClient
     /// <returns>The deleted jobs as they were, in ascending ID order.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="JobDeleteManyParams.Limit"/> is not from 1 to 10,000.</exception>
     /// <exception cref="ArgumentException">
-    /// A filter holds a value no job can have, <see cref="JobFilter.States"/> includes <see cref="JobState.Running"/>, or
-    /// <paramref name="transaction"/> belongs to another database client.
+    /// No filter is set and <see cref="JobDeleteManyParams.AllJobs"/> is <c>false</c>, a filter holds a value no job can
+    /// have, <see cref="JobFilter.States"/> includes <see cref="JobState.Running"/>, or <paramref name="transaction"/>
+    /// belongs to another database client.
     /// </exception>
     Task<IReadOnlyList<JobRow>> JobDeleteManyAsync(JobDeleteManyParams parameters, DbTransaction transaction, CancellationToken cancellationToken = default);
 
@@ -207,7 +254,7 @@ public interface IKopiClient
     /// <param name="id">The job's ID.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>The job as it is after the call.</returns>
-    /// <exception cref="KopiQueueNotFoundException">No job has that ID.</exception>
+    /// <exception cref="KopiNotFoundException">No job has that ID.</exception>
     /// <exception cref="InvalidOperationException">
     /// The job is unique, and another job holds its unique key in a state its uniqueness covers. Nothing changes.
     /// </exception>
@@ -222,7 +269,7 @@ public interface IKopiClient
     /// <param name="transaction">The caller's transaction, of the configured driver's database client.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>The job as it is after the call, visible to others once the transaction commits.</returns>
-    /// <exception cref="KopiQueueNotFoundException">No job has that ID.</exception>
+    /// <exception cref="KopiNotFoundException">No job has that ID.</exception>
     /// <exception cref="InvalidOperationException">
     /// The job is unique, and another job holds its unique key in a state its uniqueness covers. On PostgreSQL the
     /// transaction is then aborted, as after any failed statement.
@@ -239,8 +286,9 @@ public interface IKopiClient
     /// <summary>Lists queues in name order, a page at a time (FR-ADM-04).</summary>
     /// <param name="parameters">The page size and where to start. <c>null</c> returns the first 100.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The page, and where the next one starts if there is one.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="QueueListParams.Limit"/> is not from 1 to 10,000.</exception>
-    Task<IReadOnlyList<QueueRow>> QueueListAsync(QueueListParams? parameters = null, CancellationToken cancellationToken = default);
+    Task<QueueListResult> QueueListAsync(QueueListParams? parameters = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Pauses a queue, or every queue for <c>"*"</c> (FR-QUE-03): once a client has applied the pause, it starts no new
@@ -262,7 +310,7 @@ public interface IKopiClient
     /// <param name="name">The queue, or <c>"*"</c> for all.</param>
     /// <param name="options">Where the pause applies. <c>null</c>: everywhere.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
-    /// <exception cref="KopiQueueNotFoundException">
+    /// <exception cref="KopiNotFoundException">
     /// The queue does not exist (no client has worked it yet), or, locally, this client does not work it.
     /// </exception>
     Task QueuePauseAsync(string name, QueuePauseOptions? options = null, CancellationToken cancellationToken = default);
@@ -275,7 +323,7 @@ public interface IKopiClient
     /// <param name="name">The queue, or <c>"*"</c> for all.</param>
     /// <param name="transaction">The caller's transaction, of the configured driver's database client.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
-    /// <exception cref="KopiQueueNotFoundException">The queue does not exist.</exception>
+    /// <exception cref="KopiNotFoundException">The queue does not exist.</exception>
     /// <exception cref="ArgumentException"><paramref name="transaction"/> belongs to another database client.</exception>
     Task QueuePauseAsync(string name, DbTransaction transaction, CancellationToken cancellationToken = default);
 
@@ -286,7 +334,7 @@ public interface IKopiClient
     /// <param name="name">The queue, or <c>"*"</c> for all.</param>
     /// <param name="options">Where the resume applies. <c>null</c>: everywhere.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
-    /// <exception cref="KopiQueueNotFoundException">
+    /// <exception cref="KopiNotFoundException">
     /// The queue does not exist, or, locally, this client does not work it.
     /// </exception>
     Task QueueResumeAsync(string name, QueuePauseOptions? options = null, CancellationToken cancellationToken = default);
@@ -298,7 +346,7 @@ public interface IKopiClient
     /// <param name="name">The queue, or <c>"*"</c> for all.</param>
     /// <param name="transaction">The caller's transaction, of the configured driver's database client.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
-    /// <exception cref="KopiQueueNotFoundException">The queue does not exist.</exception>
+    /// <exception cref="KopiNotFoundException">The queue does not exist.</exception>
     /// <exception cref="ArgumentException"><paramref name="transaction"/> belongs to another database client.</exception>
     Task QueueResumeAsync(string name, DbTransaction transaction, CancellationToken cancellationToken = default);
 
@@ -307,7 +355,7 @@ public interface IKopiClient
     /// <param name="metadata">The new metadata, which replaces the old.</param>
     /// <param name="cancellationToken">Cancels the update.</param>
     /// <returns>The updated queue.</returns>
-    /// <exception cref="KopiQueueNotFoundException">The queue does not exist.</exception>
+    /// <exception cref="KopiNotFoundException">The queue does not exist.</exception>
     Task<QueueRow> QueueUpdateAsync(string name, JsonObject metadata, CancellationToken cancellationToken = default);
 
     /// <summary>Replaces a queue's metadata inside the caller's transaction (FR-ADM-05). The caller keeps ownership of the transaction.</summary>
@@ -316,7 +364,7 @@ public interface IKopiClient
     /// <param name="transaction">The caller's transaction, of the configured driver's database client.</param>
     /// <param name="cancellationToken">Cancels the update.</param>
     /// <returns>The updated queue, visible to others once the transaction commits.</returns>
-    /// <exception cref="KopiQueueNotFoundException">The queue does not exist.</exception>
+    /// <exception cref="KopiNotFoundException">The queue does not exist.</exception>
     /// <exception cref="ArgumentException"><paramref name="transaction"/> belongs to another database client.</exception>
     Task<QueueRow> QueueUpdateAsync(string name, JsonObject metadata, DbTransaction transaction, CancellationToken cancellationToken = default);
 
@@ -337,7 +385,7 @@ public interface IKopiClient
 }
 #pragma warning restore RS0026
 
-/// <summary>One job of a bulk insert (<see cref="IKopiClient.InsertManyAsync"/>).</summary>
+/// <summary>One job of a bulk insert (<see cref="IKopiClient.InsertManyAsync(IEnumerable{InsertRequest}, CancellationToken)"/>).</summary>
 /// <example>
 /// <code>
 /// await client.InsertManyAsync([new(new SendEmailArgs("a@example.com", "welcome")), new(new ResizeImageArgs(42), new() { Queue = "images" })]);
@@ -713,10 +761,31 @@ public sealed partial class KopiClient : IKopiClient
         ArgumentNullException.ThrowIfNull(transaction);
         return InsertAsync(_driver.GetExecutor(transaction), transaction, args, options, cancellationToken);
     }
-#pragma warning restore RS0026
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, DbTransaction? transaction = null, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, CancellationToken cancellationToken = default) =>
+        InsertManyInAsync(jobs, transaction: null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<InsertResult>> InsertManyAsync(IEnumerable<InsertRequest> jobs, DbTransaction transaction, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        return InsertManyInAsync(jobs, transaction, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, CancellationToken cancellationToken = default) =>
+        InsertManyFastInAsync(jobs, transaction: null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, DbTransaction transaction, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        return InsertManyFastInAsync(jobs, transaction, cancellationToken);
+    }
+#pragma warning restore RS0026
+
+    private async Task<IReadOnlyList<InsertResult>> InsertManyInAsync(IEnumerable<InsertRequest> jobs, DbTransaction? transaction, CancellationToken cancellationToken)
     {
         var requests = Requests(jobs);
         if (requests.Count == 0)
@@ -737,8 +806,7 @@ public sealed partial class KopiClient : IKopiClient
         return context.Results!;
     }
 
-    /// <inheritdoc />
-    public async Task<long> InsertManyFastAsync(IEnumerable<InsertRequest> jobs, DbTransaction? transaction = null, CancellationToken cancellationToken = default)
+    private async Task<long> InsertManyFastInAsync(IEnumerable<InsertRequest> jobs, DbTransaction? transaction, CancellationToken cancellationToken)
     {
         var requests = Requests(jobs);
         if (requests.Count == 0)
@@ -909,12 +977,23 @@ public sealed partial class KopiClient : IKopiClient
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<QueueRow>> QueueListAsync(QueueListParams? parameters = null, CancellationToken cancellationToken = default)
+    public async Task<QueueListResult> QueueListAsync(QueueListParams? parameters = null, CancellationToken cancellationToken = default)
     {
         parameters ??= new QueueListParams();
         ArgumentOutOfRangeException.ThrowIfLessThan(parameters.Limit, 1, nameof(parameters));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(parameters.Limit, 10_000, nameof(parameters));
-        return _driver.GetExecutor().QueueListAsync(new QueueListQuery { Max = parameters.Limit, After = parameters.After }, cancellationToken);
+
+        // One more than the page, to know whether a next page exists without a second query.
+        var rows = await _driver.GetExecutor()
+            .QueueListAsync(new QueueListQuery { Max = parameters.Limit + 1, After = parameters.After }, cancellationToken)
+            .ConfigureAwait(false);
+        if (rows.Count <= parameters.Limit)
+        {
+            return new QueueListResult { Queues = rows };
+        }
+
+        QueueRow[] page = [.. rows.Take(parameters.Limit)];
+        return new QueueListResult { Queues = page, NextCursor = page[^1].Name };
     }
 
     /// <inheritdoc/>
@@ -957,7 +1036,7 @@ public sealed partial class KopiClient : IKopiClient
         var row = await executor
             .QueueUpdateAsync(new QueueUpdateParams { Name = name, MetadataJson = metadata.ToJsonString() }, cancellationToken)
             .ConfigureAwait(false);
-        return row ?? throw new KopiQueueNotFoundException($"Queue '{name}' does not exist.");
+        return row ?? throw new KopiNotFoundException($"Queue '{name}' does not exist.");
     }
 
     /// <summary>Pauses or resumes everywhere, in the caller's transaction: clients apply it through the notification or the poll, once it commits.</summary>
@@ -971,7 +1050,7 @@ public sealed partial class KopiClient : IKopiClient
             : await executor.QueueResumeAsync(name, cancellationToken).ConfigureAwait(false);
         if (!found)
         {
-            throw new KopiQueueNotFoundException($"Queue '{name}' does not exist.");
+            throw new KopiNotFoundException($"Queue '{name}' does not exist.");
         }
     }
 
@@ -983,7 +1062,7 @@ public sealed partial class KopiClient : IKopiClient
         {
             if (queues is null || !queues.Apply(name, paused, locally: true))
             {
-                throw new KopiQueueNotFoundException($"This client does not work queue '{name}'.");
+                throw new KopiNotFoundException($"This client does not work queue '{name}'.");
             }
 
             return;
@@ -995,7 +1074,7 @@ public sealed partial class KopiClient : IKopiClient
             : await executor.QueueResumeAsync(name, cancellationToken).ConfigureAwait(false);
         if (!found)
         {
-            throw new KopiQueueNotFoundException($"Queue '{name}' does not exist.");
+            throw new KopiNotFoundException($"Queue '{name}' does not exist.");
         }
 
         queues?.Apply(name, paused, locally: false); // here at once, without waiting for the notification or the poll
@@ -1003,11 +1082,11 @@ public sealed partial class KopiClient : IKopiClient
 
     private static async Task<JobRow> CancelAsync(IKopiExecutor executor, long id, CancellationToken cancellationToken) =>
         await executor.JobCancelAsync(id, cancellationToken).ConfigureAwait(false)
-        ?? throw new KopiQueueNotFoundException($"Job {id} does not exist.");
+        ?? throw new KopiNotFoundException($"Job {id} does not exist.");
 
     private static async Task<JobRow> RetryAsync(IKopiExecutor executor, long id, CancellationToken cancellationToken) =>
         await executor.JobRetryAsync(id, cancellationToken).ConfigureAwait(false)
-        ?? throw new KopiQueueNotFoundException($"Job {id} does not exist.");
+        ?? throw new KopiNotFoundException($"Job {id} does not exist.");
 
     private static async Task<JobRow?> DeleteAsync(IKopiExecutor executor, long id, CancellationToken cancellationToken)
     {
@@ -1026,6 +1105,11 @@ public sealed partial class KopiClient : IKopiClient
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentOutOfRangeException.ThrowIfLessThan(parameters.Limit, 1, nameof(parameters));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(parameters.Limit, 10_000, nameof(parameters));
+        if (!parameters.AllJobs && !parameters.HasFilter)
+        {
+            throw new ArgumentException("No filter is set, so every job would match. Set a filter, or AllJobs = true if that is what you want.", nameof(parameters));
+        }
+
         parameters.Validate(nameof(parameters));
         if (parameters.States?.Contains(JobState.Running) == true)
         {

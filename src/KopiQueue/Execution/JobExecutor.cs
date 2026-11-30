@@ -163,7 +163,7 @@ internal sealed partial class JobExecutor
     }
 
     private static AttemptError Error(JobRow job, DateTimeOffset startedAt, Exception exception) =>
-        new(startedAt, job.Attempt, exception.Message, exception.ToString());
+        new() { At = startedAt, Attempt = job.Attempt, Error = exception.Message, Trace = exception.ToString() };
 
     /// <summary>
     /// Asks the error handler about a failed attempt: it may cancel the job instead. A handler that throws keeps the
@@ -200,7 +200,7 @@ internal sealed partial class JobExecutor
         {
             LogUnknownKind(job.Id, job.Kind);
             var message = $"No worker is registered for kind '{job.Kind}' on this client.";
-            return Outcome.Failed(new AttemptError(startedAt, job.Attempt, message, null), new KopiQueueConfigurationException(message), JobErrorSource.Setup);
+            return Outcome.Failed(new AttemptError { At = startedAt, Attempt = job.Attempt, Error = message }, new KopiQueueConfigurationException(message), JobErrorSource.Setup);
         }
 
         var scope = _scopes?.CreateAsyncScope();
@@ -270,7 +270,7 @@ internal sealed partial class JobExecutor
         catch (Exception e) when (Find<JobCancelException>(e) is { } cancelled)
         {
             LogCancelled(job.Id, job.Kind, cancelled.Reason);
-            return new Outcome(OutcomeKind.Cancelled, new AttemptError(startedAt, job.Attempt, cancelled.Reason, null));
+            return new Outcome(OutcomeKind.Cancelled, new AttemptError { At = startedAt, Attempt = job.Attempt, Error = cancelled.Reason });
         }
         catch (Exception e) when (Find<JobSnoozeException>(e) is { } snooze)
         {
@@ -293,7 +293,7 @@ internal sealed partial class JobExecutor
         {
             LogTimedOut(job.Id, job.Kind, timeout);
             var message = $"The job did not finish within its timeout of {timeout}.";
-            return Outcome.Failed(new AttemptError(startedAt, job.Attempt, message, e.ToString()), new TimeoutException(message, e), JobErrorSource.Timeout);
+            return Outcome.Failed(new AttemptError { At = startedAt, Attempt = job.Attempt, Error = message, Trace = e.ToString() }, new TimeoutException(message, e), JobErrorSource.Timeout);
         }
 #pragma warning disable CA1031 // Whatever the worker throws fails the attempt, never the host (FR-EXE-08).
         catch (Exception e)

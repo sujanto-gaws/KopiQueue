@@ -35,12 +35,12 @@ public enum KopiEventKind
 /// <summary>Something that happened in a client, as a subscription delivers it (<see cref="IKopiClient.Subscribe(KopiEventKind[])"/>).</summary>
 public sealed class KopiEvent
 {
-    private KopiEvent(KopiEventKind kind, string queue, JobRow? job, JobStatistics? jobStats)
+    private KopiEvent(KopiEventKind kind, string queue, JobRow? job, JobStatistics? statistics)
     {
         Kind = kind;
         Queue = queue;
         Job = job;
-        JobStats = jobStats;
+        Statistics = statistics;
     }
 
     /// <summary>What happened. A subscription delivers only the kinds it asked for.</summary>
@@ -53,14 +53,14 @@ public sealed class KopiEvent
     public JobRow? Job { get; }
 
     /// <summary>For a job event, how long the attempt waited, ran and took to store; <c>null</c> for a queue event.</summary>
-    public JobStatistics? JobStats { get; }
+    public JobStatistics? Statistics { get; }
 
     internal static KopiEvent ForJob(KopiEventKind kind, JobRow job, JobStatistics stats) => new(kind, job.Queue, job, stats);
 
     internal static KopiEvent ForQueue(KopiEventKind kind, string queue) => new(kind, queue, null, null);
 }
 
-/// <summary>Timing of one attempt of a job (<see cref="KopiEvent.JobStats"/>).</summary>
+/// <summary>Timing of one attempt of a job (<see cref="KopiEvent.Statistics"/>).</summary>
 public sealed class JobStatistics
 {
     internal JobStatistics(TimeSpan queueWaitDuration, TimeSpan runDuration, TimeSpan completeDuration)
@@ -125,7 +125,7 @@ public sealed class KopiSubscriptionOptions
 /// using var events = client.Subscribe(KopiEventKind.JobCompleted, KopiEventKind.JobFailed);
 /// await foreach (var e in events.Reader.ReadAllAsync(stoppingToken))
 /// {
-///     logger.LogInformation("{Kind}: job {Id} ran for {Run}", e.Kind, e.Job!.Id, e.JobStats!.RunDuration);
+///     logger.LogInformation("{Kind}: job {Id} ran for {Run}", e.Kind, e.Job!.Id, e.Statistics!.RunDuration);
 /// }
 /// </code>
 /// </example>

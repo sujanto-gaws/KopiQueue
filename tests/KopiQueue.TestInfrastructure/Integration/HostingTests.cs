@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using KopiQueue.Drivers;
 using KopiQueue.Migrations;
 using Microsoft.Extensions.Configuration;
@@ -80,6 +81,30 @@ public abstract class HostingTests<TFixture>(TFixture db)
 
         var id = (await host.Services.GetRequiredService<IKopiClient>().InsertAsync(new HostedArgs(1), new InsertOptions { Queue = "hosted" }, Ct)).Job.Id;
         await schema.WaitForStateAsync(id, JobState.Completed, Ct);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_worker_gets_its_job_and_the_client_that_works_it()
+    {
+        // FR-EXE-07: the job is a parameter, and the client is injected like any other service.
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        using var host = Hosted(services => services.AddKopiQueue(kq => schema.UseIn(kq)
+            .AddQueue("hosted", 1)
+            .AddWorker<ParentArgs, ParentWorker>()
+            .AddWorker<HostedArgs, HostedWorker>()
+            .Configure(o => o.FetchPollInterval = TimeSpan.FromMinutes(5))));
+        await host.StartAsync(Ct);
+        var client = host.Services.GetRequiredService<IKopiClient>();
+
+        var parent = (await client.InsertAsync(
+            new ParentArgs(7), new InsertOptions { Queue = "hosted", Metadata = new JsonObject { ["tenant"] = "acme" } }, Ct)).Job.Id;
+        await schema.WaitForStateAsync(parent, JobState.Completed, Ct);
+
+        var child = Assert.Single((await client.JobListAsync(new JobListParams { Kinds = ["hosted"] }, Ct)).Jobs);
+        Assert.Equal(7, JsonNode.Parse(child.ArgsJson)!["n"]!.GetValue<int>());
+        Assert.Equal([$"parent-{parent}", "attempt-1", "tenant-acme"], child.Tags);
+        await schema.WaitForStateAsync(child.Id, JobState.Completed, Ct); // woken in-process, so it was this client
         await host.StopAsync(Ct);
     }
 
@@ -170,6 +195,19 @@ public abstract class HostingTests<TFixture>(TFixture db)
 
     [JobKind("hosted")]
     public sealed record HostedArgs(int N) : IJobArgs;
+
+    [JobKind("hosted_parent")]
+    public sealed record ParentArgs(int N) : IJobArgs;
+
+    /// <summary>Inserts a job from inside a job, tagged with what the job says about itself.</summary>
+    protected sealed class ParentWorker(IKopiClient client) : Worker<ParentArgs>
+    {
+        public override Task WorkAsync(Job<ParentArgs> job, CancellationToken cancellationToken) =>
+            client.InsertAsync(
+                new HostedArgs(job.Args.N),
+                new InsertOptions { Queue = "hosted", Tags = [$"parent-{job.Id}", $"attempt-{job.Attempt}", $"tenant-{job.Metadata["tenant"]}"] },
+                cancellationToken);
+    }
 
     /// <summary>The scopes jobs ran in.</summary>
     protected sealed class Seen

@@ -47,7 +47,7 @@ public sealed class SqlServerMigratorApiTests(SqlServerFixture db) : IClassFixtu
         Assert.Contains($"DROP TABLE [{schema}].kopi_job;", planned.Steps[0].Sql, StringComparison.Ordinal);
         Assert.True((await migrator.ValidateAsync(Ct)).IsCurrent);
 
-        var down = await migrator.MigrateAsync(MigrationDirection.Down, cancellationToken: Ct);
+        var down = await migrator.MigrateAsync(MigrationDirection.Down, new MigrateOptions { TargetVersion = 0 }, Ct);
         Assert.Equal((1, 0), (down.VersionBefore, down.VersionAfter));
         Assert.Equal(0, await db.ObjectCountAsync(schema));
     }
