@@ -9,8 +9,9 @@ namespace KopiQueue.Execution;
 internal sealed class QueueMaintainerOptions
 {
     /// <summary>
-    /// How often the pause state is read from the database while no notifications arrive (poll-only mode, SQL Server, or
-    /// the notifier is down): a pause reaches this client within it (FR-QUE-04, FR-DB-05). Default: 1 s.
+    /// How long to wait after each round of reads before the pause state is read again, while no notifications arrive
+    /// (poll-only mode, SQL Server, or the notifier is down). A pause reaches this client within it plus the time of the
+    /// reads before and after it (FR-QUE-04, FR-DB-05). Default: 1 s.
     /// </summary>
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(1);
 
@@ -37,7 +38,8 @@ internal sealed class QueueMaintainerOptions
 /// <para>
 /// A cancel arrives as <c>{"action": "cancel", "job_id": 7, "queue": "email"}</c> and cancels that job's token if it runs
 /// here. Without notifications, the same reads also ask which of this client's running jobs carry
-/// <c>metadata.cancel_attempted_at</c>, so a cancel reaches its job within the poll interval (FR-DB-05).
+/// <c>metadata.cancel_attempted_at</c>, so a cancel reaches its job within the poll interval plus the time of the reads
+/// before and after it (FR-DB-05).
 /// </para>
 /// </remarks>
 internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposable
