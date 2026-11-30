@@ -9,6 +9,8 @@ KopiQueue is a background job queue for .NET, backed by PostgreSQL or SQL Server
 | 2 | [Design](02-design.md) | How it works: architecture, packages, database schemas, job lifecycle, algorithms, public API, key decisions | Draft v0.5 |
 | 3 | [Plan](03-plan.md) | How we deliver it: milestones, work breakdown, engineering practices, testing, risks, release | Draft v0.5 |
 
+User guide: the pages in [`wiki/`](wiki), starting with [Home](wiki/Home.md) (task 6.8). See [The user guide](#the-user-guide).
+
 Spike reports (M0): [0.7 Npgsql LISTEN/NOTIFY](spikes/0.7-npgsql-listen-notify.md) · [0.8 River schema and unique keys](spikes/0.8-river-schema-and-unique-keys.md) · [0.9 SQL Server fetch and locking](spikes/0.9-sqlserver-fetch-and-locking.md) · [0.10 SQL Server unique, bulk, polling](spikes/0.10-sqlserver-unique-bulk-poll.md) · raw results: [PostgreSQL](spikes/postgres-raw-results.md), [SQL Server](spikes/sqlserver-raw-results.md)
 
 Benchmark reports: [SQL Server, M5](benchmarks/sqlserver-m5.md) (task 5.9; the tool is `bench/KopiQueue.Benchmarks`)
@@ -24,6 +26,15 @@ The design and the plan refer back to those IDs, so every requirement can be tra
 - "River" means the upstream Go project. "KopiQueue" or "KQ" means this project.
 - Code samples are illustrative until the API is frozen at milestone M6. See [Plan](03-plan.md).
 - Open questions are tracked at the end of each document as `OQ-n`.
+
+## The user guide
+
+The pages in `docs/wiki/` are the source of the GitHub wiki. Wiki pages can be changed without a review, so change them here in a pull request, and publish them after it's merged.
+
+- **Each file is one page.** Its name is the page's title, with hyphens for spaces. `_Sidebar.md` is the menu on every page. Don't add other files, such as a README, because they would become pages too.
+- **Link to other pages by name, without `.md`**, as in `[PostgreSQL](PostgreSQL#permissions)`. These links only work in the wiki. Link to files in this repository with their full GitHub URL.
+- **The wiki describes one version**, which `Home.md` names. Publish pages for a new version when that version is released.
+- **The first time,** create any page on the repository's Wiki tab, because GitHub only creates the wiki's Git repository then. After that, copy the files to `https://github.com/sujanto-gaws/KopiQueue.wiki.git` and push them.
 
 ## Document history
 

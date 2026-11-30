@@ -3,7 +3,7 @@
 A transactional background job queue for .NET, backed by **PostgreSQL** or **SQL Server**.
 It follows the design of [River](https://github.com/riverqueue/river), and on PostgreSQL it is schema-compatible with River.
 
-> **Status: alpha, PostgreSQL only.** [`0.1.0-alpha.1`](https://github.com/sujanto-gaws/KopiQueue/releases/tag/v0.1.0-alpha.1) (schema and insert) is on NuGet. On `main`, clients also work jobs (M2) and elect a leader that runs maintenance, with queue pause and resume (M3, in progress). The API may still change until M6. See the [plan](docs/03-plan.md) §10 and the [CHANGELOG](CHANGELOG.md).
+> **Status: beta.** The latest release is [`0.5.0-beta.1`](https://github.com/sujanto-gaws/KopiQueue/releases/tag/v0.5.0-beta.1), for PostgreSQL and SQL Server. `main` has the work for 0.6, which includes breaking changes. See the [CHANGELOG](CHANGELOG.md) and the [plan](docs/03-plan.md) §10.
 
 ## Why
 
@@ -11,7 +11,7 @@ It follows the design of [River](https://github.com/riverqueue/river), and on Po
 - **Strongly typed jobs**: data-only args records and DI-friendly workers.
 - **Safe on many replicas**: skip-locked fetching, leader-elected maintenance, at-least-once delivery.
 
-## Packages (planned)
+## Packages
 
 | Package | Purpose |
 |---------|---------|
@@ -26,7 +26,8 @@ It follows the design of [River](https://github.com/riverqueue/river), and on Po
 
 ## Documentation
 
-- [Requirements](docs/01-requirements.md) · [Design](docs/02-design.md) · [Plan](docs/03-plan.md)
+- **Using KopiQueue:** the [user guide](docs/wiki/Home.md), which describes 0.6. It's written for the GitHub wiki, so its links to other pages don't work here. The pages are in [docs/wiki](docs/wiki).
+- **Building KopiQueue:** [Requirements](docs/01-requirements.md) · [Design](docs/02-design.md) · [Plan](docs/03-plan.md)
 
 ## Building and testing
 
