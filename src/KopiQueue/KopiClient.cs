@@ -85,15 +85,20 @@ public interface IKopiClient
     /// <item>A job that has not started (available, scheduled, retryable, pending) is cancelled at once and never runs.</item>
     /// <item>
     /// A running job is asked to stop: the client running it cancels the worker's <see cref="CancellationToken"/>, at once
-    /// through a notification or within its <see cref="KopiClientOptions.FetchPollInterval"/> without notifications
-    /// (FR-DB-05). If the worker then throws, the cancelled token's <see cref="OperationCanceledException"/> included, the
-    /// job is cancelled for good, whatever attempts are left, with that exception as its error; if it returns, the job is
-    /// completed. An attempt that ended before the request arrived keeps its outcome, except that a retry or a snooze
-    /// becomes a cancel. A worker that ignores its token runs on until it finishes or is rescued.
+    /// through a notification, or by polling without notifications (FR-DB-05). If the worker then throws, the cancelled
+    /// token's <see cref="OperationCanceledException"/> included, the job is cancelled for good, whatever attempts are
+    /// left, with that exception as its error; if it returns, the job is completed. An attempt that ended before the
+    /// request arrived keeps its outcome, except that a retry or a snooze becomes a cancel. A worker that ignores its
+    /// token runs on until it finishes or is rescued.
     /// </item>
     /// <item>A finalised job (completed, cancelled, discarded) is left as it is, without error.</item>
     /// </list>
     /// </summary>
+    /// <remarks>
+    /// By polling, a cancel reaches the client running the job within its <see cref="KopiClientOptions.FetchPollInterval"/>
+    /// plus the time of its polling reads before and after it. That takes longer if the database is slow, a read fails,
+    /// the client hasn't started the job yet or, on SQL Server, another transaction has the job's row locked.
+    /// </remarks>
     /// <param name="id">The job's ID.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>The job as it is after the call: running is still <see cref="JobState.Running"/>.</returns>

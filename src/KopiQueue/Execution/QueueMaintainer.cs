@@ -38,7 +38,8 @@ internal sealed class QueueMaintainerOptions
 /// <para>
 /// A cancel arrives as <c>{"action": "cancel", "job_id": 7, "queue": "email"}</c> and cancels that job's token if it runs
 /// here. Without notifications, the same reads also ask which of this client's running jobs carry
-/// <c>metadata.cancel_attempted_at</c>, so a cancel reaches its job within the poll interval (FR-DB-05).
+/// <c>metadata.cancel_attempted_at</c>, so a cancel reaches its job within the poll interval plus the time of the reads
+/// before and after it (FR-DB-05).
 /// </para>
 /// </remarks>
 internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposable
