@@ -8,6 +8,8 @@
 -- Metadata is merged at the top level, as jsonb || does: the new keys, then the old keys the update does not replace.
 -- OPENJSON's key column has a binary collation, so keys compare case-sensitively, as in PostgreSQL.
 -- Returns the changed rows (OUTPUT), then the given jobs that exist but did not change; the driver sorts them by id.
+-- FORCESEEK matters most on a small table, where a scan is cheaper: its locks would make fetches skip other jobs
+-- (READPAST), and it would wait for jobs that other transactions hold.
 -- Usually every job changes, and then the second query does not run: it would read each job again (plan task 5.9).
 SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
 
@@ -50,7 +52,7 @@ OUTPUT
     inserted.id, inserted.kind, inserted.queue, inserted.state, inserted.priority, inserted.args, inserted.metadata,
     inserted.tags, inserted.attempt, inserted.max_attempts, inserted.attempted_at, inserted.attempted_by,
     inserted.errors, inserted.created_at, inserted.scheduled_at, inserted.finalized_at
-FROM {{schema}}{{prefix}}job AS j
+FROM {{schema}}{{prefix}}job AS j WITH (FORCESEEK ({{prefix}}job_pk (id)))
 JOIN OPENJSON(@batch) WITH (
     id           bigint        '$.i',
     attempt      smallint      '$.at',

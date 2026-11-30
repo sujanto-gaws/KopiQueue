@@ -86,7 +86,7 @@ SET state = CASE WHEN c.id IS NULL THEN 'available' ELSE 'discarded' END,
             FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)))
     END
 OUTPUT inserted.id, inserted.queue, inserted.state, inserted.scheduled_at, CAST(1 AS bit)
-FROM {{schema}}{{prefix}}job AS j
+FROM {{schema}}{{prefix}}job AS j WITH (FORCESEEK ({{prefix}}job_pk (id)))
 JOIN @due AS d ON d.id = j.id
 LEFT JOIN @conflicting AS c ON c.id = d.id
 WHERE c.id IS NULL OR d.keeps_discarded = 0;

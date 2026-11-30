@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using KopiQueue.Drivers;
 using KopiQueue.Migrations;
@@ -58,6 +59,92 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
             .ToList();
         Assert.True(scans.Count == 0, "Statements that scan the job table:\n" + string.Join("\n", scans));
         Assert.Equal(0L, await LockPromotionsAsync(schema));
+    }
+
+    [Fact]
+    public async Task Statements_that_lock_jobs_seek_on_a_small_table_too()
+    {
+        // On a table of a few jobs, a scan is cheaper than a seek, so only a hint prevents it. Its locks on other jobs make
+        // fetches skip them (READPAST) although they are available.
+        db.SkipIfUnavailable();
+        await db.ExecuteAsync(
+            "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, QUERY_CAPTURE_MODE = ALL)");
+        var (schema, executor, _) = await CreateAsync();
+        await executor.JobInsertManyAsync([Job(JobState.Available), Job(JobState.Available), Job(JobState.Available), Job(JobState.Scheduled)], Ct);
+
+        await executor.JobScheduleAsync(new JobScheduleParams { Max = 10 }, Ct);
+        var saved = Assert.Single(await FetchAsync(executor));
+        await executor.JobSetStateIfRunningManyAsync([Completed(saved)], Ct);
+        Assert.Single(await FetchAsync(executor));
+        var stuck = await executor.JobListStuckAsync(new JobListStuckParams { StuckAfter = TimeSpan.FromTicks(10), Max = 10 }, Ct);
+        await executor.JobRescueManyAsync(
+            [.. stuck.Jobs.Select(j => new JobRescueParams
+            {
+                Id = j.Id, AttemptedAt = j.AttemptedAt!.Value, State = JobState.Retryable, ScheduledAt = Past,
+                Error = new AttemptError { At = stuck.Now, Attempt = j.Attempt, Error = "stuck" },
+            })], Ct);
+        await executor.JobStartAsync(new JobStartParams { Id = saved.Id, ClientId = "c" }, Ct);
+        await executor.JobCancelAsync(saved.Id, Ct);
+        await executor.JobRetryAsync(saved.Id, Ct);
+        await executor.JobDeleteAsync(saved.Id, Ct);
+        await executor.JobDeleteFinalizedAsync(new JobDeleteFinalizedParams { CompletedRetention = TimeSpan.FromDays(1), Max = 10 }, Ct);
+        await executor.JobDeleteManyAsync(new JobDeleteManyQuery { Filter = new JobDeleteManyParams { Queues = ["none"] }, Max = 10 }, Ct);
+
+        var locking = (await PlansAsync(schema))
+            .Where(p => Regex.IsMatch(p.Text, @"\b(UPDATE|DELETE|UPDLOCK)\b") && JobTableAccess(p.Plan, schema).Any())
+            .ToList();
+        Assert.True(locking.Count >= 10, $"Query Store recorded only {locking.Count} plans of statements that lock jobs.");
+        var scans = locking
+            .SelectMany(p => JobTableAccess(p.Plan, schema).Where(op => !op.EndsWith("Seek", StringComparison.Ordinal)).Select(op => $"{op}: {Shorten(p.Text)}"))
+            .Distinct()
+            .ToList();
+        Assert.True(scans.Count == 0, "Statements that lock jobs and scan a small job table:\n" + string.Join("\n", scans));
+    }
+
+    [Theory]
+    [InlineData("save")]
+    [InlineData("rescue")]
+    [InlineData("schedule")]
+    public async Task Updating_a_job_on_a_small_table_does_not_wait_for_a_job_another_transaction_inserted(string update)
+    {
+        db.SkipIfUnavailable();
+        var (_, executor, driver) = await CreateAsync();
+        await executor.JobInsertManyAsync([Job(update == "schedule" ? JobState.Scheduled : JobState.Available)], Ct);
+        var running = update == "schedule" ? null : Assert.Single(await FetchAsync(executor));
+        await using var connection = await db.OpenConnectionAsync(Ct);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(Ct);
+        await ((IKopiDriver)driver).GetExecutor(transaction).JobInsertManyAsync([Job(JobState.Available)], Ct);
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(10));
+        var changed = update switch
+        {
+            "save" => (await executor.JobSetStateIfRunningManyAsync([Completed(running!)], limit.Token)).Count,
+            "rescue" => (await executor.JobRescueManyAsync(
+                [new JobRescueParams
+                {
+                    Id = running!.Id, AttemptedAt = running.AttemptedAt!.Value, State = JobState.Retryable, ScheduledAt = Past,
+                    Error = new AttemptError { At = Past, Attempt = 1, Error = "stuck" },
+                }], limit.Token)).Count,
+            _ => (await executor.JobScheduleAsync(new JobScheduleParams { Max = 10 }, limit.Token)).Count,
+        };
+
+        Assert.Equal(1, changed);
+        await transaction.RollbackAsync(Ct);
+    }
+
+    private static Task<IReadOnlyList<JobRow>> FetchAsync(IKopiExecutor executor) =>
+        executor.JobGetAvailableAsync(new JobGetAvailableParams { Queue = "default", Max = 1, ClientId = "c" }, Ct);
+
+    private static JobSetStateParams Completed(JobRow job) =>
+        new() { Id = job.Id, State = JobState.Completed, FinalizedAt = DateTimeOffset.UtcNow };
+
+    private async Task<(string Schema, IKopiExecutor Executor, SqlServerDriver Driver)> CreateAsync()
+    {
+        var schema = await db.CreateSchemaAsync();
+        var driver = new SqlServerDriver(db.ConnectionString, new SqlServerDriverOptions { Schema = schema });
+        await driver.CreateMigrator().MigrateAsync(MigrationDirection.Up, cancellationToken: Ct);
+        return (schema, driver.Executor(), driver);
     }
 
     /// <summary>Runs each statement that touches the job table, with as many rows as one statement may touch.</summary>
