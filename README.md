@@ -3,7 +3,7 @@
 A transactional background job queue for .NET, backed by **PostgreSQL** or **SQL Server**.
 It follows the design of [River](https://github.com/riverqueue/river), and on PostgreSQL it is schema-compatible with River.
 
-> **Status: beta.** The latest release is [`0.5.0-beta.1`](https://github.com/sujanto-gaws/KopiQueue/releases/tag/v0.5.0-beta.1), for PostgreSQL and SQL Server. `main` has the work for 0.6, which includes breaking changes. See the [CHANGELOG](CHANGELOG.md) and the [plan](docs/03-plan.md) §10.
+> **Status: beta.** The latest release is [`0.6.0-beta.1`](https://github.com/sujanto-gaws/KopiQueue/releases/tag/v0.6.0-beta.1), for PostgreSQL and SQL Server. Its public API is frozen, except for the experimental driver API. See the [changelog](https://github.com/sujanto-gaws/KopiQueue/blob/main/CHANGELOG.md), which lists the breaking changes since 0.5, and the [plan](https://github.com/sujanto-gaws/KopiQueue/blob/main/docs/03-plan.md) §10.
 
 ## Why
 
