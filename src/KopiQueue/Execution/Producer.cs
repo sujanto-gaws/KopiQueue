@@ -70,7 +70,13 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
     private readonly ConcurrentDictionary<long, RunningJob> _running = new();
     private readonly CancellationTokenSource _hardStop = new();
     private readonly Lock _lock = new();
+
+    // A fetch marks jobs running in the database before they are in _running, so a cancel can come in between. This lock
+    // makes looking a job up and remembering its cancel one step, and so is adding it and looking for its cancel.
+    private readonly Lock _cancelLock = new();
+    private readonly HashSet<long> _earlyCancels = [];
     private readonly int _fetchMax;
+    private bool _fetching; // under _cancelLock: from before a fetch is sent until its jobs have started
     private CancellationTokenSource? _stopFetching;
     private Task? _loop;
     private IDisposable[] _subscriptions = [];
@@ -131,14 +137,24 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
 
     /// <summary>
     /// Cancels the token of running job <paramref name="jobId"/> only, for an external cancel (design §5.8). How the job
-    /// ends is then up to its worker and the executor.
+    /// ends is then up to its worker and the executor. If the job is not running here but a fetch is in progress, which
+    /// may have taken it, the cancel applies if that fetch starts it.
     /// </summary>
-    /// <returns><c>false</c> if the job is not running here (any more).</returns>
+    /// <returns><c>false</c> if the job is not running here yet, or any more.</returns>
     public bool CancelJob(long jobId)
     {
-        if (!_running.TryGetValue(jobId, out var running))
+        RunningJob? running;
+        lock (_cancelLock)
         {
-            return false;
+            if (!_running.TryGetValue(jobId, out running))
+            {
+                if (_fetching)
+                {
+                    _earlyCancels.Add(jobId);
+                }
+
+                return false;
+            }
         }
 
         try
@@ -403,19 +419,7 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
                 lastFetch = _time.GetUtcNow();
                 _wake.Clear(); // this fetch covers every wake-up so far
 
-                _fetch = _fetch with { StartedAt = _time.GetTimestamp() };
-
-                // Not the stop token: cancelling a fetch mid-statement could leave jobs marked running that never start.
-                var jobs = await _driver.GetExecutor()
-                    .JobGetAvailableAsync(new JobGetAvailableParams { Queue = Queue, Max = limit, ClientId = _options.ClientId }, _hardStop.Token)
-                    .ConfigureAwait(false);
-                _fetch = FetchState.Succeeded;
-                foreach (var job in jobs)
-                {
-                    Start(job);
-                }
-
-                if (jobs.Count >= limit)
+                if (await FetchAsync(limit).ConfigureAwait(false) >= limit)
                 {
                     // A full batch: more is likely waiting. Fetch again after the cooldown, or when a slot frees up.
                     Wake();
@@ -436,6 +440,41 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
         }
     }
 
+    /// <summary>Fetches up to <paramref name="limit"/> jobs and starts them.</summary>
+    /// <returns>How many jobs the fetch took.</returns>
+    private async Task<int> FetchAsync(int limit)
+    {
+        lock (_cancelLock)
+        {
+            _fetching = true;
+        }
+
+        try
+        {
+            _fetch = _fetch with { StartedAt = _time.GetTimestamp() };
+
+            // Not the stop token: cancelling a fetch mid-statement could leave jobs marked running that never start.
+            var jobs = await _driver.GetExecutor()
+                .JobGetAvailableAsync(new JobGetAvailableParams { Queue = Queue, Max = limit, ClientId = _options.ClientId }, _hardStop.Token)
+                .ConfigureAwait(false);
+            _fetch = FetchState.Succeeded;
+            foreach (var job in jobs)
+            {
+                Start(job);
+            }
+
+            return jobs.Count;
+        }
+        finally
+        {
+            lock (_cancelLock)
+            {
+                _fetching = false;
+                _earlyCancels.Clear(); // for jobs this fetch did not take, so not for a later attempt
+            }
+        }
+    }
+
     private void Start(JobRow job)
     {
         var running = new RunningJob(new CancellationTokenSource());
@@ -443,12 +482,25 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
         // Created unstarted and registered first, so a stop that looks at the running set always sees the real task.
         var run = new Task<Task>(() => RunJobAsync(job, running));
         running.Task = run.Unwrap();
-        if (!_running.TryAdd(job.Id, running))
+        bool added;
+        bool cancelled;
+        lock (_cancelLock)
+        {
+            added = _running.TryAdd(job.Id, running);
+            cancelled = _earlyCancels.Remove(job.Id);
+        }
+
+        if (!added)
         {
             // The database hands a job to one fetch at a time; seeing it twice means it was rescued while still running here.
             LogDuplicate(job.Id, Queue);
             running.Cancellation.Dispose();
             return;
+        }
+
+        if (cancelled)
+        {
+            CancelJob(job.Id); // before it starts, so the worker's token is cancelled from the beginning
         }
 
         run.Start(TaskScheduler.Default);

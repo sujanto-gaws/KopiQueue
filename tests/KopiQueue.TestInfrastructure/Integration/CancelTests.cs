@@ -171,6 +171,49 @@ public abstract class CancelTests<TFixture>(TFixture db)
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_cancel_that_arrives_before_the_client_gets_the_fetched_job_still_cancels_its_token(bool bySameClient)
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        Assert.SkipUnless(bySameClient || db.HasNotifications, "The driver has no notifications: the poll finds the cancel.");
+        var driver = schema.Driver;
+        var held = new HeldFetchDriver(driver);
+        var worker = new CancelWorker();
+
+        // The poll is too rare to find the cancel before the test fails. The insert wakes the producer.
+        var working = await StartedAsync(held.Driver, worker, bySameClient ? NotificationMode.PollOnly : NotificationMode.Auto, TimeSpan.FromMinutes(1));
+        try
+        {
+            if (!bySameClient)
+            {
+                await WaitUntilAsync(() => working.GetHealth().Notifier is { IsConnected: true });
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(1), Ct); // past the first fetch, and the read after the notifier connects
+            var admin = bySameClient ? working : new KopiClient(driver);
+            var job = (await admin.InsertAsync(new CancelArgs("wait"), new InsertOptions { Queue = Queue }, Ct)).Job;
+            var taken = Assert.Single(await held.Taken.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+            Assert.Equal((job.Id, JobState.Running), (taken.Id, taken.State));
+
+            var marked = await admin.JobCancelAsync(job.Id, Ct);
+            Assert.Equal(JobState.Running, marked.State);
+            await Task.Delay(TimeSpan.FromSeconds(1), Ct); // the notification arrives while the fetch is held
+            held.Release();
+            await worker.Started(job.Id).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+            var done = await WaitForStateAsync(driver, job.Id, JobState.Cancelled);
+            Assert.True(worker.TokenCancelled(job.Id));
+            Assert.Equal(1, done.Attempt);
+        }
+        finally
+        {
+            held.Release();
+            await working.StopAsync(new CancellationToken(canceled: true)); // a hard stop: a missed cancel leaves the worker waiting
+        }
+    }
+
     [Fact]
     public async Task Cancelling_jobs_that_have_not_started_finished_or_do_not_exist()
     {

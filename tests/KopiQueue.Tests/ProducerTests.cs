@@ -346,6 +346,110 @@ public sealed class ProducerTests
     }
 
     [Fact]
+    public async Task A_cancel_during_a_fetch_cancels_only_that_job_before_it_starts()
+    {
+        var (driver, time) = (new FakeDriver(), new FakeTimeProvider());
+        driver.Add("q", 2);
+        driver.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelledAtStart = new ConcurrentDictionary<long, bool>();
+        await using var producer = new Producer(
+            driver,
+            new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 10 },
+            (job, _, cancel) =>
+            {
+                cancelledAtStart[job.Id] = cancel.IsCancellationRequested;
+                return Task.CompletedTask;
+            },
+            timeProvider: time);
+        await producer.StartAsync(Ct);
+        await AdvanceUntil(time, () => producer.GetHealth().FetchingFor is not null);
+
+        Assert.False(producer.CancelJob(1)); // not running here yet
+        Assert.False(producer.CancelJob(1));
+        driver.Hold.SetResult();
+        await AdvanceUntil(time, () => cancelledAtStart.Count == 2);
+
+        Assert.True(cancelledAtStart[1]);
+        Assert.False(cancelledAtStart[2]);
+    }
+
+    [Fact]
+    public async Task Cancels_that_race_with_the_start_of_their_jobs_are_not_missed()
+    {
+        const int Jobs = 500;
+        for (var round = 0; round < 5; round++)
+        {
+            var (driver, time) = (new FakeDriver(), new FakeTimeProvider());
+            driver.Add("q", Jobs);
+            driver.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelled = new ConcurrentBag<long>();
+            await using var producer = new Producer(
+                driver,
+                new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = Jobs },
+                async (job, hardStop, cancel) =>
+                {
+                    using var either = CancellationTokenSource.CreateLinkedTokenSource(hardStop, cancel);
+                    await Task.Delay(Timeout.Infinite, either.Token).ContinueWith(_ => { }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+                    if (cancel.IsCancellationRequested)
+                    {
+                        cancelled.Add(job.Id);
+                    }
+                },
+                timeProvider: time);
+            await producer.StartAsync(Ct);
+            await AdvanceUntil(time, () => producer.GetHealth().FetchingFor is not null);
+
+            driver.Hold.SetResult();
+            await Task.Run(
+                () =>
+                {
+                    for (var id = Jobs; id >= 1; id--) // the other way round, so the two meet
+                    {
+                        producer.CancelJob(id);
+                    }
+                },
+                Ct);
+
+            await AdvanceUntil(time, () => cancelled.Count == Jobs);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_cancel_is_forgotten_if_the_fetch_did_not_take_its_job(bool fetchFails)
+    {
+        var (driver, time) = (new FakeDriver(), new FakeTimeProvider());
+        driver.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        driver.FailNext = fetchFails ? 1 : 0;
+        var cancelledAtStart = new ConcurrentDictionary<long, bool>();
+        await using var producer = new Producer(
+            driver,
+            new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 10 },
+            (job, _, cancel) =>
+            {
+                cancelledAtStart[job.Id] = cancel.IsCancellationRequested;
+                return Task.CompletedTask;
+            },
+            timeProvider: time);
+        await producer.StartAsync(Ct);
+        await AdvanceUntil(time, () => producer.GetHealth().FetchingFor is not null);
+
+        Assert.False(producer.CancelJob(1)); // during the fetch
+        var hold = driver.Hold;
+        driver.Hold = null;
+        hold.SetResult();
+        await AdvanceUntil(time, () => driver.Fetches.Count == 1 && producer.GetHealth().FetchingFor is null);
+        await Settle(time, TimeSpan.FromMilliseconds(50)); // the fetch has ended, and the next is at least the cooldown away
+        Assert.False(producer.CancelJob(2)); // between fetches
+        driver.Add("q", 2);
+        await AdvanceUntil(time, () => cancelledAtStart.Count == 2);
+
+        Assert.False(cancelledAtStart[1]);
+        Assert.False(cancelledAtStart[2]);
+    }
+
+    [Fact]
     public async Task Starting_twice_is_rejected()
     {
         await using var producer = Create(new FakeDriver(), new FakeTimeProvider(), options => options);
