@@ -1,0 +1,138 @@
+## Job states
+
+| State | Meaning |
+|---|---|
+| `Available` | Ready to run |
+| `Scheduled` | Waiting for its time, including after a snooze |
+| `Running` | A client has taken it |
+| `Retryable` | An attempt failed, and it's waiting to be retried |
+| `Completed` | Finished successfully |
+| `Cancelled` | Stopped for good |
+| `Discarded` | Won't be retried, usually because its last attempt failed |
+| `Pending` | On hold. KopiQueue doesn't put jobs in this state itself |
+
+`Completed`, `Cancelled` and `Discarded` jobs are finished. The leader deletes them after a while: by default, after 24 hours, 24 hours and 7 days. You can [change these times](Queues-and-Configuration#settings).
+
+## Retries
+
+When a worker throws, its job is retried until it runs out of attempts (25 by default). With the default policy, the wait is about *n*⁴ seconds, where *n* is the number of errors so far. It varies by up to 10% either way, and is never more than 24 hours.
+
+| Error | Wait before retrying, about |
+|---|---|
+| 1st | 1 second |
+| 2nd | 16 seconds |
+| 3rd | 81 seconds |
+| 5th | 10 minutes |
+| 10th | 2.8 hours |
+
+A job that keeps failing is retried for about three weeks, and then discarded. Snoozes don't count as errors.
+
+### Change the wait for one worker
+
+```csharp
+public sealed class PaymentWorker : Worker<PaymentArgs>
+{
+    public override TimeSpan? NextRetry(Job<PaymentArgs> job) => TimeSpan.FromMinutes(job.Attempt);
+
+    public override Task WorkAsync(Job<PaymentArgs> job, CancellationToken cancellationToken) => Task.CompletedTask;
+}
+```
+
+Return `null` to use the client's policy.
+
+### Change the wait for every worker
+
+Write a retry policy, and register it with `UseRetryPolicy`:
+
+```csharp
+public sealed class FixedRetryPolicy : IRetryPolicy
+{
+    public DateTimeOffset NextRetry(JobRow job, DateTimeOffset now) => now + TimeSpan.FromMinutes(5);
+}
+```
+
+If the policy throws or returns a time in the past, KopiQueue uses the default policy instead.
+
+## Stop or delay a job from its worker
+
+```csharp
+throw JobControl.Cancel("The customer was deleted");
+```
+
+`Cancel` stops the job for good, even if it has attempts left, and adds the reason to the job's errors.
+
+```csharp
+throw JobControl.Snooze(TimeSpan.FromMinutes(5));
+```
+
+`Snooze` runs the job again after the delay. It doesn't use up an attempt or record an error. The `snoozes` value in the job's metadata counts its snoozes.
+
+Both also work from helper methods, and when another exception wraps them. A `catch (Exception)` in your worker will catch them too, so rethrow them there.
+
+## Timeouts
+
+An attempt can run for 1 minute by default. When it times out, its cancellation token is cancelled, and the attempt fails.
+
+- **For every job:** change `JobTimeout`.
+- **For one kind of job:** override `Timeout` in its worker.
+- **For no limit:** use `System.Threading.Timeout.InfiniteTimeSpan`. These jobs are never rescued for running too long. If their process crashes, they stay `Running`.
+
+## Stuck jobs
+
+If a process crashes, its jobs stay `Running`. The leader rescues jobs that have been running for too long. It retries them, or discards them if they have no attempts left.
+
+- **By default, this happens after `JobTimeout` plus 1 hour.** `RescueStuckJobsAfter` changes that, and must be longer than `JobTimeout`.
+- **Workers with a longer timeout** always get at least that long.
+- **A rescued job's first attempt might still be running.** That's one reason to [make workers idempotent](Jobs-and-Workers#make-workers-idempotent).
+
+## Cancel a job from outside
+
+```csharp
+await client.JobCancelAsync(jobId);
+```
+
+| When you cancel it | What happens |
+|---|---|
+| It hasn't started | It's cancelled straight away and never runs |
+| It's running | Its worker's cancellation token is cancelled, on whichever client is running it |
+| It's finished | Nothing changes |
+
+For a running job, the result depends on what its worker does next:
+
+- **If it throws**, the job is cancelled for good, even if it has attempts left.
+- **If it returns**, the job is completed.
+- **If it ignores the token**, it keeps running until it finishes or is rescued.
+
+If the attempt ends before the request reaches it, the job keeps that result. The exception is a job that was about to be retried or snoozed, which is cancelled instead.
+
+On PostgreSQL, the client running the job gets a notification. Without notifications, including always on SQL Server, the request arrives within `FetchPollInterval` plus the time of the polling reads before and after it. It can take longer if:
+
+- the database is slow or a read fails
+- the client hasn't started the job yet
+- on SQL Server, another transaction has the job's row locked
+
+## Handle errors in one place
+
+An error handler is called once for each failed attempt, and can cancel the job instead of letting it be retried:
+
+```csharp
+public sealed class PermanentFailureHandler(ILogger<PermanentFailureHandler> logger) : IJobErrorHandler
+{
+    public ValueTask<JobErrorResult?> HandleErrorAsync(JobErrorContext context, CancellationToken cancellationToken)
+    {
+        logger.LogWarning(context.Exception, "Job {JobId} failed", context.Job.Id);
+        return ValueTask.FromResult(context.Exception is ArgumentException ? new JobErrorResult { Cancel = true } : null);
+    }
+}
+```
+
+Register it with `kq.UseErrorHandler<PermanentFailureHandler>()`.
+
+- **It must be thread-safe**, because every job shares it. Keep it quick, because the job keeps its worker slot until the handler returns.
+- **Return `null` to keep the usual result.** That's also what happens if the handler throws.
+- **`context.Source` says where the error came from:** the worker, a timeout, or setup (for example, when a kind has no worker).
+- **It isn't called** for snoozes, cancels or attempts interrupted by a shutdown.
+
+## What's stored
+
+Each error is saved with the job: its time, attempt number and message, and sometimes a shortened stack trace. KopiQueue doesn't remove sensitive details from them, so **keep secrets out of exception messages**. Anyone who can read the job table can read its errors.
