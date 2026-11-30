@@ -312,7 +312,7 @@ They are **initial targets to be validated in milestone M6**.
 |----|-------------|
 | NFR-API-01 | Nullable reference types enabled. Public API tracked with `PublicApiAnalyzers`. No breaking changes within a major version |
 | NFR-API-02 | All async APIs take a `CancellationToken` and return `Task` or `ValueTask`. No sync-over-async |
-| NFR-API-03 | XML docs on 100% of the public API. A docs site with quick-start, guides and API reference |
+| NFR-API-03 | XML docs on 100% of the public API. A user guide in the GitHub wiki, with quick-start, guides and API reference. For 0.6, the API reference can list the main types and leave the members to the XML docs. Before 1.0, a generated reference covers every member (decided 2026-11-30 by the owner) |
 | NFR-API-04 | A minimal "hello world" (define a job, register it, enqueue, run) in under 30 lines |
 
 ### 7.5 Security — `NFR-SEC`

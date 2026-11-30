@@ -26,7 +26,7 @@ It follows the design of [River](https://github.com/riverqueue/river), and on Po
 
 ## Documentation
 
-- **Using KopiQueue:** the [user guide](docs/wiki/Home.md), which describes 0.6. It's written for the GitHub wiki, so its links to other pages don't work here. The pages are in [docs/wiki](docs/wiki).
+- **Using KopiQueue:** the [user guide](https://github.com/sujanto-gaws/KopiQueue/wiki), which describes 0.6. To change it, see [docs/README.md](docs/README.md#the-user-guide).
 - **Building KopiQueue:** [Requirements](docs/01-requirements.md) · [Design](docs/02-design.md) · [Plan](docs/03-plan.md)
 
 ## Building and testing
