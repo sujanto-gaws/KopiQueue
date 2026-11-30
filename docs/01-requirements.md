@@ -128,8 +128,8 @@ Priority: **P0** = required for 1.0 MVP · **P1** = required for 1.0 GA · **P2*
 |----|-------------|-----|
 | FR-QUE-01 | Configure any number of named queues, each with its own `MaxWorkers` concurrency | P0 |
 | FR-QUE-02 | Queues are tracked in a `queue` table: created when first used, with `paused_at` and `metadata` | P0 |
-| FR-QUE-03 | Pause and resume a queue, either everywhere (all clients) or locally. A paused queue fetches no new jobs, and running jobs finish | P0 |
-| FR-QUE-04 | Pause/resume MUST reach other clients within one poll interval, or sooner when notifications are available | P0 |
+| FR-QUE-03 | Pause and resume a queue, either everywhere (all clients) or locally. Once a client has applied a pause, it starts no new fetches for that queue. A fetch already in progress may still take jobs, including jobs inserted after the pause, and they run. Running jobs finish | P0 |
+| FR-QUE-04 | Pause/resume MUST reach other clients within one poll interval plus the time of their polling reads before and after it, or sooner when notifications are available | P0 |
 | FR-QUE-05 | Add or remove queues on a running client | P2 |
 | FR-QUE-06 | Per-queue fetch settings: poll interval and fetch cooldown | P1 |
 
@@ -258,7 +258,7 @@ Priority: **P0** = required for 1.0 MVP · **P1** = required for 1.0 GA · **P2*
 | FR-DB-02 | **SQL Server driver** (`KopiQueue.SqlServer`, on `Microsoft.Data.SqlClient`) implements every P0 and P1 FR, except where this table says otherwise | P0 |
 | FR-DB-03 | Both drivers expose the **same public API and semantics**: job states, retry, uniqueness, leadership, maintenance. Application code changes only its driver registration (`UseNpgsql()` / `UseSqlServer()`) | P0 |
 | FR-DB-04 | SQL Server has no LISTEN/NOTIFY equivalent that works on every target. The SQL Server driver therefore runs **poll-only across processes**, with an **in-process wake-up** after inserts made by the client itself. The poll interval is configurable down to 100 ms | P0 |
-| FR-DB-05 | Cross-process control messages on SQL Server (external cancel, pause/resume) are delivered by polling. They MUST take effect within one poll interval | P0 |
+| FR-DB-05 | Cross-process control messages on SQL Server (external cancel, pause/resume) are delivered by polling. External cancels MUST take effect within one poll interval. Pause/resume MUST reach other clients within FR-QUE-04's limit | P0 |
 | FR-DB-06 | Every driver passes one shared **driver conformance test suite**. A feature is done only when it passes on both drivers | P0 |
 | FR-DB-07 | An optional Service Broker based notifier for SQL Server, for lower cross-process latency | P2 |
 | FR-DB-08 | River schema compatibility (NFR-COMP-05) applies to the PostgreSQL driver only. The SQL Server schema is KQ's own and is versioned independently | P0 |

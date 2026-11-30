@@ -9,8 +9,9 @@ namespace KopiQueue.Execution;
 internal sealed class QueueMaintainerOptions
 {
     /// <summary>
-    /// How often the pause state is read from the database while no notifications arrive (poll-only mode, SQL Server, or
-    /// the notifier is down): a pause reaches this client within it (FR-QUE-04, FR-DB-05). Default: 1 s.
+    /// How long to wait after each round of reads before the pause state is read again, while no notifications arrive
+    /// (poll-only mode, SQL Server, or the notifier is down). A pause reaches this client within it plus the time of the
+    /// reads before and after it (FR-QUE-04, FR-DB-05). Default: 1 s.
     /// </summary>
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(1);
 

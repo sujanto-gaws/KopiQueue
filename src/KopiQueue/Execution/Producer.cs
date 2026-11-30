@@ -52,9 +52,9 @@ internal sealed class ProducerOptions
 /// function must not throw; if it does, the error is logged and the slot freed.
 /// </para>
 /// <para>
-/// A paused queue fetches nothing; running jobs carry on (FR-QUE-03). It is paused while either its pause everywhere (the
-/// database's <c>paused_at</c>, applied by the <see cref="QueueMaintainer"/>) or its local pause is set; clearing the
-/// last one fetches at once.
+/// A paused queue starts no new fetches; running jobs carry on, and a fetch in progress still starts the jobs it takes
+/// (FR-QUE-03). It is paused while either its pause everywhere (the database's <c>paused_at</c>, applied by the
+/// <see cref="QueueMaintainer"/>) or its local pause is set; clearing the last one fetches at once.
 /// </para>
 /// </remarks>
 internal sealed partial class Producer : IStartStopService, IAsyncDisposable

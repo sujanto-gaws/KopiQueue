@@ -238,12 +238,22 @@ public interface IKopiClient
     Task<IReadOnlyList<QueueRow>> QueueListAsync(QueueListParams? parameters = null, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Pauses a queue, or every queue for <c>"*"</c> (FR-QUE-03): clients fetch none of its jobs until it is resumed, and
-    /// jobs already running finish. Everywhere by default: the pause is stored, every client working the queue learns of
-    /// it at once through a notification, or within its poll interval without notifications (FR-QUE-04), and River
-    /// clients sharing the schema obey it too. With <see cref="QueuePauseOptions.LocalOnly"/>, only this client stops.
-    /// Pausing a paused queue changes nothing.
+    /// Pauses a queue, or every queue for <c>"*"</c> (FR-QUE-03): once a client has applied the pause, it starts no new
+    /// fetches for the queue until it is resumed, and jobs already running finish. Everywhere by default: the pause is
+    /// stored, every client working the queue learns of it at once through a notification, or by polling without
+    /// notifications (FR-QUE-04), and River clients sharing the schema obey it too. With
+    /// <see cref="QueuePauseOptions.LocalOnly"/>, only this client stops. Pausing a paused queue changes nothing.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is not a strict cutoff, even for a local pause. A fetch already in progress may still take up to one batch of
+    /// jobs on each client, including jobs inserted after this call returns, and they run.
+    /// </para>
+    /// <para>
+    /// By polling, a pause reaches another client within its <see cref="KopiClientOptions.FetchPollInterval"/> plus the
+    /// time of its polling reads before and after it. That takes longer if the database is slow or a read fails.
+    /// </para>
+    /// </remarks>
     /// <param name="name">The queue, or <c>"*"</c> for all.</param>
     /// <param name="options">Where the pause applies. <c>null</c>: everywhere.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
