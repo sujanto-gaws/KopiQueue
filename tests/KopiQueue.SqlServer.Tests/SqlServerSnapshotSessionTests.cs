@@ -132,8 +132,16 @@ public sealed class SqlServerSnapshotSessionTests(SqlServerFixture db) : IClassF
                 new JobSetStateParams { Id = running[1].Id, State = JobState.Discarded, FinalizedAt = DateTimeOffset.UtcNow },
             ], Ct)).Count);
 
-        await Task.Delay(20, Ct);
-        var stuck = await executor.JobListStuckAsync(new JobListStuckParams { StuckAfter = TimeSpan.FromMilliseconds(1), Max = 10 }, Ct);
+        // The server's clock can stay the same for tens of milliseconds (#158), so a short fixed delay isn't enough.
+        var limit = DateTime.UtcNow.AddSeconds(10);
+        JobListStuckResult stuck;
+        do
+        {
+            await Task.Delay(20, Ct);
+            stuck = await executor.JobListStuckAsync(new JobListStuckParams { StuckAfter = TimeSpan.FromMilliseconds(1), Max = 10 }, Ct);
+        }
+        while (stuck.Jobs.Count == 0 && DateTime.UtcNow < limit);
+
         var rescue = Assert.Single(stuck.Jobs);
         Assert.Single(await executor.JobRescueManyAsync(
             [

@@ -103,14 +103,17 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
         await executor.JobScheduleAsync(new JobScheduleParams { Max = 10 }, Ct);
         var saved = Assert.Single(await FetchAsync(executor));
         await executor.JobSetStateIfRunningManyAsync([Completed(saved)], Ct);
-        Assert.Single(await FetchAsync(executor));
-        var stuck = await executor.JobListStuckAsync(new JobListStuckParams { StuckAfter = TimeSpan.FromTicks(10), Max = 10 }, Ct);
-        await executor.JobRescueManyAsync(
-            [.. stuck.Jobs.Select(j => new JobRescueParams
+        var running = Assert.Single(await FetchAsync(executor));
+
+        // The server's clock can be the same for several statements (#158), so the job may not count as stuck yet. The
+        // rescue takes the fetched job instead of the list's: for an empty list, it wouldn't run its statement.
+        var now = (await executor.JobListStuckAsync(new JobListStuckParams { StuckAfter = TimeSpan.FromTicks(10), Max = 10 }, Ct)).Now;
+        Assert.Single(await executor.JobRescueManyAsync(
+            [new JobRescueParams
             {
-                Id = j.Id, AttemptedAt = j.AttemptedAt!.Value, State = JobState.Retryable, ScheduledAt = Past,
-                Error = new AttemptError { At = stuck.Now, Attempt = j.Attempt, Error = "stuck" },
-            })], Ct);
+                Id = running.Id, AttemptedAt = running.AttemptedAt!.Value, State = JobState.Retryable, ScheduledAt = Past,
+                Error = new AttemptError { At = now, Attempt = running.Attempt, Error = "stuck" },
+            }], Ct));
         await executor.JobStartAsync(new JobStartParams { Id = saved.Id, ClientId = "c" }, Ct);
         await executor.JobCancelAsync(saved.Id, Ct);
         await executor.JobRetryAsync(saved.Id, Ct);
@@ -204,6 +207,7 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
         await executor.JobCancelAsync(running[0].Id, Ct);
 
         var stuck = await executor.JobListStuckAsync(new JobListStuckParams { StuckAfter = TimeSpan.FromTicks(10), Max = Full }, Ct);
+        Assert.NotEmpty(stuck.Jobs);
         await executor.JobRescueManyAsync(
             [.. stuck.Jobs.Take(500).Select(j => new JobRescueParams
             {
