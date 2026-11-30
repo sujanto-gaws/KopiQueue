@@ -266,7 +266,7 @@ nuget.org's documentation does not say whether a trusted publishing policy cover
 
 **Release checklist**
 
-1. `main` is green. `CHANGELOG.md` is updated, and `PublicAPI.Unshipped.txt` entries move to `Shipped` for stable releases.
+1. `main` is green. `CHANGELOG.md` is updated, and `PublicAPI.Unshipped.txt` entries move to `Shipped` for stable releases. The API freeze (task 6.9) already moved the entries that existed then, so for 1.0.0 only later additions are left to move.
 2. Tag and push: `git tag v0.1.0-alpha.1 && git push origin v0.1.0-alpha.1`.
 3. If the environment has reviewers, approve the `publish` run.
 4. Check the packages on nuget.org. Validation and indexing take a few minutes.
@@ -378,4 +378,4 @@ nuget.org's documentation does not say whether a trusted publishing policy cover
    - Done 2026-11-30: 6.9 part 1, the API review ([#64](https://github.com/sujanto-gaws/KopiQueue/issues/64)). The owner approved its changes: bulk deletes without a filter must ask for all jobs, bulk inserts have separate overloads for the caller's transaction, migrating down needs a target, `QueueListAsync` returns a cursor, and some types were renamed or made smaller. Design §6.3 has the rules that keep the API compatible after the freeze.
      - FR-EXE-07: 1.0 provides the client to workers through dependency injection, in hosted apps. A test on both databases covers it.
      - FR-QUE-06 had no task. It's now task 7.9 ([#185](https://github.com/sujanto-gaws/KopiQueue/issues/185)), and only adds optional properties, so it can follow the freeze.
-     - Part 2 moves the API into the `PublicAPI.Shipped.txt` files. The driver API's entries keep their `[KQ0001]` marker, because it stays experimental until 2.0.
+   - Done 2026-11-30: 6.9 part 2, the API freeze ([#64](https://github.com/sujanto-gaws/KopiQueue/issues/64)). All 994 entries moved to the `PublicAPI.Shipped.txt` files. 275 of them are the experimental driver API and keep their `[KQ0001]` marker. `KopiQueue.Cli` is a tool and has no public API. `CONTRIBUTING.md` has the rules for changing the API. This completes 6.9, and M6's API freeze.

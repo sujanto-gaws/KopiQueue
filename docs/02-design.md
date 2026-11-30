@@ -1141,6 +1141,8 @@ public interface IKopiClient
 
 Neither rule covers the driver API, which is experimental until 2.0 (§8).
 
+The frozen API is listed in each package's `PublicAPI.Shipped.txt`, where driver API entries are marked `[KQ0001]`. `CONTRIBUTING.md` explains how to change these files. The build finds removals, but a `*REMOVED*` line in `PublicAPI.Unshipped.txt` hides one, even for a stable entry, so reviewers must check those lines.
+
 **`IKopiClient` never takes a transaction as an optional parameter.** Each call that can use the caller's transaction has an overload that requires one, and `null` throws `ArgumentNullException`. With an optional parameter, a transaction that was `null` by mistake would commit the jobs on their own.
 
 ```csharp
