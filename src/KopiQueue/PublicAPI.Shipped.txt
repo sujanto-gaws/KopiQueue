@@ -1,1 +1,880 @@
 #nullable enable
+KopiQueue.AttemptError
+KopiQueue.AttemptError.<Clone>$() -> KopiQueue.AttemptError!
+KopiQueue.AttemptError.At.get -> System.DateTimeOffset
+KopiQueue.AttemptError.At.init -> void
+KopiQueue.AttemptError.Attempt.get -> int
+KopiQueue.AttemptError.Attempt.init -> void
+KopiQueue.AttemptError.AttemptError() -> void
+KopiQueue.AttemptError.Equals(KopiQueue.AttemptError? other) -> bool
+KopiQueue.AttemptError.Error.get -> string!
+KopiQueue.AttemptError.Error.init -> void
+KopiQueue.AttemptError.Trace.get -> string?
+KopiQueue.AttemptError.Trace.init -> void
+KopiQueue.CompleterMode
+KopiQueue.CompleterMode.Async = 1 -> KopiQueue.CompleterMode
+KopiQueue.CompleterMode.Batch = 0 -> KopiQueue.CompleterMode
+KopiQueue.CompleterMode.Inline = 2 -> KopiQueue.CompleterMode
+KopiQueue.DefaultRetryPolicy
+KopiQueue.DefaultRetryPolicy.DefaultRetryPolicy() -> void
+KopiQueue.DefaultRetryPolicy.MaxDelay.get -> System.TimeSpan
+KopiQueue.DefaultRetryPolicy.MaxDelay.init -> void
+KopiQueue.DefaultRetryPolicy.NextRetry(KopiQueue.JobRow! job, System.DateTimeOffset now) -> System.DateTimeOffset
+KopiQueue.Drivers.DiagnosticIds
+KopiQueue.IJobArgs
+KopiQueue.IJobArgsWithInsertOptions
+KopiQueue.IJobArgsWithInsertOptions.GetInsertOptions() -> KopiQueue.InsertOptions?
+KopiQueue.IJobErrorHandler
+KopiQueue.IJobErrorHandler.HandleErrorAsync(KopiQueue.JobErrorContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<KopiQueue.JobErrorResult?>
+KopiQueue.IJobInsertMiddleware
+KopiQueue.IJobInsertMiddleware.InvokeAsync(KopiQueue.InsertContext! context, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>! next, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KopiQueue.IKopiClient
+KopiQueue.IKopiClient.InsertAsync<TArgs>(TArgs args, KopiQueue.InsertOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.InsertResult<TArgs>!>!
+KopiQueue.IKopiClient.InsertAsync<TArgs>(TArgs args, System.Data.Common.DbTransaction! transaction, KopiQueue.InsertOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.InsertResult<TArgs>!>!
+KopiQueue.IKopiClient.InsertManyAsync(System.Collections.Generic.IEnumerable<KopiQueue.InsertRequest!>! jobs, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.InsertResult!>!>!
+KopiQueue.IKopiClient.InsertManyAsync(System.Collections.Generic.IEnumerable<KopiQueue.InsertRequest!>! jobs, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.InsertResult!>!>!
+KopiQueue.IKopiClient.InsertManyFastAsync(System.Collections.Generic.IEnumerable<KopiQueue.InsertRequest!>! jobs, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+KopiQueue.IKopiClient.InsertManyFastAsync(System.Collections.Generic.IEnumerable<KopiQueue.InsertRequest!>! jobs, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+KopiQueue.IKopiClient.JobCancelAsync(long id, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow!>!
+KopiQueue.IKopiClient.JobCancelAsync(long id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow!>!
+KopiQueue.IKopiClient.JobDeleteAsync(long id, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow?>!
+KopiQueue.IKopiClient.JobDeleteAsync(long id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow?>!
+KopiQueue.IKopiClient.JobDeleteManyAsync(KopiQueue.JobDeleteManyParams! parameters, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!>!
+KopiQueue.IKopiClient.JobDeleteManyAsync(KopiQueue.JobDeleteManyParams! parameters, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!>!
+KopiQueue.IKopiClient.JobGetAsync(long id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow?>!
+KopiQueue.IKopiClient.JobListAsync(KopiQueue.JobListParams? parameters = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobListResult!>!
+KopiQueue.IKopiClient.JobRetryAsync(long id, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow!>!
+KopiQueue.IKopiClient.JobRetryAsync(long id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow!>!
+KopiQueue.IKopiClient.QueueGetAsync(string! name, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.QueueRow?>!
+KopiQueue.IKopiClient.QueueListAsync(KopiQueue.QueueListParams? parameters = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.QueueListResult!>!
+KopiQueue.IKopiClient.QueuePauseAsync(string! name, KopiQueue.QueuePauseOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KopiQueue.IKopiClient.QueuePauseAsync(string! name, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KopiQueue.IKopiClient.QueueResumeAsync(string! name, KopiQueue.QueuePauseOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KopiQueue.IKopiClient.QueueResumeAsync(string! name, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KopiQueue.IKopiClient.QueueUpdateAsync(string! name, System.Text.Json.Nodes.JsonObject! metadata, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.QueueRow!>!
+KopiQueue.IKopiClient.QueueUpdateAsync(string! name, System.Text.Json.Nodes.JsonObject! metadata, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.QueueRow!>!
+KopiQueue.IKopiClient.Subscribe(KopiQueue.KopiSubscriptionOptions! options) -> KopiQueue.KopiEventSubscription!
+KopiQueue.IKopiClient.Subscribe(params KopiQueue.KopiEventKind[]! kinds) -> KopiQueue.KopiEventSubscription!
+KopiQueue.IRetryPolicy
+KopiQueue.IRetryPolicy.NextRetry(KopiQueue.JobRow! job, System.DateTimeOffset now) -> System.DateTimeOffset
+KopiQueue.IWorker<TArgs>
+KopiQueue.IWorker<TArgs>.NextRetry(KopiQueue.Job<TArgs>! job) -> System.TimeSpan?
+KopiQueue.IWorker<TArgs>.Timeout(KopiQueue.Job<TArgs>! job) -> System.TimeSpan?
+KopiQueue.IWorker<TArgs>.WorkAsync(KopiQueue.Job<TArgs>! job, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KopiQueue.IWorkerMiddleware
+KopiQueue.IWorkerMiddleware.InvokeAsync(KopiQueue.JobContext! context, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>! next, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KopiQueue.InsertContext
+KopiQueue.InsertContext.IsFast.get -> bool
+KopiQueue.InsertContext.IsPeriodic.get -> bool
+KopiQueue.InsertContext.Jobs.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.InsertingJob!>!
+KopiQueue.InsertContext.Results.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.InsertResult!>?
+KopiQueue.InsertContext.Transaction.get -> System.Data.Common.DbTransaction?
+KopiQueue.InsertDefaults
+KopiQueue.InsertOptions
+KopiQueue.InsertOptions.InsertOptions() -> void
+KopiQueue.InsertOptions.MaxAttempts.get -> int?
+KopiQueue.InsertOptions.MaxAttempts.init -> void
+KopiQueue.InsertOptions.Metadata.get -> System.Text.Json.Nodes.JsonObject?
+KopiQueue.InsertOptions.Metadata.init -> void
+KopiQueue.InsertOptions.Priority.get -> int?
+KopiQueue.InsertOptions.Priority.init -> void
+KopiQueue.InsertOptions.Queue.get -> string?
+KopiQueue.InsertOptions.Queue.init -> void
+KopiQueue.InsertOptions.ScheduledAt.get -> System.DateTimeOffset?
+KopiQueue.InsertOptions.ScheduledAt.init -> void
+KopiQueue.InsertOptions.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>?
+KopiQueue.InsertOptions.Tags.init -> void
+KopiQueue.InsertOptions.Unique.get -> KopiQueue.UniqueOptions?
+KopiQueue.InsertOptions.Unique.init -> void
+KopiQueue.InsertRequest
+KopiQueue.InsertRequest.Args.get -> KopiQueue.IJobArgs!
+KopiQueue.InsertRequest.InsertRequest(KopiQueue.IJobArgs! args, KopiQueue.InsertOptions? options = null) -> void
+KopiQueue.InsertRequest.Options.get -> KopiQueue.InsertOptions?
+KopiQueue.InsertResult
+KopiQueue.InsertResult.Job.get -> KopiQueue.JobRow!
+KopiQueue.InsertResult.UniqueSkippedAsDuplicate.get -> bool
+KopiQueue.InsertResult<TArgs>
+KopiQueue.InsertResult<TArgs>.Args.get -> TArgs
+KopiQueue.InsertingJob
+KopiQueue.InsertingJob.Args.get -> KopiQueue.IJobArgs!
+KopiQueue.InsertingJob.Kind.get -> string!
+KopiQueue.InsertingJob.MaxAttempts.get -> int
+KopiQueue.InsertingJob.MaxAttempts.set -> void
+KopiQueue.InsertingJob.Metadata.get -> System.Text.Json.Nodes.JsonObject!
+KopiQueue.InsertingJob.Priority.get -> int
+KopiQueue.InsertingJob.Priority.set -> void
+KopiQueue.InsertingJob.Queue.get -> string!
+KopiQueue.InsertingJob.Queue.set -> void
+KopiQueue.InsertingJob.ScheduledAt.get -> System.DateTimeOffset?
+KopiQueue.InsertingJob.ScheduledAt.set -> void
+KopiQueue.InsertingJob.Tags.get -> System.Collections.Generic.IList<string!>!
+KopiQueue.InsertingJob.Unique.get -> KopiQueue.UniqueOptions?
+KopiQueue.InsertingJob.Unique.set -> void
+KopiQueue.Job<TArgs>
+KopiQueue.Job<TArgs>.Args.get -> TArgs
+KopiQueue.Job<TArgs>.Attempt.get -> int
+KopiQueue.Job<TArgs>.AttemptedAt.get -> System.DateTimeOffset?
+KopiQueue.Job<TArgs>.CreatedAt.get -> System.DateTimeOffset
+KopiQueue.Job<TArgs>.Errors.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.AttemptError!>!
+KopiQueue.Job<TArgs>.Id.get -> long
+KopiQueue.Job<TArgs>.Job(KopiQueue.JobRow! row, TArgs args) -> void
+KopiQueue.Job<TArgs>.Kind.get -> string!
+KopiQueue.Job<TArgs>.MaxAttempts.get -> int
+KopiQueue.Job<TArgs>.Metadata.get -> System.Text.Json.Nodes.JsonObject!
+KopiQueue.Job<TArgs>.Priority.get -> int
+KopiQueue.Job<TArgs>.Queue.get -> string!
+KopiQueue.Job<TArgs>.Row.get -> KopiQueue.JobRow!
+KopiQueue.Job<TArgs>.ScheduledAt.get -> System.DateTimeOffset
+KopiQueue.Job<TArgs>.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+KopiQueue.JobCancelException
+KopiQueue.JobCancelException.JobCancelException(string! reason) -> void
+KopiQueue.JobCancelException.JobCancelException(string! reason, System.Exception? innerException) -> void
+KopiQueue.JobCancelException.Reason.get -> string!
+KopiQueue.JobContext
+KopiQueue.JobContext.Args.get -> KopiQueue.IJobArgs!
+KopiQueue.JobContext.Job.get -> KopiQueue.JobRow!
+KopiQueue.JobContext.Services.get -> System.IServiceProvider!
+KopiQueue.JobContext.WorkerType.get -> System.Type!
+KopiQueue.JobControl
+KopiQueue.JobDeleteManyParams
+KopiQueue.JobDeleteManyParams.AllJobs.get -> bool
+KopiQueue.JobDeleteManyParams.AllJobs.init -> void
+KopiQueue.JobDeleteManyParams.JobDeleteManyParams() -> void
+KopiQueue.JobDeleteManyParams.Limit.get -> int
+KopiQueue.JobDeleteManyParams.Limit.init -> void
+KopiQueue.JobErrorContext
+KopiQueue.JobErrorContext.Exception.get -> System.Exception!
+KopiQueue.JobErrorContext.IsLastAttempt.get -> bool
+KopiQueue.JobErrorContext.Job.get -> KopiQueue.JobRow!
+KopiQueue.JobErrorContext.Source.get -> KopiQueue.JobErrorSource
+KopiQueue.JobErrorResult
+KopiQueue.JobErrorResult.Cancel.get -> bool
+KopiQueue.JobErrorResult.Cancel.init -> void
+KopiQueue.JobErrorResult.JobErrorResult() -> void
+KopiQueue.JobErrorSource
+KopiQueue.JobErrorSource.Setup = 2 -> KopiQueue.JobErrorSource
+KopiQueue.JobErrorSource.Timeout = 1 -> KopiQueue.JobErrorSource
+KopiQueue.JobErrorSource.Worker = 0 -> KopiQueue.JobErrorSource
+KopiQueue.JobFilter
+KopiQueue.JobFilter.Ids.get -> System.Collections.Generic.IReadOnlyList<long>?
+KopiQueue.JobFilter.Ids.init -> void
+KopiQueue.JobFilter.Kinds.get -> System.Collections.Generic.IReadOnlyList<string!>?
+KopiQueue.JobFilter.Kinds.init -> void
+KopiQueue.JobFilter.MetadataContains.get -> System.Text.Json.Nodes.JsonObject?
+KopiQueue.JobFilter.MetadataContains.init -> void
+KopiQueue.JobFilter.Priorities.get -> System.Collections.Generic.IReadOnlyList<int>?
+KopiQueue.JobFilter.Priorities.init -> void
+KopiQueue.JobFilter.Queues.get -> System.Collections.Generic.IReadOnlyList<string!>?
+KopiQueue.JobFilter.Queues.init -> void
+KopiQueue.JobFilter.States.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.JobState>?
+KopiQueue.JobFilter.States.init -> void
+KopiQueue.JobKindAttribute
+KopiQueue.JobKindAttribute.JobKindAttribute(string! kind) -> void
+KopiQueue.JobKindAttribute.Kind.get -> string!
+KopiQueue.JobKindRegistry
+KopiQueue.JobListOrderBy
+KopiQueue.JobListOrderBy.AttemptedAt = 3 -> KopiQueue.JobListOrderBy
+KopiQueue.JobListOrderBy.CreatedAt = 1 -> KopiQueue.JobListOrderBy
+KopiQueue.JobListOrderBy.FinalizedAt = 4 -> KopiQueue.JobListOrderBy
+KopiQueue.JobListOrderBy.Id = 0 -> KopiQueue.JobListOrderBy
+KopiQueue.JobListOrderBy.ScheduledAt = 2 -> KopiQueue.JobListOrderBy
+KopiQueue.JobListParams
+KopiQueue.JobListParams.After.get -> string?
+KopiQueue.JobListParams.After.init -> void
+KopiQueue.JobListParams.Descending.get -> bool
+KopiQueue.JobListParams.Descending.init -> void
+KopiQueue.JobListParams.JobListParams() -> void
+KopiQueue.JobListParams.Limit.get -> int
+KopiQueue.JobListParams.Limit.init -> void
+KopiQueue.JobListParams.OrderBy.get -> KopiQueue.JobListOrderBy
+KopiQueue.JobListParams.OrderBy.init -> void
+KopiQueue.JobListResult
+KopiQueue.JobListResult.JobListResult() -> void
+KopiQueue.JobListResult.Jobs.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!
+KopiQueue.JobListResult.Jobs.init -> void
+KopiQueue.JobListResult.NextCursor.get -> string?
+KopiQueue.JobListResult.NextCursor.init -> void
+KopiQueue.JobRow
+KopiQueue.JobRow.ArgsJson.get -> string!
+KopiQueue.JobRow.ArgsJson.init -> void
+KopiQueue.JobRow.Attempt.get -> int
+KopiQueue.JobRow.Attempt.init -> void
+KopiQueue.JobRow.AttemptedAt.get -> System.DateTimeOffset?
+KopiQueue.JobRow.AttemptedAt.init -> void
+KopiQueue.JobRow.AttemptedBy.get -> System.Collections.Generic.IReadOnlyList<string!>!
+KopiQueue.JobRow.AttemptedBy.init -> void
+KopiQueue.JobRow.CreatedAt.get -> System.DateTimeOffset
+KopiQueue.JobRow.CreatedAt.init -> void
+KopiQueue.JobRow.Errors.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.AttemptError!>!
+KopiQueue.JobRow.Errors.init -> void
+KopiQueue.JobRow.FinalizedAt.get -> System.DateTimeOffset?
+KopiQueue.JobRow.FinalizedAt.init -> void
+KopiQueue.JobRow.Id.get -> long
+KopiQueue.JobRow.Id.init -> void
+KopiQueue.JobRow.JobRow() -> void
+KopiQueue.JobRow.Kind.get -> string!
+KopiQueue.JobRow.Kind.init -> void
+KopiQueue.JobRow.MaxAttempts.get -> int
+KopiQueue.JobRow.MaxAttempts.init -> void
+KopiQueue.JobRow.MetadataJson.get -> string!
+KopiQueue.JobRow.MetadataJson.init -> void
+KopiQueue.JobRow.Priority.get -> int
+KopiQueue.JobRow.Priority.init -> void
+KopiQueue.JobRow.Queue.get -> string!
+KopiQueue.JobRow.Queue.init -> void
+KopiQueue.JobRow.ScheduledAt.get -> System.DateTimeOffset
+KopiQueue.JobRow.ScheduledAt.init -> void
+KopiQueue.JobRow.State.get -> KopiQueue.JobState
+KopiQueue.JobRow.State.init -> void
+KopiQueue.JobRow.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+KopiQueue.JobRow.Tags.init -> void
+KopiQueue.JobSnoozeException
+KopiQueue.JobSnoozeException.Delay.get -> System.TimeSpan
+KopiQueue.JobSnoozeException.JobSnoozeException(System.TimeSpan delay) -> void
+KopiQueue.JobState
+KopiQueue.JobState.Available = 0 -> KopiQueue.JobState
+KopiQueue.JobState.Cancelled = 1 -> KopiQueue.JobState
+KopiQueue.JobState.Completed = 2 -> KopiQueue.JobState
+KopiQueue.JobState.Discarded = 3 -> KopiQueue.JobState
+KopiQueue.JobState.Pending = 4 -> KopiQueue.JobState
+KopiQueue.JobState.Retryable = 5 -> KopiQueue.JobState
+KopiQueue.JobState.Running = 6 -> KopiQueue.JobState
+KopiQueue.JobState.Scheduled = 7 -> KopiQueue.JobState
+KopiQueue.JobStatistics
+KopiQueue.JobStatistics.CompleteDuration.get -> System.TimeSpan
+KopiQueue.JobStatistics.QueueWaitDuration.get -> System.TimeSpan
+KopiQueue.JobStatistics.RunDuration.get -> System.TimeSpan
+KopiQueue.KopiClient
+KopiQueue.KopiClient.ClientId.get -> string!
+KopiQueue.KopiClient.InsertAsync<TArgs>(TArgs args, KopiQueue.InsertOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.InsertResult<TArgs>!>!
+KopiQueue.KopiClient.InsertAsync<TArgs>(TArgs args, System.Data.Common.DbTransaction! transaction, KopiQueue.InsertOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.InsertResult<TArgs>!>!
+KopiQueue.KopiClient.InsertManyAsync(System.Collections.Generic.IEnumerable<KopiQueue.InsertRequest!>! jobs, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.InsertResult!>!>!
+KopiQueue.KopiClient.InsertManyAsync(System.Collections.Generic.IEnumerable<KopiQueue.InsertRequest!>! jobs, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.InsertResult!>!>!
+KopiQueue.KopiClient.InsertManyFastAsync(System.Collections.Generic.IEnumerable<KopiQueue.InsertRequest!>! jobs, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+KopiQueue.KopiClient.InsertManyFastAsync(System.Collections.Generic.IEnumerable<KopiQueue.InsertRequest!>! jobs, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+KopiQueue.KopiClient.IsWorking.get -> bool
+KopiQueue.KopiClient.JobCancelAsync(long id, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow!>!
+KopiQueue.KopiClient.JobCancelAsync(long id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow!>!
+KopiQueue.KopiClient.JobDeleteAsync(long id, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow?>!
+KopiQueue.KopiClient.JobDeleteAsync(long id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow?>!
+KopiQueue.KopiClient.JobDeleteManyAsync(KopiQueue.JobDeleteManyParams! parameters, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!>!
+KopiQueue.KopiClient.JobDeleteManyAsync(KopiQueue.JobDeleteManyParams! parameters, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!>!
+KopiQueue.KopiClient.JobGetAsync(long id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow?>!
+KopiQueue.KopiClient.JobListAsync(KopiQueue.JobListParams? parameters = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobListResult!>!
+KopiQueue.KopiClient.JobRetryAsync(long id, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow!>!
+KopiQueue.KopiClient.JobRetryAsync(long id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.JobRow!>!
+KopiQueue.KopiClient.KopiClient(KopiQueue.Drivers.IKopiDriver! driver, KopiQueue.KopiClientOptions? options = null) -> void
+KopiQueue.KopiClient.PeriodicJobs.get -> KopiQueue.PeriodicJobBundle!
+KopiQueue.KopiClient.QueueGetAsync(string! name, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.QueueRow?>!
+KopiQueue.KopiClient.QueueListAsync(KopiQueue.QueueListParams? parameters = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.QueueListResult!>!
+KopiQueue.KopiClient.QueuePauseAsync(string! name, KopiQueue.QueuePauseOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KopiQueue.KopiClient.QueuePauseAsync(string! name, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KopiQueue.KopiClient.QueueResumeAsync(string! name, KopiQueue.QueuePauseOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KopiQueue.KopiClient.QueueResumeAsync(string! name, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KopiQueue.KopiClient.QueueUpdateAsync(string! name, System.Text.Json.Nodes.JsonObject! metadata, System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.QueueRow!>!
+KopiQueue.KopiClient.QueueUpdateAsync(string! name, System.Text.Json.Nodes.JsonObject! metadata, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.QueueRow!>!
+KopiQueue.KopiClient.StartAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KopiQueue.KopiClient.StopAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KopiQueue.KopiClient.Subscribe(KopiQueue.KopiSubscriptionOptions! options) -> KopiQueue.KopiEventSubscription!
+KopiQueue.KopiClient.Subscribe(params KopiQueue.KopiEventKind[]! kinds) -> KopiQueue.KopiEventSubscription!
+KopiQueue.KopiClientOptions
+KopiQueue.KopiClientOptions.ArgsSerializer.get -> KopiQueue.Serialization.IJobArgsSerializer?
+KopiQueue.KopiClientOptions.ArgsSerializer.init -> void
+KopiQueue.KopiClientOptions.CancelledJobRetention.get -> System.TimeSpan?
+KopiQueue.KopiClientOptions.CancelledJobRetention.init -> void
+KopiQueue.KopiClientOptions.ClientId.get -> string?
+KopiQueue.KopiClientOptions.ClientId.init -> void
+KopiQueue.KopiClientOptions.CompletedJobRetention.get -> System.TimeSpan?
+KopiQueue.KopiClientOptions.CompletedJobRetention.init -> void
+KopiQueue.KopiClientOptions.CompleterMode.get -> KopiQueue.CompleterMode
+KopiQueue.KopiClientOptions.CompleterMode.init -> void
+KopiQueue.KopiClientOptions.DiscardedJobRetention.get -> System.TimeSpan?
+KopiQueue.KopiClientOptions.DiscardedJobRetention.init -> void
+KopiQueue.KopiClientOptions.ElectInterval.get -> System.TimeSpan
+KopiQueue.KopiClientOptions.ElectInterval.init -> void
+KopiQueue.KopiClientOptions.ErrorHandler.get -> KopiQueue.IJobErrorHandler?
+KopiQueue.KopiClientOptions.ErrorHandler.init -> void
+KopiQueue.KopiClientOptions.FetchBatchMax.get -> int
+KopiQueue.KopiClientOptions.FetchBatchMax.init -> void
+KopiQueue.KopiClientOptions.FetchCooldown.get -> System.TimeSpan
+KopiQueue.KopiClientOptions.FetchCooldown.init -> void
+KopiQueue.KopiClientOptions.FetchPollInterval.get -> System.TimeSpan
+KopiQueue.KopiClientOptions.FetchPollInterval.init -> void
+KopiQueue.KopiClientOptions.HardStopGrace.get -> System.TimeSpan
+KopiQueue.KopiClientOptions.HardStopGrace.init -> void
+KopiQueue.KopiClientOptions.InsertMiddleware.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.IJobInsertMiddleware!>?
+KopiQueue.KopiClientOptions.InsertMiddleware.init -> void
+KopiQueue.KopiClientOptions.JobTimeout.get -> System.TimeSpan
+KopiQueue.KopiClientOptions.JobTimeout.init -> void
+KopiQueue.KopiClientOptions.KopiClientOptions() -> void
+KopiQueue.KopiClientOptions.LeaderTtl.get -> System.TimeSpan
+KopiQueue.KopiClientOptions.LeaderTtl.init -> void
+KopiQueue.KopiClientOptions.LoggerFactory.get -> Microsoft.Extensions.Logging.ILoggerFactory?
+KopiQueue.KopiClientOptions.LoggerFactory.init -> void
+KopiQueue.KopiClientOptions.MeterFactory.get -> System.Diagnostics.Metrics.IMeterFactory?
+KopiQueue.KopiClientOptions.MeterFactory.init -> void
+KopiQueue.KopiClientOptions.NotificationMode.get -> KopiQueue.NotificationMode
+KopiQueue.KopiClientOptions.NotificationMode.init -> void
+KopiQueue.KopiClientOptions.PeriodicJobs.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.PeriodicJob!>?
+KopiQueue.KopiClientOptions.PeriodicJobs.init -> void
+KopiQueue.KopiClientOptions.QueueRetention.get -> System.TimeSpan?
+KopiQueue.KopiClientOptions.QueueRetention.init -> void
+KopiQueue.KopiClientOptions.Queues.get -> System.Collections.Generic.IReadOnlyDictionary<string!, KopiQueue.QueueOptions!>?
+KopiQueue.KopiClientOptions.Queues.init -> void
+KopiQueue.KopiClientOptions.RescueStuckJobsAfter.get -> System.TimeSpan?
+KopiQueue.KopiClientOptions.RescueStuckJobsAfter.init -> void
+KopiQueue.KopiClientOptions.RetryPolicy.get -> KopiQueue.IRetryPolicy?
+KopiQueue.KopiClientOptions.RetryPolicy.init -> void
+KopiQueue.KopiClientOptions.SchedulerInterval.get -> System.TimeSpan
+KopiQueue.KopiClientOptions.SchedulerInterval.init -> void
+KopiQueue.KopiClientOptions.Services.get -> System.IServiceProvider?
+KopiQueue.KopiClientOptions.Services.init -> void
+KopiQueue.KopiClientOptions.SoftStopTimeout.get -> System.TimeSpan?
+KopiQueue.KopiClientOptions.SoftStopTimeout.init -> void
+KopiQueue.KopiClientOptions.TimeProvider.get -> System.TimeProvider?
+KopiQueue.KopiClientOptions.TimeProvider.init -> void
+KopiQueue.KopiClientOptions.UniqueArgsEncoding.get -> KopiQueue.UniqueArgsEncoding
+KopiQueue.KopiClientOptions.UniqueArgsEncoding.init -> void
+KopiQueue.KopiClientOptions.WorkerMiddleware.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.IWorkerMiddleware!>?
+KopiQueue.KopiClientOptions.WorkerMiddleware.init -> void
+KopiQueue.KopiClientOptions.Workers.get -> KopiQueue.WorkerRegistry?
+KopiQueue.KopiClientOptions.Workers.init -> void
+KopiQueue.KopiEvent
+KopiQueue.KopiEvent.Job.get -> KopiQueue.JobRow?
+KopiQueue.KopiEvent.Kind.get -> KopiQueue.KopiEventKind
+KopiQueue.KopiEvent.Queue.get -> string!
+KopiQueue.KopiEvent.Statistics.get -> KopiQueue.JobStatistics?
+KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.JobCancelled = 2 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.JobCompleted = 0 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.JobFailed = 1 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.JobSnoozed = 3 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.QueuePaused = 4 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventKind.QueueResumed = 5 -> KopiQueue.KopiEventKind
+KopiQueue.KopiEventSubscription
+KopiQueue.KopiEventSubscription.Dispose() -> void
+KopiQueue.KopiEventSubscription.Dropped.get -> long
+KopiQueue.KopiEventSubscription.Kinds.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.KopiEventKind>!
+KopiQueue.KopiEventSubscription.Reader.get -> System.Threading.Channels.ChannelReader<KopiQueue.KopiEvent!>!
+KopiQueue.KopiNotFoundException
+KopiQueue.KopiNotFoundException.KopiNotFoundException() -> void
+KopiQueue.KopiNotFoundException.KopiNotFoundException(string? message) -> void
+KopiQueue.KopiNotFoundException.KopiNotFoundException(string? message, System.Exception? innerException) -> void
+KopiQueue.KopiQueueBuilder
+KopiQueue.KopiQueueBuilder.AddInsertMiddleware(KopiQueue.IJobInsertMiddleware! middleware) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.AddInsertMiddleware<TMiddleware>() -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.AddPeriodicJob(KopiQueue.PeriodicJob! job) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.AddQueue(string! name, int maxWorkers) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.AddWorker<TArgs, TWorker>() -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.AddWorker<TArgs>(KopiQueue.IWorker<TArgs>! worker) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.AddWorker<TWorker>() -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.AddWorkerMiddleware(KopiQueue.IWorkerMiddleware! middleware) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.AddWorkerMiddleware<TMiddleware>() -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.Configure(System.Action<KopiQueue.KopiQueueOptions!>! configure) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.KopiQueueBuilder(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> void
+KopiQueue.KopiQueueBuilder.Services.get -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+KopiQueue.KopiQueueBuilder.UseArgsSerializer(KopiQueue.Serialization.IJobArgsSerializer! serializer) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.UseErrorHandler(KopiQueue.IJobErrorHandler! handler) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.UseErrorHandler<THandler>() -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.UseJsonContext(System.Text.Json.Serialization.JsonSerializerContext! context) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueBuilder.UseRetryPolicy(KopiQueue.IRetryPolicy! policy) -> KopiQueue.KopiQueueBuilder!
+KopiQueue.KopiQueueConfigurationException
+KopiQueue.KopiQueueConfigurationException.KopiQueueConfigurationException() -> void
+KopiQueue.KopiQueueConfigurationException.KopiQueueConfigurationException(string? message) -> void
+KopiQueue.KopiQueueConfigurationException.KopiQueueConfigurationException(string? message, System.Exception? innerException) -> void
+KopiQueue.KopiQueueDiagnostics
+KopiQueue.KopiQueueJobRunningException
+KopiQueue.KopiQueueJobRunningException.KopiQueueJobRunningException() -> void
+KopiQueue.KopiQueueJobRunningException.KopiQueueJobRunningException(string? message) -> void
+KopiQueue.KopiQueueJobRunningException.KopiQueueJobRunningException(string? message, System.Exception? innerException) -> void
+KopiQueue.KopiQueueMigrationException
+KopiQueue.KopiQueueMigrationException.KopiQueueMigrationException() -> void
+KopiQueue.KopiQueueMigrationException.KopiQueueMigrationException(string? message) -> void
+KopiQueue.KopiQueueMigrationException.KopiQueueMigrationException(string? message, System.Exception? innerException) -> void
+KopiQueue.KopiQueueOptions
+KopiQueue.KopiQueueOptions.CancelledJobRetention.get -> System.TimeSpan?
+KopiQueue.KopiQueueOptions.CancelledJobRetention.set -> void
+KopiQueue.KopiQueueOptions.ClientId.get -> string?
+KopiQueue.KopiQueueOptions.ClientId.set -> void
+KopiQueue.KopiQueueOptions.CompletedJobRetention.get -> System.TimeSpan?
+KopiQueue.KopiQueueOptions.CompletedJobRetention.set -> void
+KopiQueue.KopiQueueOptions.CompleterMode.get -> KopiQueue.CompleterMode
+KopiQueue.KopiQueueOptions.CompleterMode.set -> void
+KopiQueue.KopiQueueOptions.DiscardedJobRetention.get -> System.TimeSpan?
+KopiQueue.KopiQueueOptions.DiscardedJobRetention.set -> void
+KopiQueue.KopiQueueOptions.ElectInterval.get -> System.TimeSpan
+KopiQueue.KopiQueueOptions.ElectInterval.set -> void
+KopiQueue.KopiQueueOptions.FetchBatchMax.get -> int
+KopiQueue.KopiQueueOptions.FetchBatchMax.set -> void
+KopiQueue.KopiQueueOptions.FetchCooldown.get -> System.TimeSpan
+KopiQueue.KopiQueueOptions.FetchCooldown.set -> void
+KopiQueue.KopiQueueOptions.FetchPollInterval.get -> System.TimeSpan
+KopiQueue.KopiQueueOptions.FetchPollInterval.set -> void
+KopiQueue.KopiQueueOptions.HardStopGrace.get -> System.TimeSpan
+KopiQueue.KopiQueueOptions.HardStopGrace.set -> void
+KopiQueue.KopiQueueOptions.JobTimeout.get -> System.TimeSpan
+KopiQueue.KopiQueueOptions.JobTimeout.set -> void
+KopiQueue.KopiQueueOptions.KopiQueueOptions() -> void
+KopiQueue.KopiQueueOptions.LeaderTtl.get -> System.TimeSpan
+KopiQueue.KopiQueueOptions.LeaderTtl.set -> void
+KopiQueue.KopiQueueOptions.MigrateOnStartup.get -> bool
+KopiQueue.KopiQueueOptions.MigrateOnStartup.set -> void
+KopiQueue.KopiQueueOptions.NotificationMode.get -> KopiQueue.NotificationMode
+KopiQueue.KopiQueueOptions.NotificationMode.set -> void
+KopiQueue.KopiQueueOptions.QueueRetention.get -> System.TimeSpan?
+KopiQueue.KopiQueueOptions.QueueRetention.set -> void
+KopiQueue.KopiQueueOptions.Queues.get -> System.Collections.Generic.Dictionary<string!, KopiQueue.QueueSettings!>!
+KopiQueue.KopiQueueOptions.RescueStuckJobsAfter.get -> System.TimeSpan?
+KopiQueue.KopiQueueOptions.RescueStuckJobsAfter.set -> void
+KopiQueue.KopiQueueOptions.SchedulerInterval.get -> System.TimeSpan
+KopiQueue.KopiQueueOptions.SchedulerInterval.set -> void
+KopiQueue.KopiQueueOptions.SoftStopTimeout.get -> System.TimeSpan?
+KopiQueue.KopiQueueOptions.SoftStopTimeout.set -> void
+KopiQueue.KopiQueueOptions.UniqueArgsEncoding.get -> KopiQueue.UniqueArgsEncoding
+KopiQueue.KopiQueueOptions.UniqueArgsEncoding.set -> void
+KopiQueue.KopiSubscriptionOptions
+KopiQueue.KopiSubscriptionOptions.Capacity.get -> int
+KopiQueue.KopiSubscriptionOptions.Capacity.init -> void
+KopiQueue.KopiSubscriptionOptions.Kinds.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.KopiEventKind>!
+KopiQueue.KopiSubscriptionOptions.Kinds.init -> void
+KopiQueue.KopiSubscriptionOptions.KopiSubscriptionOptions() -> void
+KopiQueue.Migrations.KopiMigrator
+KopiQueue.Migrations.KopiMigrator.GetVersionsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.Migrations.MigrationVersion!>!>!
+KopiQueue.Migrations.KopiMigrator.LatestVersion.get -> int
+KopiQueue.Migrations.KopiMigrator.Line.get -> string!
+KopiQueue.Migrations.KopiMigrator.MigrateAsync(KopiQueue.Migrations.MigrationDirection direction, KopiQueue.Migrations.MigrateOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.Migrations.MigrationResult!>!
+KopiQueue.Migrations.KopiMigrator.ValidateAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KopiQueue.Migrations.MigrationValidationResult!>!
+KopiQueue.Migrations.MigrateOptions
+KopiQueue.Migrations.MigrateOptions.DryRun.get -> bool
+KopiQueue.Migrations.MigrateOptions.DryRun.init -> void
+KopiQueue.Migrations.MigrateOptions.LockTimeout.get -> System.TimeSpan
+KopiQueue.Migrations.MigrateOptions.LockTimeout.init -> void
+KopiQueue.Migrations.MigrateOptions.MigrateOptions() -> void
+KopiQueue.Migrations.MigrateOptions.TargetVersion.get -> int?
+KopiQueue.Migrations.MigrateOptions.TargetVersion.init -> void
+KopiQueue.Migrations.MigrationDirection
+KopiQueue.Migrations.MigrationDirection.Down = 1 -> KopiQueue.Migrations.MigrationDirection
+KopiQueue.Migrations.MigrationDirection.Up = 0 -> KopiQueue.Migrations.MigrationDirection
+KopiQueue.Migrations.MigrationResult
+KopiQueue.Migrations.MigrationResult.Direction.get -> KopiQueue.Migrations.MigrationDirection
+KopiQueue.Migrations.MigrationResult.DryRun.get -> bool
+KopiQueue.Migrations.MigrationResult.LatestVersion.get -> int
+KopiQueue.Migrations.MigrationResult.Line.get -> string!
+KopiQueue.Migrations.MigrationResult.Steps.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.Migrations.MigrationStepResult!>!
+KopiQueue.Migrations.MigrationResult.VersionAfter.get -> int
+KopiQueue.Migrations.MigrationResult.VersionBefore.get -> int
+KopiQueue.Migrations.MigrationStepResult
+KopiQueue.Migrations.MigrationStepResult.Direction.get -> KopiQueue.Migrations.MigrationDirection
+KopiQueue.Migrations.MigrationStepResult.Duration.get -> System.TimeSpan
+KopiQueue.Migrations.MigrationStepResult.Name.get -> string!
+KopiQueue.Migrations.MigrationStepResult.Sql.get -> string!
+KopiQueue.Migrations.MigrationStepResult.Version.get -> int
+KopiQueue.Migrations.MigrationValidationResult
+KopiQueue.Migrations.MigrationValidationResult.CurrentVersion.get -> int
+KopiQueue.Migrations.MigrationValidationResult.IsCurrent.get -> bool
+KopiQueue.Migrations.MigrationValidationResult.IsDatabaseNewer.get -> bool
+KopiQueue.Migrations.MigrationValidationResult.LatestVersion.get -> int
+KopiQueue.Migrations.MigrationValidationResult.Line.get -> string!
+KopiQueue.Migrations.MigrationValidationResult.Message.get -> string!
+KopiQueue.Migrations.MigrationValidationResult.PendingVersions.get -> System.Collections.Generic.IReadOnlyList<int>!
+KopiQueue.Migrations.MigrationVersion
+KopiQueue.Migrations.MigrationVersion.AppliedAt.get -> System.DateTimeOffset?
+KopiQueue.Migrations.MigrationVersion.IsApplied.get -> bool
+KopiQueue.Migrations.MigrationVersion.IsKnown.get -> bool
+KopiQueue.Migrations.MigrationVersion.Name.get -> string?
+KopiQueue.Migrations.MigrationVersion.Version.get -> int
+KopiQueue.NotificationMode
+KopiQueue.NotificationMode.Auto = 0 -> KopiQueue.NotificationMode
+KopiQueue.NotificationMode.ListenNotify = 1 -> KopiQueue.NotificationMode
+KopiQueue.NotificationMode.PollOnly = 2 -> KopiQueue.NotificationMode
+KopiQueue.PeriodicJob
+KopiQueue.PeriodicJob.CreateRequest.get -> System.Func<KopiQueue.InsertRequest?>!
+KopiQueue.PeriodicJob.Id.get -> string?
+KopiQueue.PeriodicJob.Id.init -> void
+KopiQueue.PeriodicJob.PeriodicJob(KopiQueue.PeriodicSchedule! schedule, System.Func<KopiQueue.InsertRequest?>! createRequest) -> void
+KopiQueue.PeriodicJob.RunOnStart.get -> bool
+KopiQueue.PeriodicJob.RunOnStart.init -> void
+KopiQueue.PeriodicJob.Schedule.get -> KopiQueue.PeriodicSchedule!
+KopiQueue.PeriodicJobBundle
+KopiQueue.PeriodicJobBundle.Add(KopiQueue.PeriodicJob! job) -> KopiQueue.PeriodicJobHandle!
+KopiQueue.PeriodicJobBundle.AddMany(System.Collections.Generic.IEnumerable<KopiQueue.PeriodicJob!>! jobs) -> System.Collections.Generic.IReadOnlyList<KopiQueue.PeriodicJobHandle!>!
+KopiQueue.PeriodicJobBundle.Clear() -> void
+KopiQueue.PeriodicJobBundle.Count.get -> int
+KopiQueue.PeriodicJobBundle.Remove(KopiQueue.PeriodicJobHandle! handle) -> bool
+KopiQueue.PeriodicJobBundle.RemoveById(string! id) -> bool
+KopiQueue.PeriodicJobHandle
+KopiQueue.PeriodicJobHandle.Job.get -> KopiQueue.PeriodicJob!
+KopiQueue.PeriodicSchedule
+KopiQueue.QueueListParams
+KopiQueue.QueueListParams.After.get -> string?
+KopiQueue.QueueListParams.After.init -> void
+KopiQueue.QueueListParams.Limit.get -> int
+KopiQueue.QueueListParams.Limit.init -> void
+KopiQueue.QueueListParams.QueueListParams() -> void
+KopiQueue.QueueListResult
+KopiQueue.QueueListResult.NextCursor.get -> string?
+KopiQueue.QueueListResult.NextCursor.init -> void
+KopiQueue.QueueListResult.QueueListResult() -> void
+KopiQueue.QueueListResult.Queues.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.QueueRow!>!
+KopiQueue.QueueListResult.Queues.init -> void
+KopiQueue.QueueOptions
+KopiQueue.QueueOptions.MaxWorkers.get -> int
+KopiQueue.QueueOptions.MaxWorkers.init -> void
+KopiQueue.QueueOptions.QueueOptions() -> void
+KopiQueue.QueuePauseOptions
+KopiQueue.QueuePauseOptions.LocalOnly.get -> bool
+KopiQueue.QueuePauseOptions.LocalOnly.init -> void
+KopiQueue.QueuePauseOptions.QueuePauseOptions() -> void
+KopiQueue.QueueRow
+KopiQueue.QueueRow.CreatedAt.get -> System.DateTimeOffset
+KopiQueue.QueueRow.CreatedAt.init -> void
+KopiQueue.QueueRow.MetadataJson.get -> string!
+KopiQueue.QueueRow.MetadataJson.init -> void
+KopiQueue.QueueRow.Name.get -> string!
+KopiQueue.QueueRow.Name.init -> void
+KopiQueue.QueueRow.PausedAt.get -> System.DateTimeOffset?
+KopiQueue.QueueRow.PausedAt.init -> void
+KopiQueue.QueueRow.QueueRow() -> void
+KopiQueue.QueueRow.UpdatedAt.get -> System.DateTimeOffset
+KopiQueue.QueueRow.UpdatedAt.init -> void
+KopiQueue.QueueSettings
+KopiQueue.QueueSettings.MaxWorkers.get -> int
+KopiQueue.QueueSettings.MaxWorkers.set -> void
+KopiQueue.QueueSettings.QueueSettings() -> void
+KopiQueue.Serialization.IJobArgsSerializer
+KopiQueue.Serialization.IJobArgsSerializer.Deserialize(string! json, System.Type! argsType) -> KopiQueue.IJobArgs!
+KopiQueue.Serialization.IJobArgsSerializer.GetUniqueMemberNames(System.Type! argsType) -> System.Collections.Generic.IReadOnlySet<string!>!
+KopiQueue.Serialization.IJobArgsSerializer.Serialize(KopiQueue.IJobArgs! args, System.Type! argsType) -> string!
+KopiQueue.Serialization.SystemTextJsonArgsSerializer
+KopiQueue.Serialization.SystemTextJsonArgsSerializer.Deserialize(string! json, System.Type! argsType) -> KopiQueue.IJobArgs!
+KopiQueue.Serialization.SystemTextJsonArgsSerializer.GetUniqueMemberNames(System.Type! argsType) -> System.Collections.Generic.IReadOnlySet<string!>!
+KopiQueue.Serialization.SystemTextJsonArgsSerializer.Serialize(KopiQueue.IJobArgs! args, System.Type! argsType) -> string!
+KopiQueue.Serialization.SystemTextJsonArgsSerializer.SystemTextJsonArgsSerializer(System.Text.Json.JsonSerializerOptions! options) -> void
+KopiQueue.Serialization.SystemTextJsonArgsSerializer.SystemTextJsonArgsSerializer(System.Text.Json.Serialization.JsonSerializerContext! context) -> void
+KopiQueue.UniqueArgsEncoding
+KopiQueue.UniqueArgsEncoding.GoCompatible = 0 -> KopiQueue.UniqueArgsEncoding
+KopiQueue.UniqueArgsEncoding.Verbatim = 1 -> KopiQueue.UniqueArgsEncoding
+KopiQueue.UniqueKeyAttribute
+KopiQueue.UniqueKeyAttribute.UniqueKeyAttribute() -> void
+KopiQueue.UniqueOptions
+KopiQueue.UniqueOptions.ByArgs.get -> bool
+KopiQueue.UniqueOptions.ByArgs.init -> void
+KopiQueue.UniqueOptions.ByPeriod.get -> System.TimeSpan?
+KopiQueue.UniqueOptions.ByPeriod.init -> void
+KopiQueue.UniqueOptions.ByQueue.get -> bool
+KopiQueue.UniqueOptions.ByQueue.init -> void
+KopiQueue.UniqueOptions.ByState.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.JobState>?
+KopiQueue.UniqueOptions.ByState.init -> void
+KopiQueue.UniqueOptions.ExcludeKind.get -> bool
+KopiQueue.UniqueOptions.ExcludeKind.init -> void
+KopiQueue.UniqueOptions.UniqueOptions() -> void
+KopiQueue.Worker<TArgs>
+KopiQueue.Worker<TArgs>.Worker() -> void
+KopiQueue.WorkerRegistry
+KopiQueue.WorkerRegistry.Add<TArgs, TWorker>() -> KopiQueue.WorkerRegistry!
+KopiQueue.WorkerRegistry.Add<TArgs>(KopiQueue.IWorker<TArgs>! worker) -> KopiQueue.WorkerRegistry!
+KopiQueue.WorkerRegistry.Add<TWorker>() -> KopiQueue.WorkerRegistry!
+KopiQueue.WorkerRegistry.Kinds.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
+KopiQueue.WorkerRegistry.WorkerRegistry() -> void
+[KQ0001]KopiQueue.Drivers.DriverCapabilities
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.BulkCopy.get -> bool
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.BulkCopy.init -> void
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.DatabaseSystem.get -> string?
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.DatabaseSystem.init -> void
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.DriverCapabilities() -> void
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.ListenNotify.get -> bool
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.ListenNotify.init -> void
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.MaxRowsPerStatement.get -> int?
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.MaxRowsPerStatement.init -> void
+[KQ0001]KopiQueue.Drivers.IKopiDriver
+[KQ0001]KopiQueue.Drivers.IKopiDriver.Capabilities.get -> KopiQueue.Drivers.DriverCapabilities!
+[KQ0001]KopiQueue.Drivers.IKopiDriver.CreateListener() -> KopiQueue.Drivers.IKopiListener?
+[KQ0001]KopiQueue.Drivers.IKopiDriver.CreateMigrator(Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null) -> KopiQueue.Migrations.KopiMigrator!
+[KQ0001]KopiQueue.Drivers.IKopiDriver.GetExecutor() -> KopiQueue.Drivers.IKopiExecutor!
+[KQ0001]KopiQueue.Drivers.IKopiDriver.GetExecutor(System.Data.Common.DbTransaction! transaction) -> KopiQueue.Drivers.IKopiExecutor!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobCancelAsync(long id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KopiQueue.JobRow?>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobDeleteAsync(long id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KopiQueue.Drivers.JobDeleteResult?>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobDeleteFinalizedAsync(KopiQueue.Drivers.JobDeleteFinalizedParams! parameters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<long>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobDeleteManyAsync(KopiQueue.Drivers.JobDeleteManyQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobGetAvailableAsync(KopiQueue.Drivers.JobGetAvailableParams! parameters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobGetByIdAsync(long id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KopiQueue.JobRow?>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobInsertFastAsync(System.Collections.Generic.IReadOnlyList<KopiQueue.Drivers.JobInsertParams!>! jobs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<long>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobInsertManyAsync(System.Collections.Generic.IReadOnlyList<KopiQueue.Drivers.JobInsertParams!>! jobs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.Drivers.JobInsertResult!>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobListAsync(KopiQueue.Drivers.JobListQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobListCancelAttemptedAsync(System.Collections.Generic.IReadOnlyList<long>! ids, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<long>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobListStuckAsync(KopiQueue.Drivers.JobListStuckParams! parameters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KopiQueue.Drivers.JobListStuckResult!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobRescueManyAsync(System.Collections.Generic.IReadOnlyList<KopiQueue.Drivers.JobRescueParams!>! jobs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobRetryAsync(long id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KopiQueue.JobRow?>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobScheduleAsync(KopiQueue.Drivers.JobScheduleParams! parameters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.Drivers.JobScheduleResult!>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobSetStateIfRunningManyAsync(System.Collections.Generic.IReadOnlyList<KopiQueue.Drivers.JobSetStateParams!>! jobs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.JobStartAsync(KopiQueue.Drivers.JobStartParams! parameters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KopiQueue.JobRow?>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.LeaderAttemptElectAsync(KopiQueue.Drivers.LeaderElectParams! parameters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.LeaderAttemptReelectAsync(KopiQueue.Drivers.LeaderElectParams! parameters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.LeaderResignAsync(string! leaderId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.QueueCreateOrSetUpdatedAtManyAsync(System.Collections.Generic.IReadOnlyList<string!>! names, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.QueueRow!>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.QueueDeleteExpiredAsync(KopiQueue.Drivers.QueueDeleteExpiredParams! parameters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.QueueGetAsync(string! name, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KopiQueue.QueueRow?>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.QueueListAsync(KopiQueue.Drivers.QueueListQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<KopiQueue.QueueRow!>!>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.QueuePauseAsync(string! name, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.QueueResumeAsync(string! name, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+[KQ0001]KopiQueue.Drivers.IKopiExecutor.QueueUpdateAsync(KopiQueue.Drivers.QueueUpdateParams! parameters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KopiQueue.QueueRow?>!
+[KQ0001]KopiQueue.Drivers.IKopiListener
+[KQ0001]KopiQueue.Drivers.IKopiListener.ConnectAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KopiQueue.Drivers.IKopiListenerConnection!>!
+[KQ0001]KopiQueue.Drivers.IKopiListenerConnection
+[KQ0001]KopiQueue.Drivers.IKopiListenerConnection.WaitForNotificationAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KopiQueue.Drivers.KopiNotification!>!
+[KQ0001]KopiQueue.Drivers.JobDeleteFinalizedParams
+[KQ0001]KopiQueue.Drivers.JobDeleteFinalizedParams.CancelledRetention.get -> System.TimeSpan?
+[KQ0001]KopiQueue.Drivers.JobDeleteFinalizedParams.CancelledRetention.init -> void
+[KQ0001]KopiQueue.Drivers.JobDeleteFinalizedParams.CompletedRetention.get -> System.TimeSpan?
+[KQ0001]KopiQueue.Drivers.JobDeleteFinalizedParams.CompletedRetention.init -> void
+[KQ0001]KopiQueue.Drivers.JobDeleteFinalizedParams.DiscardedRetention.get -> System.TimeSpan?
+[KQ0001]KopiQueue.Drivers.JobDeleteFinalizedParams.DiscardedRetention.init -> void
+[KQ0001]KopiQueue.Drivers.JobDeleteFinalizedParams.JobDeleteFinalizedParams() -> void
+[KQ0001]KopiQueue.Drivers.JobDeleteFinalizedParams.Max.get -> int
+[KQ0001]KopiQueue.Drivers.JobDeleteFinalizedParams.Max.init -> void
+[KQ0001]KopiQueue.Drivers.JobDeleteManyQuery
+[KQ0001]KopiQueue.Drivers.JobDeleteManyQuery.Filter.get -> KopiQueue.JobFilter!
+[KQ0001]KopiQueue.Drivers.JobDeleteManyQuery.Filter.init -> void
+[KQ0001]KopiQueue.Drivers.JobDeleteManyQuery.JobDeleteManyQuery() -> void
+[KQ0001]KopiQueue.Drivers.JobDeleteManyQuery.Max.get -> int
+[KQ0001]KopiQueue.Drivers.JobDeleteManyQuery.Max.init -> void
+[KQ0001]KopiQueue.Drivers.JobDeleteResult
+[KQ0001]KopiQueue.Drivers.JobDeleteResult.<Clone>$() -> KopiQueue.Drivers.JobDeleteResult!
+[KQ0001]KopiQueue.Drivers.JobDeleteResult.Deconstruct(out KopiQueue.JobRow! Job, out bool Deleted) -> void
+[KQ0001]KopiQueue.Drivers.JobDeleteResult.Deleted.get -> bool
+[KQ0001]KopiQueue.Drivers.JobDeleteResult.Deleted.init -> void
+[KQ0001]KopiQueue.Drivers.JobDeleteResult.Equals(KopiQueue.Drivers.JobDeleteResult? other) -> bool
+[KQ0001]KopiQueue.Drivers.JobDeleteResult.Job.get -> KopiQueue.JobRow!
+[KQ0001]KopiQueue.Drivers.JobDeleteResult.Job.init -> void
+[KQ0001]KopiQueue.Drivers.JobDeleteResult.JobDeleteResult(KopiQueue.JobRow! Job, bool Deleted) -> void
+[KQ0001]KopiQueue.Drivers.JobGetAvailableParams
+[KQ0001]KopiQueue.Drivers.JobGetAvailableParams.ClientId.get -> string!
+[KQ0001]KopiQueue.Drivers.JobGetAvailableParams.ClientId.init -> void
+[KQ0001]KopiQueue.Drivers.JobGetAvailableParams.JobGetAvailableParams() -> void
+[KQ0001]KopiQueue.Drivers.JobGetAvailableParams.Max.get -> int
+[KQ0001]KopiQueue.Drivers.JobGetAvailableParams.Max.init -> void
+[KQ0001]KopiQueue.Drivers.JobGetAvailableParams.MaxAttemptedBy.get -> int
+[KQ0001]KopiQueue.Drivers.JobGetAvailableParams.MaxAttemptedBy.init -> void
+[KQ0001]KopiQueue.Drivers.JobGetAvailableParams.Queue.get -> string!
+[KQ0001]KopiQueue.Drivers.JobGetAvailableParams.Queue.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams
+[KQ0001]KopiQueue.Drivers.JobInsertParams.ArgsJson.get -> string!
+[KQ0001]KopiQueue.Drivers.JobInsertParams.ArgsJson.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams.JobInsertParams() -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams.Kind.get -> string!
+[KQ0001]KopiQueue.Drivers.JobInsertParams.Kind.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams.MaxAttempts.get -> int
+[KQ0001]KopiQueue.Drivers.JobInsertParams.MaxAttempts.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams.MetadataJson.get -> string!
+[KQ0001]KopiQueue.Drivers.JobInsertParams.MetadataJson.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams.Priority.get -> int
+[KQ0001]KopiQueue.Drivers.JobInsertParams.Priority.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams.Queue.get -> string!
+[KQ0001]KopiQueue.Drivers.JobInsertParams.Queue.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams.ScheduledAt.get -> System.DateTimeOffset?
+[KQ0001]KopiQueue.Drivers.JobInsertParams.ScheduledAt.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams.State.get -> KopiQueue.JobState
+[KQ0001]KopiQueue.Drivers.JobInsertParams.State.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+[KQ0001]KopiQueue.Drivers.JobInsertParams.Tags.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams.UniqueKey.get -> byte[]?
+[KQ0001]KopiQueue.Drivers.JobInsertParams.UniqueKey.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertParams.UniqueStates.get -> byte?
+[KQ0001]KopiQueue.Drivers.JobInsertParams.UniqueStates.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertResult
+[KQ0001]KopiQueue.Drivers.JobInsertResult.<Clone>$() -> KopiQueue.Drivers.JobInsertResult!
+[KQ0001]KopiQueue.Drivers.JobInsertResult.Deconstruct(out KopiQueue.JobRow! Job, out bool UniqueSkippedAsDuplicate) -> void
+[KQ0001]KopiQueue.Drivers.JobInsertResult.Equals(KopiQueue.Drivers.JobInsertResult? other) -> bool
+[KQ0001]KopiQueue.Drivers.JobInsertResult.Job.get -> KopiQueue.JobRow!
+[KQ0001]KopiQueue.Drivers.JobInsertResult.Job.init -> void
+[KQ0001]KopiQueue.Drivers.JobInsertResult.JobInsertResult(KopiQueue.JobRow! Job, bool UniqueSkippedAsDuplicate) -> void
+[KQ0001]KopiQueue.Drivers.JobInsertResult.UniqueSkippedAsDuplicate.get -> bool
+[KQ0001]KopiQueue.Drivers.JobInsertResult.UniqueSkippedAsDuplicate.init -> void
+[KQ0001]KopiQueue.Drivers.JobListPosition
+[KQ0001]KopiQueue.Drivers.JobListPosition.<Clone>$() -> KopiQueue.Drivers.JobListPosition!
+[KQ0001]KopiQueue.Drivers.JobListPosition.Deconstruct(out long Id, out System.DateTimeOffset? Value) -> void
+[KQ0001]KopiQueue.Drivers.JobListPosition.Equals(KopiQueue.Drivers.JobListPosition? other) -> bool
+[KQ0001]KopiQueue.Drivers.JobListPosition.Id.get -> long
+[KQ0001]KopiQueue.Drivers.JobListPosition.Id.init -> void
+[KQ0001]KopiQueue.Drivers.JobListPosition.JobListPosition(long Id, System.DateTimeOffset? Value) -> void
+[KQ0001]KopiQueue.Drivers.JobListPosition.Value.get -> System.DateTimeOffset?
+[KQ0001]KopiQueue.Drivers.JobListPosition.Value.init -> void
+[KQ0001]KopiQueue.Drivers.JobListQuery
+[KQ0001]KopiQueue.Drivers.JobListQuery.After.get -> KopiQueue.Drivers.JobListPosition?
+[KQ0001]KopiQueue.Drivers.JobListQuery.After.init -> void
+[KQ0001]KopiQueue.Drivers.JobListQuery.Descending.get -> bool
+[KQ0001]KopiQueue.Drivers.JobListQuery.Descending.init -> void
+[KQ0001]KopiQueue.Drivers.JobListQuery.Filter.get -> KopiQueue.JobFilter!
+[KQ0001]KopiQueue.Drivers.JobListQuery.Filter.init -> void
+[KQ0001]KopiQueue.Drivers.JobListQuery.JobListQuery() -> void
+[KQ0001]KopiQueue.Drivers.JobListQuery.Max.get -> int
+[KQ0001]KopiQueue.Drivers.JobListQuery.Max.init -> void
+[KQ0001]KopiQueue.Drivers.JobListQuery.OrderBy.get -> KopiQueue.JobListOrderBy
+[KQ0001]KopiQueue.Drivers.JobListQuery.OrderBy.init -> void
+[KQ0001]KopiQueue.Drivers.JobListStuckParams
+[KQ0001]KopiQueue.Drivers.JobListStuckParams.JobListStuckParams() -> void
+[KQ0001]KopiQueue.Drivers.JobListStuckParams.Max.get -> int
+[KQ0001]KopiQueue.Drivers.JobListStuckParams.Max.init -> void
+[KQ0001]KopiQueue.Drivers.JobListStuckParams.StuckAfter.get -> System.TimeSpan
+[KQ0001]KopiQueue.Drivers.JobListStuckParams.StuckAfter.init -> void
+[KQ0001]KopiQueue.Drivers.JobListStuckResult
+[KQ0001]KopiQueue.Drivers.JobListStuckResult.<Clone>$() -> KopiQueue.Drivers.JobListStuckResult!
+[KQ0001]KopiQueue.Drivers.JobListStuckResult.Deconstruct(out System.DateTimeOffset Now, out System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>! Jobs) -> void
+[KQ0001]KopiQueue.Drivers.JobListStuckResult.Equals(KopiQueue.Drivers.JobListStuckResult? other) -> bool
+[KQ0001]KopiQueue.Drivers.JobListStuckResult.JobListStuckResult(System.DateTimeOffset Now, System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>! Jobs) -> void
+[KQ0001]KopiQueue.Drivers.JobListStuckResult.Jobs.get -> System.Collections.Generic.IReadOnlyList<KopiQueue.JobRow!>!
+[KQ0001]KopiQueue.Drivers.JobListStuckResult.Jobs.init -> void
+[KQ0001]KopiQueue.Drivers.JobListStuckResult.Now.get -> System.DateTimeOffset
+[KQ0001]KopiQueue.Drivers.JobListStuckResult.Now.init -> void
+[KQ0001]KopiQueue.Drivers.JobRescueParams
+[KQ0001]KopiQueue.Drivers.JobRescueParams.AttemptedAt.get -> System.DateTimeOffset
+[KQ0001]KopiQueue.Drivers.JobRescueParams.AttemptedAt.init -> void
+[KQ0001]KopiQueue.Drivers.JobRescueParams.Error.get -> KopiQueue.AttemptError!
+[KQ0001]KopiQueue.Drivers.JobRescueParams.Error.init -> void
+[KQ0001]KopiQueue.Drivers.JobRescueParams.Id.get -> long
+[KQ0001]KopiQueue.Drivers.JobRescueParams.Id.init -> void
+[KQ0001]KopiQueue.Drivers.JobRescueParams.JobRescueParams() -> void
+[KQ0001]KopiQueue.Drivers.JobRescueParams.ScheduledAt.get -> System.DateTimeOffset?
+[KQ0001]KopiQueue.Drivers.JobRescueParams.ScheduledAt.init -> void
+[KQ0001]KopiQueue.Drivers.JobRescueParams.State.get -> KopiQueue.JobState
+[KQ0001]KopiQueue.Drivers.JobRescueParams.State.init -> void
+[KQ0001]KopiQueue.Drivers.JobScheduleParams
+[KQ0001]KopiQueue.Drivers.JobScheduleParams.JobScheduleParams() -> void
+[KQ0001]KopiQueue.Drivers.JobScheduleParams.Max.get -> int
+[KQ0001]KopiQueue.Drivers.JobScheduleParams.Max.init -> void
+[KQ0001]KopiQueue.Drivers.JobScheduleParams.UniqueConflictError.get -> string!
+[KQ0001]KopiQueue.Drivers.JobScheduleParams.UniqueConflictError.init -> void
+[KQ0001]KopiQueue.Drivers.JobScheduleResult
+[KQ0001]KopiQueue.Drivers.JobScheduleResult.<Clone>$() -> KopiQueue.Drivers.JobScheduleResult!
+[KQ0001]KopiQueue.Drivers.JobScheduleResult.Deconstruct(out long Id, out string! Queue, out KopiQueue.JobState State) -> void
+[KQ0001]KopiQueue.Drivers.JobScheduleResult.Equals(KopiQueue.Drivers.JobScheduleResult? other) -> bool
+[KQ0001]KopiQueue.Drivers.JobScheduleResult.Id.get -> long
+[KQ0001]KopiQueue.Drivers.JobScheduleResult.Id.init -> void
+[KQ0001]KopiQueue.Drivers.JobScheduleResult.JobScheduleResult(long Id, string! Queue, KopiQueue.JobState State) -> void
+[KQ0001]KopiQueue.Drivers.JobScheduleResult.Queue.get -> string!
+[KQ0001]KopiQueue.Drivers.JobScheduleResult.Queue.init -> void
+[KQ0001]KopiQueue.Drivers.JobScheduleResult.State.get -> KopiQueue.JobState
+[KQ0001]KopiQueue.Drivers.JobScheduleResult.State.init -> void
+[KQ0001]KopiQueue.Drivers.JobSetStateParams
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.Attempt.get -> int?
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.Attempt.init -> void
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.Error.get -> KopiQueue.AttemptError?
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.Error.init -> void
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.FinalizedAt.get -> System.DateTimeOffset?
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.FinalizedAt.init -> void
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.Id.get -> long
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.Id.init -> void
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.JobSetStateParams() -> void
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.MetadataUpdates.get -> string?
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.MetadataUpdates.init -> void
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.ScheduledAt.get -> System.DateTimeOffset?
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.ScheduledAt.init -> void
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.State.get -> KopiQueue.JobState
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.State.init -> void
+[KQ0001]KopiQueue.Drivers.JobStartParams
+[KQ0001]KopiQueue.Drivers.JobStartParams.ClientId.get -> string!
+[KQ0001]KopiQueue.Drivers.JobStartParams.ClientId.init -> void
+[KQ0001]KopiQueue.Drivers.JobStartParams.Id.get -> long
+[KQ0001]KopiQueue.Drivers.JobStartParams.Id.init -> void
+[KQ0001]KopiQueue.Drivers.JobStartParams.JobStartParams() -> void
+[KQ0001]KopiQueue.Drivers.JobStartParams.MaxAttemptedBy.get -> int
+[KQ0001]KopiQueue.Drivers.JobStartParams.MaxAttemptedBy.init -> void
+[KQ0001]KopiQueue.Drivers.KopiNotification
+[KQ0001]KopiQueue.Drivers.KopiNotification.<Clone>$() -> KopiQueue.Drivers.KopiNotification!
+[KQ0001]KopiQueue.Drivers.KopiNotification.Deconstruct(out KopiQueue.Drivers.NotificationTopic Topic, out string! Payload) -> void
+[KQ0001]KopiQueue.Drivers.KopiNotification.Equals(KopiQueue.Drivers.KopiNotification? other) -> bool
+[KQ0001]KopiQueue.Drivers.KopiNotification.KopiNotification(KopiQueue.Drivers.NotificationTopic Topic, string! Payload) -> void
+[KQ0001]KopiQueue.Drivers.KopiNotification.Payload.get -> string!
+[KQ0001]KopiQueue.Drivers.KopiNotification.Payload.init -> void
+[KQ0001]KopiQueue.Drivers.KopiNotification.Topic.get -> KopiQueue.Drivers.NotificationTopic
+[KQ0001]KopiQueue.Drivers.KopiNotification.Topic.init -> void
+[KQ0001]KopiQueue.Drivers.LeaderElectParams
+[KQ0001]KopiQueue.Drivers.LeaderElectParams.LeaderElectParams() -> void
+[KQ0001]KopiQueue.Drivers.LeaderElectParams.LeaderId.get -> string!
+[KQ0001]KopiQueue.Drivers.LeaderElectParams.LeaderId.init -> void
+[KQ0001]KopiQueue.Drivers.LeaderElectParams.Ttl.get -> System.TimeSpan
+[KQ0001]KopiQueue.Drivers.LeaderElectParams.Ttl.init -> void
+[KQ0001]KopiQueue.Drivers.NotificationTopic
+[KQ0001]KopiQueue.Drivers.NotificationTopic.Control = 1 -> KopiQueue.Drivers.NotificationTopic
+[KQ0001]KopiQueue.Drivers.NotificationTopic.Insert = 0 -> KopiQueue.Drivers.NotificationTopic
+[KQ0001]KopiQueue.Drivers.NotificationTopic.Leadership = 2 -> KopiQueue.Drivers.NotificationTopic
+[KQ0001]KopiQueue.Drivers.QueueDeleteExpiredParams
+[KQ0001]KopiQueue.Drivers.QueueDeleteExpiredParams.Max.get -> int
+[KQ0001]KopiQueue.Drivers.QueueDeleteExpiredParams.Max.init -> void
+[KQ0001]KopiQueue.Drivers.QueueDeleteExpiredParams.QueueDeleteExpiredParams() -> void
+[KQ0001]KopiQueue.Drivers.QueueDeleteExpiredParams.Retention.get -> System.TimeSpan
+[KQ0001]KopiQueue.Drivers.QueueDeleteExpiredParams.Retention.init -> void
+[KQ0001]KopiQueue.Drivers.QueueListQuery
+[KQ0001]KopiQueue.Drivers.QueueListQuery.After.get -> string?
+[KQ0001]KopiQueue.Drivers.QueueListQuery.After.init -> void
+[KQ0001]KopiQueue.Drivers.QueueListQuery.Max.get -> int
+[KQ0001]KopiQueue.Drivers.QueueListQuery.Max.init -> void
+[KQ0001]KopiQueue.Drivers.QueueListQuery.Names.get -> System.Collections.Generic.IReadOnlyList<string!>?
+[KQ0001]KopiQueue.Drivers.QueueListQuery.Names.init -> void
+[KQ0001]KopiQueue.Drivers.QueueListQuery.QueueListQuery() -> void
+[KQ0001]KopiQueue.Drivers.QueueUpdateParams
+[KQ0001]KopiQueue.Drivers.QueueUpdateParams.MetadataJson.get -> string!
+[KQ0001]KopiQueue.Drivers.QueueUpdateParams.MetadataJson.init -> void
+[KQ0001]KopiQueue.Drivers.QueueUpdateParams.Name.get -> string!
+[KQ0001]KopiQueue.Drivers.QueueUpdateParams.Name.init -> void
+[KQ0001]KopiQueue.Drivers.QueueUpdateParams.QueueUpdateParams() -> void
+[KQ0001]KopiQueue.KopiQueueBuilder.UseDriver(System.Func<System.IServiceProvider!, KopiQueue.Drivers.IKopiDriver!>! factory) -> KopiQueue.KopiQueueBuilder!
+[KQ0001]const KopiQueue.Drivers.JobScheduleParams.DefaultUniqueConflictError = "Discarded by the scheduler: another job with the same unique key holds its unique slot, so this job cannot be retried." -> string!
+[KQ0001]override KopiQueue.Drivers.JobDeleteResult.Equals(object? obj) -> bool
+[KQ0001]override KopiQueue.Drivers.JobDeleteResult.GetHashCode() -> int
+[KQ0001]override KopiQueue.Drivers.JobDeleteResult.ToString() -> string!
+[KQ0001]override KopiQueue.Drivers.JobInsertResult.Equals(object? obj) -> bool
+[KQ0001]override KopiQueue.Drivers.JobInsertResult.GetHashCode() -> int
+[KQ0001]override KopiQueue.Drivers.JobInsertResult.ToString() -> string!
+[KQ0001]override KopiQueue.Drivers.JobListPosition.Equals(object? obj) -> bool
+[KQ0001]override KopiQueue.Drivers.JobListPosition.GetHashCode() -> int
+[KQ0001]override KopiQueue.Drivers.JobListPosition.ToString() -> string!
+[KQ0001]override KopiQueue.Drivers.JobListStuckResult.Equals(object? obj) -> bool
+[KQ0001]override KopiQueue.Drivers.JobListStuckResult.GetHashCode() -> int
+[KQ0001]override KopiQueue.Drivers.JobListStuckResult.ToString() -> string!
+[KQ0001]override KopiQueue.Drivers.JobScheduleResult.Equals(object? obj) -> bool
+[KQ0001]override KopiQueue.Drivers.JobScheduleResult.GetHashCode() -> int
+[KQ0001]override KopiQueue.Drivers.JobScheduleResult.ToString() -> string!
+[KQ0001]override KopiQueue.Drivers.KopiNotification.Equals(object? obj) -> bool
+[KQ0001]override KopiQueue.Drivers.KopiNotification.GetHashCode() -> int
+[KQ0001]override KopiQueue.Drivers.KopiNotification.ToString() -> string!
+[KQ0001]static KopiQueue.Drivers.JobDeleteResult.operator !=(KopiQueue.Drivers.JobDeleteResult? left, KopiQueue.Drivers.JobDeleteResult? right) -> bool
+[KQ0001]static KopiQueue.Drivers.JobDeleteResult.operator ==(KopiQueue.Drivers.JobDeleteResult? left, KopiQueue.Drivers.JobDeleteResult? right) -> bool
+[KQ0001]static KopiQueue.Drivers.JobInsertResult.operator !=(KopiQueue.Drivers.JobInsertResult? left, KopiQueue.Drivers.JobInsertResult? right) -> bool
+[KQ0001]static KopiQueue.Drivers.JobInsertResult.operator ==(KopiQueue.Drivers.JobInsertResult? left, KopiQueue.Drivers.JobInsertResult? right) -> bool
+[KQ0001]static KopiQueue.Drivers.JobListPosition.operator !=(KopiQueue.Drivers.JobListPosition? left, KopiQueue.Drivers.JobListPosition? right) -> bool
+[KQ0001]static KopiQueue.Drivers.JobListPosition.operator ==(KopiQueue.Drivers.JobListPosition? left, KopiQueue.Drivers.JobListPosition? right) -> bool
+[KQ0001]static KopiQueue.Drivers.JobListStuckResult.operator !=(KopiQueue.Drivers.JobListStuckResult? left, KopiQueue.Drivers.JobListStuckResult? right) -> bool
+[KQ0001]static KopiQueue.Drivers.JobListStuckResult.operator ==(KopiQueue.Drivers.JobListStuckResult? left, KopiQueue.Drivers.JobListStuckResult? right) -> bool
+[KQ0001]static KopiQueue.Drivers.JobScheduleResult.operator !=(KopiQueue.Drivers.JobScheduleResult? left, KopiQueue.Drivers.JobScheduleResult? right) -> bool
+[KQ0001]static KopiQueue.Drivers.JobScheduleResult.operator ==(KopiQueue.Drivers.JobScheduleResult? left, KopiQueue.Drivers.JobScheduleResult? right) -> bool
+[KQ0001]static KopiQueue.Drivers.KopiNotification.operator !=(KopiQueue.Drivers.KopiNotification? left, KopiQueue.Drivers.KopiNotification? right) -> bool
+[KQ0001]static KopiQueue.Drivers.KopiNotification.operator ==(KopiQueue.Drivers.KopiNotification? left, KopiQueue.Drivers.KopiNotification? right) -> bool
+abstract KopiQueue.PeriodicSchedule.LatestAtOrBefore(System.DateTimeOffset atOrBefore) -> System.DateTimeOffset?
+abstract KopiQueue.PeriodicSchedule.NextAfter(System.DateTimeOffset after) -> System.DateTimeOffset?
+abstract KopiQueue.Worker<TArgs>.WorkAsync(KopiQueue.Job<TArgs>! job, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+const KopiQueue.Drivers.DiagnosticIds.ExperimentalDriver = "KQ0001" -> string!
+const KopiQueue.InsertDefaults.MaxAttempts = 25 -> int
+const KopiQueue.InsertDefaults.Priority = 1 -> int
+const KopiQueue.InsertDefaults.Queue = "default" -> string!
+const KopiQueue.KopiQueueDiagnostics.ActivitySourceName = "KopiQueue" -> string!
+const KopiQueue.KopiQueueDiagnostics.MeterName = "KopiQueue" -> string!
+const KopiQueue.KopiSubscriptionOptions.MaxCapacity = 100000 -> int
+override KopiQueue.AttemptError.Equals(object? obj) -> bool
+override KopiQueue.AttemptError.GetHashCode() -> int
+override KopiQueue.AttemptError.ToString() -> string!
+static KopiQueue.AttemptError.operator !=(KopiQueue.AttemptError? left, KopiQueue.AttemptError? right) -> bool
+static KopiQueue.AttemptError.operator ==(KopiQueue.AttemptError? left, KopiQueue.AttemptError? right) -> bool
+static KopiQueue.DefaultRetryPolicy.Instance.get -> KopiQueue.DefaultRetryPolicy!
+static KopiQueue.JobControl.Cancel(string! reason) -> KopiQueue.JobCancelException!
+static KopiQueue.JobControl.Snooze(System.TimeSpan delay) -> KopiQueue.JobSnoozeException!
+static KopiQueue.JobKindRegistry.GetKind(System.Type! argsType) -> string!
+static KopiQueue.JobKindRegistry.GetKind<TArgs>() -> string!
+static KopiQueue.PeriodicJob.Create<TArgs>(KopiQueue.PeriodicSchedule! schedule, System.Func<TArgs>! args, KopiQueue.InsertOptions? options = null) -> KopiQueue.PeriodicJob!
+static KopiQueue.PeriodicSchedule.Cron(string! expression, System.TimeZoneInfo? timeZone = null) -> KopiQueue.PeriodicSchedule!
+static KopiQueue.PeriodicSchedule.Every(System.TimeSpan interval) -> KopiQueue.PeriodicSchedule!
+static KopiQueue.Serialization.SystemTextJsonArgsSerializer.Default.get -> KopiQueue.Serialization.SystemTextJsonArgsSerializer!
+static readonly KopiQueue.Migrations.MigrateOptions.DefaultLockTimeout -> System.TimeSpan
+virtual KopiQueue.Worker<TArgs>.NextRetry(KopiQueue.Job<TArgs>! job) -> System.TimeSpan?
+virtual KopiQueue.Worker<TArgs>.Timeout(KopiQueue.Job<TArgs>! job) -> System.TimeSpan?

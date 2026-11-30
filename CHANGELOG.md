@@ -77,6 +77,7 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 
 ### Changed
 
+- The public API is frozen (NFR-API-01): the stable API only grows until 2.0. The driver API (`KQ0001`) is still experimental and can change. ([#64](https://github.com/sujanto-gaws/KopiQueue/issues/64))
 - **Breaking, from the API review** (NFR-API-01). Code written for `0.5.0-beta.1` that uses these needs changes ([#64](https://github.com/sujanto-gaws/KopiQueue/issues/64)):
   - **`JobDeleteManyAsync`** throws `ArgumentException` when no filter is set. Set the new `JobDeleteManyParams.AllJobs` to `true` to allow that. An empty `MetadataContains` doesn't count as a filter, because it matches every job.
   - **`InsertManyAsync` and `InsertManyFastAsync`** have separate overloads with and without a `DbTransaction`, as `InsertAsync` does. A `null` transaction now throws `ArgumentNullException`; before, the jobs were inserted and committed outside any caller's transaction. To insert without a transaction, leave the argument out.

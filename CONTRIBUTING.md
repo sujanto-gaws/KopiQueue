@@ -40,6 +40,20 @@ If a variable is unset, the fixture starts a Testcontainers container. Override 
 - Changes to SQL, the public API or concurrency code need **two** approving reviews. SQL changes need a reviewer who knows that database.
 - The build treats warnings as errors. Fix analyzer findings rather than suppressing them. If a suppression is truly needed, add a justification.
 
+### Public API
+
+The public API is frozen (NFR-API-01): the stable API only grows until 2.0. Each package lists its API in two files:
+
+- **`PublicAPI.Shipped.txt`** is the frozen API. Don't edit it in a feature or fix PR.
+- **`PublicAPI.Unshipped.txt`** lists what was added since. Put additions there. Maintainers move them to `Shipped` for a stable release.
+
+The build fails if a listed API is missing or a new one isn't listed. It can't tell whether a removal is allowed: a `*REMOVED*` line in `Unshipped` makes the build pass for any entry, so reviewers must check these lines:
+
+- **Stable entries:** never add a `*REMOVED*` line before 2.0. Changing a signature counts as a removal.
+- **Driver API entries, marked `[KQ0001]`:** these can still change, because the driver API is experimental until 2.0. Add `*REMOVED*[KQ0001]` followed by the old entry, and list the new one, if there is one. Say so in the changelog.
+
+Some additions also break existing code. The rules for those are in [docs/02-design.md §6.3](docs/02-design.md).
+
 ## Releases
 
 Maintainers release by pushing a `vX.Y.Z[-pre.N]` tag on `main`. The `publish` workflow runs the full CI and then pushes the tested packages to nuget.org. The process and the one-time setup are in [docs/03-plan.md §6.1](docs/03-plan.md#61-publishing-to-nuget).
