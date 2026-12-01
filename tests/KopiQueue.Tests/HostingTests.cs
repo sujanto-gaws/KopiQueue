@@ -93,6 +93,41 @@ public sealed class HostingTests
         Assert.Contains("Queue 'default': FetchPollInterval", Assert.Single(error.Failures), StringComparison.Ordinal);
     }
 
+    /// <summary>The times are checked when the host starts, even if it only inserts jobs.</summary>
+    [Theory]
+    [MemberData(nameof(KopiClientLifecycleTests.TooLongTimes), MemberType = typeof(KopiClientLifecycleTests))]
+    public async Task A_time_over_its_limit_fails_the_startup_of_an_insert_only_host(string setting, TimeSpan tooLong, string expected)
+    {
+        using var host = Host(
+            kq => kq.UseDriver(_ => new KopiClientLifecycleTests.IdleDriver()),
+            new() { [$"KopiQueue:{setting}"] = tooLong.ToString() });
+
+        var error = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Equal(expected, Assert.Single(error.Failures));
+    }
+
+    [Fact]
+    public async Task A_host_that_works_jobs_starts_and_stops_with_every_time_at_its_limit()
+    {
+        using var host = Host(
+            kq => kq.UseDriver(_ => new KopiClientLifecycleTests.IdleDriver()).AddQueue("default", 1)
+                .AddWorker(new KopiClientLifecycleTests.NoopWorker()).UseArgsSerializer(KopiClientLifecycleTests.Json),
+            new()
+            {
+                ["KopiQueue:JobTimeout"] = "49.00:00:00",
+                ["KopiQueue:SoftStopTimeout"] = "49.00:00:00",
+                ["KopiQueue:HardStopGrace"] = "49.00:00:00",
+                ["KopiQueue:SchedulerInterval"] = "45.00:00:00",
+                ["KopiQueue:ElectInterval"] = "37.00:00:00",
+                ["KopiQueue:LeaderTtl"] = "74.00:00:00",
+            });
+
+        await host.StartAsync(Ct);
+        Assert.True(host.Services.GetRequiredService<KopiClient>().IsWorking);
+        await host.StopAsync(Ct);
+    }
+
     [Fact]
     public async Task An_invalid_configuration_fails_host_startup_listing_every_problem()
     {

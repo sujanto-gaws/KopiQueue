@@ -14,10 +14,22 @@ public sealed partial class KopiClient
     private const int MaxQueueWorkers = 10_000;
 
     /// <summary>
-    /// The longest fetch poll interval and cooldown. .NET timers cannot wait longer than about 49.7 days: a producer
-    /// whose interval was longer would fail every wait and try again at once.
+    /// The longest time that a timer uses as it is: the fetch poll interval and cooldown, the job timeout, and the two stop
+    /// times. .NET timers cannot wait longer than about 49.7 days, and throw if asked to. The limits are whole days (#202).
     /// </summary>
-    internal static readonly TimeSpan MaxFetchWait = TimeSpan.FromDays(49);
+    internal static readonly TimeSpan MaxTimerWait = TimeSpan.FromDays(49);
+
+    /// <summary>The longest scheduler interval: with 10% jitter, its wait is at most 49.5 days.</summary>
+    internal static readonly TimeSpan MaxSchedulerInterval = TimeSpan.FromDays(45);
+
+    /// <summary>
+    /// The longest lease. A leader that is woken while it is being elected renews at once, and that renewal's timer can be
+    /// almost two-thirds of the lease (at most 49.33 days).
+    /// </summary>
+    internal static readonly TimeSpan MaxLeaderTtl = TimeSpan.FromDays(74);
+
+    /// <summary>The longest elect interval: the lease must be at least twice as long.</summary>
+    internal static readonly TimeSpan MaxElectInterval = TimeSpan.FromDays(37);
 
     private const string FetchPollIntervalRule = "must be positive, and at most 49 days";
     private const string FetchCooldownRule = "must not be negative, and at most 49 days";
@@ -302,21 +314,39 @@ public sealed partial class KopiClient
             }
         }
 
-        Check(options.JobTimeout > TimeSpan.Zero || options.JobTimeout == Timeout.InfiniteTimeSpan, nameof(KopiClientOptions.JobTimeout), "must be positive, or infinite");
+        Check(
+            (options.JobTimeout > TimeSpan.Zero && options.JobTimeout <= MaxTimerWait) || options.JobTimeout == Timeout.InfiniteTimeSpan,
+            nameof(KopiClientOptions.JobTimeout),
+            "must be positive, and at most 49 days, or infinite");
         Check(IsValidFetchPollInterval(options.FetchPollInterval), nameof(KopiClientOptions.FetchPollInterval), FetchPollIntervalRule);
         Check(IsValidFetchCooldown(options.FetchCooldown), nameof(KopiClientOptions.FetchCooldown), FetchCooldownRule);
         Check(options.FetchBatchMax >= 1, nameof(KopiClientOptions.FetchBatchMax), "must be at least 1");
-        Check(options.SoftStopTimeout is null || options.SoftStopTimeout >= TimeSpan.Zero, nameof(KopiClientOptions.SoftStopTimeout), "must not be negative");
-        Check(options.HardStopGrace >= TimeSpan.Zero, nameof(KopiClientOptions.HardStopGrace), "must not be negative");
+        Check(
+            options.SoftStopTimeout is null || (options.SoftStopTimeout >= TimeSpan.Zero && options.SoftStopTimeout <= MaxTimerWait),
+            nameof(KopiClientOptions.SoftStopTimeout),
+            "must not be negative, and at most 49 days, or null for no timeout");
+        Check(
+            options.HardStopGrace >= TimeSpan.Zero && options.HardStopGrace <= MaxTimerWait,
+            nameof(KopiClientOptions.HardStopGrace),
+            "must not be negative, and at most 49 days");
         Check(options.ClientId is null || !string.IsNullOrWhiteSpace(options.ClientId), nameof(KopiClientOptions.ClientId), "must not be empty");
         Check(options.ClientId is null || options.ClientId.Length <= MaxClientIdLength, nameof(KopiClientOptions.ClientId), $"must be at most {MaxClientIdLength} characters");
-        Check(options.ElectInterval > TimeSpan.Zero, nameof(KopiClientOptions.ElectInterval), "must be positive");
-        Check(options.LeaderTtl >= options.ElectInterval * 2, nameof(KopiClientOptions.LeaderTtl), "must be at least twice ElectInterval");
+        var validElectInterval = options.ElectInterval > TimeSpan.Zero && options.ElectInterval <= MaxElectInterval;
+        Check(validElectInterval, nameof(KopiClientOptions.ElectInterval), "must be positive, and at most 37 days");
+
+        // Doubling an invalid interval could overflow, and it already has its own error.
+        Check(
+            options.LeaderTtl <= MaxLeaderTtl && (!validElectInterval || options.LeaderTtl >= options.ElectInterval * 2),
+            nameof(KopiClientOptions.LeaderTtl),
+            "must be at least twice ElectInterval, and at most 74 days");
         Check(
             options.QueueRetention is null || options.QueueRetention >= MinQueueRetention,
             nameof(KopiClientOptions.QueueRetention),
             "must be at least 5 minutes (clients mark their queues worked every minute), or null to keep queues");
-        Check(options.SchedulerInterval > TimeSpan.Zero, nameof(KopiClientOptions.SchedulerInterval), "must be positive");
+        Check(
+            options.SchedulerInterval > TimeSpan.Zero && options.SchedulerInterval <= MaxSchedulerInterval,
+            nameof(KopiClientOptions.SchedulerInterval),
+            "must be positive, and at most 45 days");
         Check(
             options.RescueStuckJobsAfter is null
                 || (options.RescueStuckJobsAfter > TimeSpan.Zero
@@ -342,9 +372,9 @@ public sealed partial class KopiClient
         }
     }
 
-    private static bool IsValidFetchPollInterval(TimeSpan value) => value > TimeSpan.Zero && value <= MaxFetchWait;
+    private static bool IsValidFetchPollInterval(TimeSpan value) => value > TimeSpan.Zero && value <= MaxTimerWait;
 
-    private static bool IsValidFetchCooldown(TimeSpan value) => value >= TimeSpan.Zero && value <= MaxFetchWait;
+    private static bool IsValidFetchCooldown(TimeSpan value) => value >= TimeSpan.Zero && value <= MaxTimerWait;
 
     /// <summary>
     /// A queue's poll interval and cooldown (FR-QUE-06): its own, or the client's where it has none. They only apply to

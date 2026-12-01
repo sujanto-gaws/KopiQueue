@@ -490,7 +490,10 @@ public sealed class KopiClientOptions
     /// </summary>
     public string? ClientId { get; init; }
 
-    /// <summary>How long a job may run unless its worker says. Default: 1 minute; <see cref="Timeout.InfiniteTimeSpan"/> for no limit.</summary>
+    /// <summary>
+    /// How long a job may run unless its worker says. Default: 1 minute; at most 49 days, or
+    /// <see cref="Timeout.InfiniteTimeSpan"/> for no limit.
+    /// </summary>
     public TimeSpan JobTimeout { get; init; } = TimeSpan.FromMinutes(1);
 
     /// <summary>When a failed job runs again, unless its worker says. Default: <see cref="DefaultRetryPolicy"/>.</summary>
@@ -538,25 +541,26 @@ public sealed class KopiClientOptions
 
     /// <summary>
     /// How long <see cref="KopiClient.StopAsync"/> waits for running jobs before it cancels them. Default:
-    /// <c>null</c>, which waits until the stop's token fires.
+    /// <c>null</c>, which waits until the stop's token fires; otherwise at most 49 days.
     /// </summary>
     public TimeSpan? SoftStopTimeout { get; init; }
 
     /// <summary>
     /// After a hard stop cancels the running jobs, how long to wait for them to finish, and then for their outcomes to be
-    /// written. Default: 5 s.
+    /// written. Default: 5 s; at most 49 days.
     /// </summary>
     public TimeSpan HardStopGrace { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// How often a client that works jobs tries to become leader, and how often the leader renews its lease.
-    /// Default: 5 s.
+    /// Default: 5 s; at most 37 days.
     /// </summary>
     public TimeSpan ElectInterval { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// How long a leader's lease lasts after each renewal: at least twice <see cref="ElectInterval"/>. A leader that cannot
-    /// renew steps down when a third of it is left; a crashed leader is replaced once it expires. Default: 15 s.
+    /// renew steps down when a third of it is left; a crashed leader is replaced once it expires. Default: 15 s;
+    /// at most 74 days.
     /// </summary>
     public TimeSpan LeaderTtl { get; init; } = TimeSpan.FromSeconds(15);
 
@@ -570,7 +574,7 @@ public sealed class KopiClientOptions
     /// <summary>
     /// How often the leader's scheduler makes due scheduled and retryable jobs available,
     /// with ±10% jitter. A job is therefore eligible within about this long after its due time. A retry or snooze
-    /// due within one interval is made available at once instead. Default: 5 s.
+    /// due within one interval is made available at once instead. Default: 5 s; at most 45 days.
     /// </summary>
     public TimeSpan SchedulerInterval { get; init; } = TimeSpan.FromSeconds(5);
 

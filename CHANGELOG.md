@@ -12,7 +12,9 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 ### Fixed
 
 - `FetchPollInterval` and `FetchCooldown` can be at most 49 days, and a longer value is now a configuration error. Before, a poll interval longer than .NET timers allow (about 49.7 days) made a client that works jobs log warnings without pausing, and it stopped polling for jobs, pauses and cancels.
-- A job whose timeout is too long for a timer (more than about 49.7 days) now fails with a clear error, and is retried or discarded by the usual rules (FR-EXE-05, FR-EXE-08). This applies to `JobTimeout` and to a worker's own `Timeout`. Before, the job never ran and stayed `running`, and by default it wasn't rescued until that timeout had passed. ([#202](https://github.com/sujanto-gaws/KopiQueue/issues/202))
+- A job whose timeout is too long for a timer (more than about 49.7 days) now fails with a clear error, and is retried or discarded by the usual rules (FR-EXE-05, FR-EXE-08). This applies to a worker's own `Timeout`; `JobTimeout` also has the startup limit below. Before, the job never ran and stayed `running`, and by default it wasn't rescued until that timeout had passed. ([#202](https://github.com/sujanto-gaws/KopiQueue/issues/202))
+- These settings now have limits, because .NET timers can't wait longer than about 49.7 days (FR-DEF-04, FR-EXE-05, FR-HST-02, FR-HST-03, FR-MNT-01, FR-MNT-02). `JobTimeout` (unless it's infinite), `SoftStopTimeout` and `HardStopGrace` can be at most 49 days, `SchedulerInterval` 45, `LeaderTtl` 74 and `ElectInterval` 37. A longer value is now a configuration error. Before, values too long for a timer could leave jobs stuck, make stopping fail, or stop leader election or maintenance without an error in the log. `TimeSpan.MaxValue` for `JobTimeout`, `ElectInterval` or `LeaderTtl` threw an `OverflowException` at startup. ([#202](https://github.com/sujanto-gaws/KopiQueue/issues/202))
+  - **When upgrading:** an app with a value over these limits won't start, even if the value worked before. For hosted apps, that includes apps that only insert jobs.
 
 ## [0.6.0-beta.1] - 2026-11-30
 
