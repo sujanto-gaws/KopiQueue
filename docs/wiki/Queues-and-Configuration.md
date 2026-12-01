@@ -58,22 +58,22 @@ To do this in code, call `Configure` **after** `AddQueue`, because `AddQueue` re
 |---|---|---|
 | `Queues` | None | The queues to work, and how many jobs each can run at once (`MaxWorkers`, 1 to 10,000). Queues can also have [their own fetch settings](#fetch-settings-for-one-queue) |
 | `ClientId` | Machine name, process ID and a random suffix | Names this client in its jobs and when it leads. At most 127 characters |
-| `JobTimeout` | 1 minute | How long an attempt can run, unless its worker sets a timeout |
+| `JobTimeout` | 1 minute | How long an attempt can run, unless its worker sets a timeout. At most 49 days, or `Timeout.InfiniteTimeSpan` for no timeout |
 | `FetchPollInterval` | 1 second | How often to look for jobs when nothing wakes the client. At most 49 days |
 | `FetchCooldown` | 100 ms | The shortest time between two fetches from a queue. At most 49 days |
 | `FetchBatchMax` | 1,000 | The most jobs to take in one fetch |
 | `NotificationMode` | `Auto` | `Auto` listens for notifications if the database supports them. `ListenNotify` requires them, and `PollOnly` never uses them |
 | `CompleterMode` | `Batch` | How results are saved: `Batch` (fewest writes), `Async` (separately) or `Inline` (before starting another job; mainly for tests) |
-| `SoftStopTimeout` | None | How long to wait for running jobs when stopping. By default, the client waits as long as the host allows |
-| `HardStopGrace` | 5 seconds | After cancelling running jobs, how long to wait for them to stop, and then for their results to be saved |
-| `SchedulerInterval` | 5 seconds | How often the leader makes due jobs available |
+| `SoftStopTimeout` | None | How long to wait for running jobs when stopping. By default, the client waits as long as the host allows. At most 49 days |
+| `HardStopGrace` | 5 seconds | After cancelling running jobs, how long to wait for them to stop, and then for their results to be saved. At most 49 days |
+| `SchedulerInterval` | 5 seconds | How often the leader makes due jobs available. At most 45 days |
 | `RescueStuckJobsAfter` | `JobTimeout` + 1 hour | When a running job counts as [stuck](Errors-Retries-and-Cancellation#stuck-jobs). 1 hour if `JobTimeout` is infinite |
 | `CompletedJobRetention` | 24 hours | How long to keep completed jobs. `null` keeps them forever |
 | `CancelledJobRetention` | 24 hours | The same, for cancelled jobs |
 | `DiscardedJobRetention` | 7 days | The same, for discarded jobs |
 | `QueueRetention` | 24 hours | How long to keep the details of a queue that no client works. At least 5 minutes; `null` keeps them forever |
-| `ElectInterval` | 5 seconds | How often clients try to become the leader, and the leader renews its lease |
-| `LeaderTtl` | 15 seconds | How long the leader's lease lasts. At least twice `ElectInterval` |
+| `ElectInterval` | 5 seconds | How often clients try to become the leader, and the leader renews its lease. At most 37 days |
+| `LeaderTtl` | 15 seconds | How long the leader's lease lasts. At least twice `ElectInterval`, and at most 74 days |
 | `UniqueArgsEncoding` | `GoCompatible` | How args are written into unique keys. Changing it changes the keys, so new jobs won't match existing ones |
 | `MigrateOnStartup` | `false` | Whether to [update the schema](Schema-Migrations#when-the-app-starts) when the host starts |
 

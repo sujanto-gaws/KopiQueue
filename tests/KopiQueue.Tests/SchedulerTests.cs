@@ -86,7 +86,7 @@ public sealed class SchedulerTests
     {
         var errors = KopiClient.ConfigurationErrors(new KopiClientOptions { SchedulerInterval = TimeSpan.FromSeconds(seconds) });
 
-        Assert.Contains("KopiClientOptions.SchedulerInterval must be positive.", errors);
+        Assert.Contains("KopiClientOptions.SchedulerInterval must be positive, and at most 45 days.", errors);
     }
 
     [Fact]

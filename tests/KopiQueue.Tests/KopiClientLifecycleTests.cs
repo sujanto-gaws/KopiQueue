@@ -198,7 +198,7 @@ public sealed class KopiClientLifecycleTests
                 "Queue 'a': FetchCooldown must not be negative, and at most 49 days, or null for the client's.",
             ],
             errors);
-        foreach (var (poll, cooldown) in new[] { (TimeSpan.FromTicks(1), TimeSpan.Zero), (KopiClient.MaxFetchWait, KopiClient.MaxFetchWait) })
+        foreach (var (poll, cooldown) in new[] { (TimeSpan.FromTicks(1), TimeSpan.Zero), (KopiClient.MaxTimerWait, KopiClient.MaxTimerWait) })
         {
             Assert.Empty(KopiClient.ConfigurationErrors(new KopiClientOptions
             {
@@ -215,14 +215,116 @@ public sealed class KopiClientLifecycleTests
     public async Task The_longest_fetch_settings_are_waits_that_a_timer_accepts()
     {
         using var cancelled = new CancellationTokenSource();
-        var wait = new Execution.WakeSignal().WaitAsync(KopiClient.MaxFetchWait, TimeProvider.System, cancelled.Token);
-        var delay = Task.Delay(KopiClient.MaxFetchWait, TimeProvider.System, cancelled.Token);
+        var wait = new Execution.WakeSignal().WaitAsync(KopiClient.MaxTimerWait, TimeProvider.System, cancelled.Token);
+        var delay = Task.Delay(KopiClient.MaxTimerWait, TimeProvider.System, cancelled.Token);
 
         Assert.False(wait.IsCompleted); // a wait that is too long fails at once
         Assert.False(delay.IsCompleted);
         await cancelled.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => delay);
+    }
+
+    /// <summary>Each time with a limit, its limit in days, and its rule. The numbers are repeated here on purpose (#202).</summary>
+    private static readonly (string Setting, int Days, string Rule)[] Limits =
+    [
+        (nameof(KopiClientOptions.JobTimeout), 49, "must be positive, and at most 49 days, or infinite"),
+        (nameof(KopiClientOptions.SoftStopTimeout), 49, "must not be negative, and at most 49 days, or null for no timeout"),
+        (nameof(KopiClientOptions.HardStopGrace), 49, "must not be negative, and at most 49 days"),
+        (nameof(KopiClientOptions.SchedulerInterval), 45, "must be positive, and at most 45 days"),
+        (nameof(KopiClientOptions.ElectInterval), 37, "must be positive, and at most 37 days"),
+        (nameof(KopiClientOptions.LeaderTtl), 74, "must be at least twice ElectInterval, and at most 74 days"),
+    ];
+
+    public static TheoryData<string, TimeSpan> LongestTimes()
+    {
+        var data = new TheoryData<string, TimeSpan>();
+        foreach (var (setting, days, _) in Limits)
+        {
+            data.Add(setting, TimeSpan.FromDays(days));
+        }
+
+        return data;
+    }
+
+    public static TheoryData<string, TimeSpan, string> TooLongTimes()
+    {
+        var data = new TheoryData<string, TimeSpan, string>();
+        foreach (var (setting, days, rule) in Limits)
+        {
+            data.Add(setting, TimeSpan.FromDays(days) + TimeSpan.FromMilliseconds(1), $"KopiClientOptions.{setting} {rule}.");
+            data.Add(setting, TimeSpan.MaxValue, $"KopiClientOptions.{setting} {rule}.");
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(LongestTimes))]
+    public async Task A_client_starts_and_stops_with_each_time_at_its_limit(string setting, TimeSpan limit)
+    {
+        var client = new KopiClient(new IdleDriver(), WithTime(setting, limit));
+
+        await client.StartAsync(Ct);
+        Assert.True(client.IsWorking);
+        await client.StopAsync(Ct);
+    }
+
+    [Theory]
+    [MemberData(nameof(TooLongTimes))]
+    public async Task A_time_over_its_limit_fails_start_with_only_its_own_error(string setting, TimeSpan tooLong, string expected)
+    {
+        var driver = new IdleDriver();
+        var client = new KopiClient(driver, WithTime(setting, tooLong));
+
+        var error = await Assert.ThrowsAsync<KopiQueueConfigurationException>(() => client.StartAsync(Ct));
+
+        Assert.Equal(expected, error.Message);
+        Assert.Equal(0, driver.Fetches);
+        Assert.False(client.IsWorking);
+    }
+
+    [Fact]
+    public void The_lease_is_compared_with_the_elect_interval_only_when_neither_is_too_long()
+    {
+        const string interval = "KopiClientOptions.ElectInterval must be positive, and at most 37 days.";
+        const string lease = "KopiClientOptions.LeaderTtl must be at least twice ElectInterval, and at most 74 days.";
+        static List<string> Errors(TimeSpan elect, TimeSpan ttl) =>
+            KopiClient.ConfigurationErrors(new KopiClientOptions { ElectInterval = elect, LeaderTtl = ttl });
+
+        var (longest, longestLease) = (TimeSpan.FromDays(37), TimeSpan.FromDays(74));
+        Assert.Empty(Errors(longest, longestLease));
+        Assert.Equal([lease], Errors(longest, longestLease - TimeSpan.FromTicks(1)));
+        Assert.Equal([lease], Errors(TimeSpan.FromSeconds(5), TimeSpan.MinValue));
+        Assert.Equal([interval], Errors(TimeSpan.MaxValue, TimeSpan.FromSeconds(15)));
+        Assert.Equal([interval], Errors(TimeSpan.MinValue, TimeSpan.FromSeconds(15)));
+        Assert.Equal([interval, lease], Errors(TimeSpan.MaxValue, TimeSpan.MaxValue));
+    }
+
+    [Fact]
+    public void An_infinite_job_timeout_and_no_soft_stop_timeout_are_still_valid() =>
+        Assert.Empty(KopiClient.ConfigurationErrors(new KopiClientOptions { JobTimeout = Timeout.InfiniteTimeSpan, SoftStopTimeout = null }));
+
+    [Fact]
+    public async Task The_longest_times_are_waits_that_a_timer_accepts_after_jitter_and_the_step_down_margin()
+    {
+        TimeSpan[] waits =
+        [
+            KopiClient.MaxTimerWait,
+            KopiClient.MaxSchedulerInterval * 1.1,
+            KopiClient.MaxElectInterval * 1.1,
+            KopiClient.MaxLeaderTtl - (KopiClient.MaxLeaderTtl / 3),
+        ];
+        foreach (var wait in waits)
+        {
+            using var cancelled = new CancellationTokenSource();
+            using var timer = new CancellationTokenSource(wait, TimeProvider.System); // throws if it is too long
+            var delay = Task.Delay(wait, TimeProvider.System, cancelled.Token);
+
+            Assert.False(delay.IsCompleted);
+            await cancelled.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => delay);
+        }
     }
 
     [Fact]
@@ -244,10 +346,31 @@ public sealed class KopiClientLifecycleTests
         FetchPollInterval = TimeSpan.FromMilliseconds(20),
     };
 
+    /// <summary>A client that works jobs, with one time set. An elect interval gets the longest lease, so only its own limit matters.</summary>
+    private static KopiClientOptions WithTime(string setting, TimeSpan value)
+    {
+        var defaults = new KopiClientOptions();
+        TimeSpan Time(string name, TimeSpan otherwise) => name == setting ? value : otherwise;
+        return new KopiClientOptions
+        {
+            Queues = TwoQueues(),
+            Workers = Workers(),
+            ArgsSerializer = Json,
+            JobTimeout = Time(nameof(KopiClientOptions.JobTimeout), defaults.JobTimeout),
+            SoftStopTimeout = setting == nameof(KopiClientOptions.SoftStopTimeout) ? value : null,
+            HardStopGrace = Time(nameof(KopiClientOptions.HardStopGrace), defaults.HardStopGrace),
+            SchedulerInterval = Time(nameof(KopiClientOptions.SchedulerInterval), defaults.SchedulerInterval),
+            ElectInterval = Time(nameof(KopiClientOptions.ElectInterval), defaults.ElectInterval),
+            LeaderTtl = setting == nameof(KopiClientOptions.ElectInterval)
+                ? TimeSpan.FromDays(74)
+                : Time(nameof(KopiClientOptions.LeaderTtl), defaults.LeaderTtl),
+        };
+    }
+
     private static Dictionary<string, QueueOptions> TwoQueues() =>
         new() { ["a"] = new() { MaxWorkers = 2 }, ["b"] = new() { MaxWorkers = 1 } };
 
-    private static readonly TimeSpan TooLong = KopiClient.MaxFetchWait + TimeSpan.FromTicks(1);
+    private static readonly TimeSpan TooLong = KopiClient.MaxTimerWait + TimeSpan.FromTicks(1);
 
     private static Dictionary<string, QueueOptions> OneQueue(QueueOptions options) => new() { ["a"] = options };
 

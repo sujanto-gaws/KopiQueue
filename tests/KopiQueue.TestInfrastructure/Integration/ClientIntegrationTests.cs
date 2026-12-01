@@ -50,6 +50,42 @@ public abstract class ClientIntegrationTests<TFixture>(TFixture db)
         }
     }
 
+    /// <summary>
+    /// Only a leader's scheduler makes a scheduled job available. The second client can only become leader in time if the
+    /// first one resigned, because the first one's lease lasts 74 days (#202).
+    /// </summary>
+    [Fact]
+    public async Task Clients_with_every_time_at_its_limit_lead_work_jobs_and_resign_when_they_stop()
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var driver = schema.Driver;
+
+        for (var i = 1; i <= 2; i++)
+        {
+            var inserted = await driver.GetExecutor().JobInsertManyAsync([DueScheduledJob()], Ct);
+            var client = new KopiClient(driver, new KopiClientOptions
+            {
+                Queues = new Dictionary<string, QueueOptions> { ["it"] = new() { MaxWorkers = 5 } },
+                Workers = new WorkerRegistry().Add(new ScriptedWorker()),
+                ClientId = $"longest-{i}",
+                FetchPollInterval = TimeSpan.FromMilliseconds(100),
+                JobTimeout = KopiClient.MaxTimerWait,
+                SoftStopTimeout = KopiClient.MaxTimerWait,
+                HardStopGrace = KopiClient.MaxTimerWait,
+                SchedulerInterval = KopiClient.MaxSchedulerInterval,
+                ElectInterval = KopiClient.MaxElectInterval,
+                LeaderTtl = KopiClient.MaxLeaderTtl,
+            });
+            await client.StartAsync(Ct);
+            await using (new StoppingClient(client))
+            {
+                var job = await WaitForAsync(driver, inserted[0].Job.Id, j => j.State == JobState.Completed);
+
+                Assert.Equal([$"longest-{i}"], job.AttemptedBy);
+            }
+        }
+    }
+
     [Fact]
     public async Task A_failing_job_is_retried_until_it_succeeds_with_each_error_recorded()
     {
@@ -308,6 +344,12 @@ public abstract class ClientIntegrationTests<TFixture>(TFixture db)
     private static JobInsertParams Params(string script) => new()
     {
         Kind = "it_script", ArgsJson = $$"""{"script":"{{script}}"}""", Queue = "it", State = JobState.Available, Priority = 1, MaxAttempts = 25,
+    };
+
+    private static JobInsertParams DueScheduledJob() => new()
+    {
+        Kind = "it_script", ArgsJson = """{"script":"ok"}""", Queue = "it", State = JobState.Scheduled, Priority = 1, MaxAttempts = 25,
+        ScheduledAt = DateTimeOffset.UtcNow.AddMinutes(-1),
     };
 
     private static async Task<StoppingClient> StartedAsync(IKopiDriver driver, ScriptedWorker worker) =>

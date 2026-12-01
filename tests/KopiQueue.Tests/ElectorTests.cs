@@ -224,6 +224,38 @@ public sealed class ElectorTests
         Assert.True(waited < Interval, $"Won {waited} after the resignation, not at the next interval.");
     }
 
+    /// <summary>This renewal has the longest timer, so it sets the limit on the lease. Fake timers accept any time, so these are real.</summary>
+    [Fact]
+    public async Task A_leader_woken_while_it_was_being_elected_renews_at_once_with_the_longest_lease()
+    {
+        var lease = new FakeLease(TimeProvider.System);
+        var connection = new FakeConnection();
+        await using var notifier = new Notifier(new FakeListener(connection));
+        await notifier.StartAndResyncAsync(Ct);
+        lease.BeforeElecting = async () =>
+        {
+            // Subscribers are called in order, and the elector subscribed first: it has been woken once this one hears.
+            var heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var subscription = notifier.Subscribe(NotificationTopic.Leadership, _ => heard.TrySetResult(), onResync: () => { });
+            connection.Send(NotificationTopic.Leadership, """{"leader_id" : "other", "action" : "resigned"}""");
+            await heard.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        };
+        await using var elector = new Elector(
+            lease,
+            new ElectorOptions { ClientId = "me", ElectInterval = KopiClient.MaxElectInterval, LeaderTtl = KopiClient.MaxLeaderTtl },
+            notifier);
+
+        await elector.StartAsync(Ct);
+        var limit = DateTime.UtcNow.AddSeconds(20);
+        while (lease.Renewals == 0 && DateTime.UtcNow < limit)
+        {
+            await Task.Delay(10, Ct);
+        }
+
+        await elector.StopAsync(Ct); // throws if the election loop ended with an error
+        Assert.Equal((1, 1, 1), (lease.Attempts, lease.Renewals, lease.Resignations));
+    }
+
     [Fact]
     public async Task Its_own_resignation_and_unknown_messages_do_not_wake_a_follower()
     {
@@ -367,6 +399,8 @@ public sealed class ElectorTests
 
         public Action? OnResign { get; set; }
 
+        public Func<Task>? BeforeElecting { get; set; }
+
         public DriverCapabilities Capabilities { get; } = new() { ListenNotify = true, BulkCopy = false };
 
         public void Hold(string holder, TimeSpan ttl)
@@ -385,12 +419,17 @@ public sealed class ElectorTests
             }
         }
 
-        public Task<bool> LeaderAttemptElectAsync(LeaderElectParams parameters, CancellationToken cancellationToken)
+        public async Task<bool> LeaderAttemptElectAsync(LeaderElectParams parameters, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _attempts);
+            if (BeforeElecting is { } before)
+            {
+                await before();
+            }
+
             if (DatabaseDown)
             {
-                return Task.FromException<bool>(new DbExceptionStub("The database is unreachable."));
+                throw new DbExceptionStub("The database is unreachable.");
             }
 
             lock (_lock)
@@ -399,10 +438,10 @@ public sealed class ElectorTests
                 if (Holder is null || ExpiresAt < now || Holder == parameters.LeaderId)
                 {
                     (Holder, ExpiresAt) = (parameters.LeaderId, now + parameters.Ttl);
-                    return Task.FromResult(true);
+                    return true;
                 }
 
-                return Task.FromResult(false);
+                return false;
             }
         }
 

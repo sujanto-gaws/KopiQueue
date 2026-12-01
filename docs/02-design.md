@@ -634,6 +634,7 @@ Implemented in plan task 3.1 (`Execution/Elector`, driver operations `LeaderAtte
 - A holder that tries to win again keeps the lease, so the attempt is safe to repeat.
 - The TTL (default 15 s, at least 2 × ElectInterval) is larger than ElectInterval (5 s) plus jitter (±10%), so one slow renewal does not cost leadership.
 - **Safety margin:** the leader steps down at TTL − TTL/3 after the start of its last successful election or renewal, measured on its own clock before the statement was sent, unless a renewal succeeds first. Each renewal is cancelled at that time, so a hung connection cannot delay it. Losing the lease to another client (renewal returns no row) steps down at once. Stepping down awaits the leadership callback, which stops the maintenance services (task 3.2) **before** the lease can pass to another client. Maintenance must also be safe when two leaders briefly overlap: every maintenance statement is idempotent and uses `SKIP LOCKED`.
+- **Limits** ([#202](https://github.com/sujanto-gaws/KopiQueue/issues/202)): `LeaderTtl` is at most 74 days and `ElectInterval` at most 37, in every notification mode. A leader woken while it is being elected renews at once, and that renewal's timer can be almost 2/3 of the TTL. At 74 days that is 49.33 days; .NET timers can't wait longer than about 49.7 days. `ElectInterval` alone could be 45 days with jitter, but the TTL has to be at least twice as long. The limits don't cover a clock that moves back by more than about 9 hours just after an election or renewal.
 - **Waking:** a follower tries at once when another client's `resigned` notification arrives, and after the notifier reconnects. Its own resignation, and other messages, are ignored. Nothing is announced on election, as River (§4.3).
 - **Stop:** the leader steps down, then resigns, within `HardStopGrace` (§5.9 step 5). Disposing without stopping, like a crash, leaves the lease to expire.
 - Only a client that works jobs elects; an insert-only client never touches the lease (§6.2).
@@ -1264,18 +1265,18 @@ With no middleware registered, inserts take exactly the path they took before.
 | `FetchPollInterval` | 1 s | Positive, at most 49 days: .NET timers can't wait longer than about 49.7 days. PostgreSQL: 5 s is recommended in poll-only mode. SQL Server: 1 s; 100 ms is safe (an empty poll costs about 3 logical reads, spike 0.10) |
 | `FetchBatchMax` | 1,000 | Upper bound on rows per fetch. Hard limit of 2,000 on SQL Server, to stay below lock escalation (spike 0.9) |
 | `FetchCooldown` | 100 ms | Not negative, at most 49 days |
-| `JobTimeout` | 1 min | `Timeout.InfiniteTimeSpan` allowed |
+| `JobTimeout` | 1 min | Positive, at most 49 days, or `Timeout.InfiniteTimeSpan`. A worker's own timeout isn't checked at startup (§5.2) |
 | `MaxAttempts` | 25 | |
 | `RescueStuckJobsAfter` | JobTimeout + 1 h (1 h when `JobTimeout` is infinite) | Rescuer (task 3.4, §5.7). Greater than `JobTimeout`; a worker's longer timeout wins; no timeout means no rescue by age. Also an upper bound on how long a job may run (at-least-once) |
 | `CompletedJobRetention` / `Cancelled` / `Discarded` | 24 h / 24 h / 7 d | Job cleaner (task 3.5, §5.7): how long a finalised job is kept after its `finalized_at`. Positive, no minimum. `null` = never delete that state's jobs; all three `null` = no job cleaner |
 | `QueueRetention` | 24 h | Queue cleaner (task 3.5): how long a queue row is kept after no client has worked the queue. At least 5 min, since clients mark their queues worked every minute (§3.8). `null` = never delete |
-| `ElectInterval` / `LeaderTtl` | 5 s / 15 s | `LeaderTtl` at least 2 × `ElectInterval` (task 3.1, §5.5) |
-| `SchedulerInterval` | 5 s | Positive. The leader's scheduler (task 3.3, §5.7), with ±10% jitter; the executor makes a retry or snooze due within it `available` at once |
+| `ElectInterval` / `LeaderTtl` | 5 s / 15 s | At most 37 and 74 days; `LeaderTtl` at least 2 × `ElectInterval` (task 3.1, §5.5) |
+| `SchedulerInterval` | 5 s | Positive, at most 45 days (49.5 with jitter). The leader's scheduler (task 3.3, §5.7), with ±10% jitter; the executor makes a retry or snooze due within it `available` at once |
 | `NotificationMode` | `Auto` | `Auto` \| `ListenNotify` \| `PollOnly`. SQL Server is always `PollOnly` (plus LocalWaker) |
 | `NotifierConnectionString` | `null` (derived from the data source) | PostgreSQL, on `NpgsqlDriverOptions` (task 2.2): a direct connection for LISTEN when the data source goes through PgBouncer in transaction mode or a proxy. KQ always forces `Pooling=false` on it |
 | `NotifierKeepAlive` | 5 s | PostgreSQL, on `NpgsqlDriverOptions` (task 2.2), 1 s to 1 day, rounded up to whole seconds: Npgsql `Keepalive` on the notifier connection. A silently dead connection is detected after about 2× this value; without it, it is never detected (spike 0.7) |
-| `SoftStopTimeout` | null (use host token) | |
-| `HardStopGrace` | 5 s | After a hard stop: how long to wait for workers to unwind, and again for the completer to write |
+| `SoftStopTimeout` | null (use host token) | Not negative, at most 49 days |
+| `HardStopGrace` | 5 s | Not negative, at most 49 days. After a hard stop: how long to wait for workers to unwind, and again for the completer to write |
 | `CompleterMode` | `Batch` | `Batch` \| `Async` \| `Inline` |
 | `MigrateOnStartup` | `false` | Hosted clients only (task 6.7, FR-MIG-07, §8) |
 
