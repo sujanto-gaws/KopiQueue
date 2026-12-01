@@ -1,0 +1,4 @@
+/* Hide docfx's own logo, which would look like KopiQueue's. */
+#logo {
+  display: none;
+}

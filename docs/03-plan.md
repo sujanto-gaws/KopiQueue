@@ -203,7 +203,7 @@ Each task lists the requirement IDs it satisfies. Estimates are in engineer-days
 | 7.7 | Docs polish, upgrade guide, Hangfire/Quartz migration guides, CHANGELOG | 3 | NFR-API-03 |
 | 7.8 | Bug-fix buffer | 6 | — |
 | 7.9 | Fetch settings per queue: poll interval and cooldown ([#185](https://github.com/sujanto-gaws/KopiQueue/issues/185)) | not estimated | FR-QUE-06 |
-| 7.10 | Generated API reference, covering every public member ([#196](https://github.com/sujanto-gaws/KopiQueue/issues/196)) | not estimated | NFR-API-03 |
+| 7.10 | Generated API reference, covering every public member ([#196](https://github.com/sujanto-gaws/KopiQueue/issues/196)) | 2 | NFR-API-03 |
 
 **Other open issues** (not tasks, and not estimated):
 
@@ -232,10 +232,10 @@ Each task lists the requirement IDs it satisfies. Estimates are in engineer-days
 | M4 | 18.5 |
 | M5 | 29.5 |
 | M6 | 25 |
-| M7 | 35.5 |
-| **Total** | **≈ 207 ed** |
+| M7 | 37.5 |
+| **Total** | **≈ 209 ed** |
 
-At 2 FTE that is about 101 working days, or 20 weeks, of pure task time. The 28-week schedule leaves about 29% slack.
+At 2 FTE that is about 105 working days, or 21 weeks, of pure task time. The 28-week schedule leaves about 25% slack. Task 7.9 isn't estimated yet, so it isn't included.
 Adding SQL Server costs about 44 ed and 4 calendar weeks compared with plan v0.1.
 
 ## 6. Engineering practices
@@ -255,7 +255,7 @@ Adding SQL Server costs about 44 ed and 4 calendar weeks compared with plan v0.1
 Releases are published by [`.github/workflows/publish.yml`](../.github/workflows/publish.yml):
 
 1. **Trigger:** a tag `vX.Y.Z` or `vX.Y.Z-pre.N` pushed on a commit on `main`. MinVer sets the package version from the tag.
-2. **Checks:** the workflow runs the full CI ([`ci.yml`](../.github/workflows/ci.yml): build, pack, PostgreSQL 14–18, SQL Server 2019–2025) as a reusable workflow. It then publishes **the exact `.nupkg` files CI built and tested**; nothing is rebuilt. Two guards run before the push:
+2. **Checks:** the workflow runs the full CI ([`ci.yml`](../.github/workflows/ci.yml): build, pack, API reference, PostgreSQL 14–18, SQL Server 2019–2025) as a reusable workflow. It then publishes **the exact `.nupkg` files CI built and tested**; nothing is rebuilt. Two guards run before the push:
    - the tag must be on `main`;
    - all 8 package IDs must exist at the tag's version.
 3. **Push:** to nuget.org, with symbol packages, using `--skip-duplicate`, so a re-run after a partial failure is safe. Then a GitHub release is created, with generated notes and the packages attached. A tag containing `-` is marked as a prerelease.
