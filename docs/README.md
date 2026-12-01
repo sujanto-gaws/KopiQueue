@@ -36,6 +36,24 @@ The pages in `docs/wiki/` are the source of the GitHub wiki. Wiki pages can be c
 - **The wiki describes one version**, which `Home.md` names. Publish pages for a new version when that version is released.
 - **To publish,** clone `https://github.com/sujanto-gaws/KopiQueue.wiki.git`. Before copying anything, check the wiki for changes that aren't in `docs/wiki/`, so you don't overwrite them. Then copy the files from `main`, delete any pages that were removed, and push to its `master` branch.
 
+## The API reference
+
+The API reference covers every public type and member (NFR-API-03, [#196](https://github.com/sujanto-gaws/KopiQueue/issues/196)). It isn't published yet.
+
+- **How it's made:** [`tools/api-reference.py`](../tools/api-reference.py) builds it with docfx, whose version is pinned in `.config/dotnet-tools.json`. It uses the DLLs and XML docs from KopiQueue's packages. The site's settings and home page are in [`api-reference/`](api-reference).
+- **What's checked:** the site must match the `PublicAPI` files exactly, every type and member must have a summary, and experimental APIs must be marked. The comment at the top of the script has the details and the exceptions. The build also fails on docfx warnings, such as broken links.
+- **In CI:** the `build + pack` job builds and checks the site on every run. The site is in the run's `api-reference` artifact for 14 days. Releases run the same job, so **a failure there stops the release**.
+- **To build it yourself,** you need Python 3. Delete any old packages from `artifacts/packages` first, because the script needs exactly one of each. Then run:
+
+  ```
+  dotnet pack KopiQueue.slnx -c Release -o artifacts/packages
+  python -I -X utf8 tools/api-reference.py
+  python -m http.server --bind 127.0.0.1 --directory artifacts/api-reference/site
+  ```
+
+  Then open http://127.0.0.1:8000.
+- **When you add an experimental type to a new namespace,** add a page like `drivers.md` for that namespace. List the page under `overwrite` in `docfx.json` and in the script's list of files to copy, and add the namespace to `LABELLED` in the script. The check fails until the menu and the namespace's page both say that it's experimental.
+
 ## Document history
 
 | Version | Date | Change |

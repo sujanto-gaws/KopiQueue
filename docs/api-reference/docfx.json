@@ -1,0 +1,20 @@
+{
+  "metadata": [
+    {
+      "src": [ { "src": "in", "files": [ "KopiQueue*.dll" ] } ],
+      "dest": "api"
+    }
+  ],
+  "build": {
+    "content": [ { "files": [ "api/*.yml", "index.md", "toc.yml" ] } ],
+    "overwrite": [ { "files": [ "drivers.md" ] } ],
+    "output": "site",
+    "template": [ "default", "modern", "template" ],
+    "globalMetadata": {
+      "_appName": "KopiQueue",
+      "_appTitle": "KopiQueue {version}",
+      "_appFooter": "KopiQueue {version} API reference",
+      "_enableSearch": true
+    }
+  }
+}

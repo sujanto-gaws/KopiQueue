@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Used only by tools/api-reference.py, so it isn't in the solution. Publishing it collects the packages' dependencies,
+    which docfx needs to read KopiQueue's DLLs. The script takes KopiQueue's own files from the packages instead.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/KopiQueue/KopiQueue.csproj" />
+    <ProjectReference Include="../../src/KopiQueue.Npgsql/KopiQueue.Npgsql.csproj" />
+    <ProjectReference Include="../../src/KopiQueue.SqlServer/KopiQueue.SqlServer.csproj" />
+    <ProjectReference Include="../../src/KopiQueue.Hosting/KopiQueue.Hosting.csproj" />
+    <ProjectReference Include="../../src/KopiQueue.EntityFrameworkCore/KopiQueue.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/KopiQueue.OpenTelemetry/KopiQueue.OpenTelemetry.csproj" />
+    <ProjectReference Include="../../src/KopiQueue.Testing/KopiQueue.Testing.csproj" />
+  </ItemGroup>
+</Project>

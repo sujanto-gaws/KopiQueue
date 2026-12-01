@@ -40,6 +40,10 @@ If a variable is unset, the fixture starts a Testcontainers container. Override 
 - Changes to SQL, the public API or concurrency code need **two** approving reviews. SQL changes need a reviewer who knows that database.
 - The build treats warnings as errors. Fix analyzer findings rather than suppressing them. If a suppression is truly needed, add a justification.
 
+### API reference
+
+CI builds an API reference from the packages, and checks that it covers the whole public API and that every type and member has a summary. See [docs/README.md](docs/README.md#the-api-reference) for how to build it and what's checked.
+
 ### Public API
 
 The public API is frozen (NFR-API-01): the stable API only grows until 2.0. Each package lists its API in two files:
