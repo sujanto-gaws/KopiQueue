@@ -10,7 +10,7 @@ namespace KopiQueue.EntityFrameworkCore;
 /// Jobs inserted in a context's transaction (<see cref="KopiDbContextExtensions"/>) can only be picked up once the
 /// transaction commits, which the client cannot see. With the interceptor, EF Core tells it, and the inserting client's
 /// own producers fetch at once. Without it, they find the jobs at their next poll
-/// (<see cref="KopiClientOptions.FetchPollInterval"/>). On PostgreSQL every client also hears of the commit through
+/// (<see cref="KopiClientOptions.FetchPollInterval"/>, or the queue's own). On PostgreSQL every client also hears of the commit through
 /// LISTEN/NOTIFY, so the interceptor only saves a round trip there; on SQL Server it is the only fast path.
 /// </para>
 /// <para>

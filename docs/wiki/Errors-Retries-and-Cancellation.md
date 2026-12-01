@@ -105,7 +105,7 @@ For a running job, the result depends on what its worker does next:
 
 If the attempt ends before the request reaches it, the job keeps that result. The exception is a job that was about to be retried or snoozed, which is cancelled instead.
 
-On PostgreSQL, the client running the job gets a notification. Without notifications, including always on SQL Server, the request arrives within `FetchPollInterval` plus the time of the polling reads before and after it. It can take longer if:
+On PostgreSQL, the client running the job gets a notification. Without notifications, including always on SQL Server, the request arrives within the client's `FetchPollInterval` (not the queue's own) plus the time of the polling reads before and after it. It can take longer if:
 
 - the database is slow or a read fails
 - the client hasn't started the job yet

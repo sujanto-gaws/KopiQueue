@@ -7,6 +7,11 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 ### Added
 
 - An [API reference](https://sujanto-gaws.github.io/KopiQueue/) that covers every public type and member in the latest release (NFR-API-03). The user guide links to it.
+- Queues can have their own poll interval and fetch cooldown (FR-QUE-06): `FetchPollInterval` and `FetchCooldown` on `QueueOptions`, and on `QueueSettings` for configuration. A queue without its own uses the client's. Polling for pauses and cancels always uses the client's `FetchPollInterval`.
+
+### Fixed
+
+- `FetchPollInterval` and `FetchCooldown` can be at most 49 days, and a longer value is now a configuration error. Before, a poll interval longer than .NET timers allow (about 49.7 days) made a client that works jobs log warnings without pausing, and it stopped polling for jobs, pauses and cancels.
 
 ## [0.6.0-beta.1] - 2026-11-30
 

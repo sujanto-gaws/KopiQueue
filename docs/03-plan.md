@@ -202,7 +202,7 @@ Each task lists the requirement IDs it satisfies. Estimates are in engineer-days
 | 7.6 | Security review on both drivers | 2.5 | NFR-SEC-01..05 |
 | 7.7 | Docs polish, upgrade guide, Hangfire/Quartz migration guides, CHANGELOG | 3 | NFR-API-03 |
 | 7.8 | Bug-fix buffer | 6 | — |
-| 7.9 | Fetch settings per queue: poll interval and cooldown ([#185](https://github.com/sujanto-gaws/KopiQueue/issues/185)) | not estimated | FR-QUE-06 |
+| 7.9 | Fetch settings per queue: poll interval and cooldown ([#185](https://github.com/sujanto-gaws/KopiQueue/issues/185)) | 1 | FR-QUE-06 |
 | 7.10 | Generated API reference, covering every public member ([#196](https://github.com/sujanto-gaws/KopiQueue/issues/196)) | 2 | NFR-API-03 |
 
 **Other open issues** (not tasks, and not estimated):
@@ -232,10 +232,10 @@ Each task lists the requirement IDs it satisfies. Estimates are in engineer-days
 | M4 | 18.5 |
 | M5 | 29.5 |
 | M6 | 25 |
-| M7 | 37.5 |
-| **Total** | **≈ 209 ed** |
+| M7 | 38.5 |
+| **Total** | **≈ 210 ed** |
 
-At 2 FTE that is about 105 working days, or 21 weeks, of pure task time. The 28-week schedule leaves about 25% slack. Task 7.9 isn't estimated yet, so it isn't included.
+At 2 FTE that is about 105 working days, or 21 weeks, of pure task time. The 28-week schedule leaves about 25% slack.
 Adding SQL Server costs about 44 ed and 4 calendar weeks compared with plan v0.1.
 
 ## 6. Engineering practices

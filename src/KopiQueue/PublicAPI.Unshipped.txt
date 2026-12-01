@@ -1,1 +1,9 @@
 #nullable enable
+KopiQueue.QueueOptions.FetchCooldown.get -> System.TimeSpan?
+KopiQueue.QueueOptions.FetchCooldown.init -> void
+KopiQueue.QueueOptions.FetchPollInterval.get -> System.TimeSpan?
+KopiQueue.QueueOptions.FetchPollInterval.init -> void
+KopiQueue.QueueSettings.FetchCooldown.get -> System.TimeSpan?
+KopiQueue.QueueSettings.FetchCooldown.set -> void
+KopiQueue.QueueSettings.FetchPollInterval.get -> System.TimeSpan?
+KopiQueue.QueueSettings.FetchPollInterval.set -> void

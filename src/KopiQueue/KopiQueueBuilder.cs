@@ -101,6 +101,12 @@ public sealed class QueueSettings
 {
     /// <inheritdoc cref="QueueOptions.MaxWorkers"/>
     public int MaxWorkers { get; set; }
+
+    /// <inheritdoc cref="QueueOptions.FetchPollInterval"/>
+    public TimeSpan? FetchPollInterval { get; set; }
+
+    /// <inheritdoc cref="QueueOptions.FetchCooldown"/>
+    public TimeSpan? FetchCooldown { get; set; }
 }
 
 /// <summary>

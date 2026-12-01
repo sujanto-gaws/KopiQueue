@@ -188,6 +188,101 @@ public abstract class ClientIntegrationTests<TFixture>(TFixture db)
         }
     }
 
+    /// <summary>A queue polls at its own interval, whether that's shorter or longer than the client's (FR-QUE-06).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Each_queue_polls_at_its_own_interval(bool clientPollsRarely)
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var driver = schema.Driver;
+        var (often, rarely) = (TimeSpan.FromMilliseconds(100), TimeSpan.FromMinutes(5));
+        var inserter = new KopiClient(driver); // another client, so its inserts don't wake the polling one
+
+        long[] first = [await InsertToAsync(inserter, "fast"), await InsertToAsync(inserter, "slow")];
+        var client = new KopiClient(driver, new KopiClientOptions
+        {
+            // Only one queue has its own interval; the other uses the client's. Two slots each, so one job doesn't fill
+            // them, which would make the queue fetch again without waiting for its poll.
+            Queues = new Dictionary<string, QueueOptions>
+            {
+                ["fast"] = new() { MaxWorkers = 2, FetchPollInterval = clientPollsRarely ? often : null },
+                ["slow"] = new() { MaxWorkers = 2, FetchPollInterval = clientPollsRarely ? null : rarely },
+            },
+            Workers = new WorkerRegistry().Add(new ScriptedWorker()),
+            NotificationMode = NotificationMode.PollOnly,
+            FetchPollInterval = clientPollsRarely ? rarely : often,
+        });
+        await client.StartAsync(Ct);
+        try
+        {
+            foreach (var id in first)
+            {
+                await WaitForAsync(driver, id, j => j.State == JobState.Completed); // each queue's first fetch is over
+            }
+
+            var slow = await InsertToAsync(inserter, "slow");
+            for (var i = 0; i < 3; i++)
+            {
+                await WaitForAsync(driver, await InsertToAsync(inserter, "fast"), j => j.State == JobState.Completed);
+            }
+
+            await Task.Delay(often * 10, Ct); // long enough for several polls at the short interval
+            var waiting = await driver.GetExecutor().JobGetByIdAsync(slow, Ct);
+            Assert.Equal((JobState.Available, 0), (waiting!.State, waiting.Attempt));
+        }
+        finally
+        {
+            await client.StopAsync(Ct);
+        }
+    }
+
+    /// <summary>A queue waits out its own cooldown after a fetch, even when something wakes it (FR-QUE-06).</summary>
+    [Fact]
+    public async Task Each_queue_waits_out_its_own_cooldown()
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var driver = schema.Driver;
+        var client = new KopiClient(driver, new KopiClientOptions
+        {
+            // Two slots each, so one job doesn't fill them (see above).
+            Queues = new Dictionary<string, QueueOptions>
+            {
+                ["fast"] = new() { MaxWorkers = 2 },
+                ["slow"] = new() { MaxWorkers = 2, FetchCooldown = TimeSpan.FromMinutes(5) },
+            },
+            Workers = new WorkerRegistry().Add(new ScriptedWorker()),
+            FetchPollInterval = TimeSpan.FromMilliseconds(100),
+            FetchCooldown = TimeSpan.FromMilliseconds(5),
+        });
+        long[] first = [await InsertToAsync(client, "fast"), await InsertToAsync(client, "slow")];
+        await client.StartAsync(Ct);
+        try
+        {
+            foreach (var id in first)
+            {
+                await WaitForAsync(driver, id, j => j.State == JobState.Completed); // each queue's first fetch is over
+            }
+
+            var slow = await InsertToAsync(client, "slow"); // the client's own insert wakes its queue
+            for (var i = 0; i < 3; i++)
+            {
+                await WaitForAsync(driver, await InsertToAsync(client, "fast"), j => j.State == JobState.Completed);
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(1), Ct); // long enough for several of the client's polls and cooldowns
+            var waiting = await driver.GetExecutor().JobGetByIdAsync(slow, Ct);
+            Assert.Equal((JobState.Available, 0), (waiting!.State, waiting.Attempt));
+        }
+        finally
+        {
+            await client.StopAsync(Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct); // stopping doesn't wait for the cooldown
+        }
+    }
+
+    private static async Task<long> InsertToAsync(KopiClient client, string queue) =>
+        (await client.InsertAsync(new ScriptArgs("ok"), new InsertOptions { Queue = queue }, Ct)).Job.Id;
+
     private static async Task<long> InsertAsync(IKopiDriver driver, string script, int maxAttempts = 25) =>
         (await new KopiClient(driver).InsertAsync(new ScriptArgs(script), new InsertOptions { Queue = "it", MaxAttempts = maxAttempts }, Ct)).Job.Id;
 

@@ -26,7 +26,7 @@ By default, each client that works jobs keeps one extra connection open for Post
 
 - **When an insert commits**, PostgreSQL notifies the clients, and those working that queue fetch jobs straight away. If you roll back, no notification is sent.
 - **Several inserts close together can share a fetch**, because each queue waits at least `FetchCooldown` (100 ms by default) between fetches.
-- **Clients also poll** every `FetchPollInterval` (1 second by default), so a missed notification only causes a delay.
+- **Clients also poll** every `FetchPollInterval` (1 second by default, and queues can have their own), so a missed notification only causes a delay.
 - **If the notification connection drops**, the client keeps polling while it reconnects. It then checks for anything it missed.
 - **Cancels, pauses and resumes** use notifications too, and polling when notifications aren't available.
 
