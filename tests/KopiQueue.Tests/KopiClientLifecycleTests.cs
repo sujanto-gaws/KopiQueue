@@ -36,7 +36,7 @@ public sealed class KopiClientLifecycleTests
         var client = new KopiClient(driver, Working());
 
         await client.StartAsync(Ct);
-        await Until(() => driver.Fetches > 0);
+        await Until(() => driver.Queues.Count() == 2); // each queue has its own loop, so one can fetch well before the other
         var working = client.IsWorking;
         await client.StopAsync(Ct);
         await client.StopAsync(Ct);

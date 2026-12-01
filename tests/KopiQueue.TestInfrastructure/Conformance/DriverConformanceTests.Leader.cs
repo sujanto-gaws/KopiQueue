@@ -65,14 +65,16 @@ public abstract partial class DriverConformanceTests<TFixture>
     {
         var schema = await MigratedAsync();
         var executor = schema.Driver.GetExecutor();
-        var a = Lease("a", TimeSpan.FromSeconds(2));
+        var a = Lease("a", TimeSpan.FromSeconds(5));
         var b = Lease("b");
         try
         {
+            // Only the time after the renewal uses up the renewed lease. Renewing late and checking soon after puts the
+            // check about 0.5 s past the first expiry, with about 4 s to spare if something is slow.
             Assert.True(await executor.LeaderAttemptElectAsync(a, Ct));
-            await Task.Delay(TimeSpan.FromSeconds(1.2), Ct);
+            await Task.Delay(TimeSpan.FromSeconds(4.5), Ct);
             Assert.True(await executor.LeaderAttemptReelectAsync(a, Ct));
-            await Task.Delay(TimeSpan.FromSeconds(1.2), Ct);
+            await Task.Delay(TimeSpan.FromSeconds(1), Ct);
 
             Assert.False(await executor.LeaderAttemptElectAsync(b, Ct));
         }
