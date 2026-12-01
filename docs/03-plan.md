@@ -204,6 +204,7 @@ Each task lists the requirement IDs it satisfies. Estimates are in engineer-days
 | 7.8 | Bug-fix buffer | 6 | — |
 | 7.9 | Fetch settings per queue: poll interval and cooldown ([#185](https://github.com/sujanto-gaws/KopiQueue/issues/185)) | 1 | FR-QUE-06 |
 | 7.10 | Generated API reference, covering every public member ([#196](https://github.com/sujanto-gaws/KopiQueue/issues/196)) | 2 | NFR-API-03 |
+| 7.11 | Check the other time settings for values too long for .NET timers, and handle any problems found ([#202](https://github.com/sujanto-gaws/KopiQueue/issues/202)) | not estimated | FR-DEF-04, FR-EXE-05, FR-HST-02, FR-HST-03, FR-MNT-01, FR-MNT-02 |
 
 **Other open issues** (not tasks, and not estimated):
 
@@ -235,7 +236,7 @@ Each task lists the requirement IDs it satisfies. Estimates are in engineer-days
 | M7 | 38.5 |
 | **Total** | **≈ 210 ed** |
 
-At 2 FTE that is about 105 working days, or 21 weeks, of pure task time. The 28-week schedule leaves about 25% slack.
+At 2 FTE that is about 105 working days, or 21 weeks, of pure task time. The 28-week schedule leaves about 25% slack. Task 7.11 isn't estimated yet, so it isn't included.
 Adding SQL Server costs about 44 ed and 4 calendar weeks compared with plan v0.1.
 
 ## 6. Engineering practices
