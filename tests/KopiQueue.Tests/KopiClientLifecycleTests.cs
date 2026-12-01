@@ -85,6 +85,13 @@ public sealed class KopiClientLifecycleTests
         { "a zero job timeout", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, JobTimeout = TimeSpan.Zero } },
         { "a zero poll interval", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, FetchPollInterval = TimeSpan.Zero } },
         { "a negative cooldown", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, FetchCooldown = TimeSpan.FromSeconds(-1) } },
+        { "a poll interval too long for a timer", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, FetchPollInterval = TooLong } },
+        { "a cooldown too long for a timer", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, FetchCooldown = TooLong } },
+        { "a queue's zero poll interval", new KopiClientOptions { Queues = OneQueue(new() { MaxWorkers = 1, FetchPollInterval = TimeSpan.Zero }), Workers = Workers(), ArgsSerializer = Json } },
+        { "a queue's poll interval too long for a timer", new KopiClientOptions { Queues = OneQueue(new() { MaxWorkers = 1, FetchPollInterval = TooLong }), Workers = Workers(), ArgsSerializer = Json } },
+        { "a queue's infinite poll interval", new KopiClientOptions { Queues = OneQueue(new() { MaxWorkers = 1, FetchPollInterval = Timeout.InfiniteTimeSpan }), Workers = Workers(), ArgsSerializer = Json } },
+        { "a queue's negative cooldown", new KopiClientOptions { Queues = OneQueue(new() { MaxWorkers = 1, FetchCooldown = TimeSpan.FromTicks(-1) }), Workers = Workers(), ArgsSerializer = Json } },
+        { "a queue's cooldown too long for a timer", new KopiClientOptions { Queues = OneQueue(new() { MaxWorkers = 1, FetchCooldown = TooLong }), Workers = Workers(), ArgsSerializer = Json } },
         { "a zero batch", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, FetchBatchMax = 0 } },
         { "a negative soft stop", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, SoftStopTimeout = TimeSpan.FromSeconds(-1) } },
         { "a blank client id", new KopiClientOptions { Queues = TwoQueues(), Workers = Workers(), ArgsSerializer = Json, ClientId = " " } },
@@ -163,6 +170,62 @@ public sealed class KopiClientLifecycleTests
     }
 
     [Fact]
+    public void A_queue_uses_its_own_fetch_settings_and_otherwise_the_clients()
+    {
+        var options = new KopiClientOptions { FetchPollInterval = TimeSpan.FromSeconds(7), FetchCooldown = TimeSpan.FromSeconds(3) };
+
+        (TimeSpan, TimeSpan) Times(TimeSpan? poll, TimeSpan? cooldown) =>
+            KopiClient.FetchTimes(options, new QueueOptions { MaxWorkers = 1, FetchPollInterval = poll, FetchCooldown = cooldown });
+
+        Assert.Equal((TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(3)), Times(null, null));
+        Assert.Equal((TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(3)), Times(TimeSpan.FromMinutes(1), null));
+        Assert.Equal((TimeSpan.FromSeconds(7), TimeSpan.Zero), Times(null, TimeSpan.Zero)); // zero is a value, not "not set"
+    }
+
+    [Fact]
+    public void Each_queues_invalid_fetch_settings_are_listed_with_its_name_and_the_limits_are_valid()
+    {
+        var errors = KopiClient.ConfigurationErrors(new KopiClientOptions
+        {
+            Queues = OneQueue(new() { MaxWorkers = 1, FetchPollInterval = TimeSpan.Zero, FetchCooldown = TooLong }),
+            Workers = Workers(),
+            ArgsSerializer = Json,
+        });
+
+        Assert.Equal(
+            [
+                "Queue 'a': FetchPollInterval must be positive, and at most 49 days, or null for the client's.",
+                "Queue 'a': FetchCooldown must not be negative, and at most 49 days, or null for the client's.",
+            ],
+            errors);
+        foreach (var (poll, cooldown) in new[] { (TimeSpan.FromTicks(1), TimeSpan.Zero), (KopiClient.MaxFetchWait, KopiClient.MaxFetchWait) })
+        {
+            Assert.Empty(KopiClient.ConfigurationErrors(new KopiClientOptions
+            {
+                Queues = OneQueue(new() { MaxWorkers = 1, FetchPollInterval = poll, FetchCooldown = cooldown }),
+                Workers = Workers(),
+                ArgsSerializer = Json,
+                FetchPollInterval = poll,
+                FetchCooldown = cooldown,
+            }));
+        }
+    }
+
+    [Fact]
+    public async Task The_longest_fetch_settings_are_waits_that_a_timer_accepts()
+    {
+        using var cancelled = new CancellationTokenSource();
+        var wait = new Execution.WakeSignal().WaitAsync(KopiClient.MaxFetchWait, TimeProvider.System, cancelled.Token);
+        var delay = Task.Delay(KopiClient.MaxFetchWait, TimeProvider.System, cancelled.Token);
+
+        Assert.False(wait.IsCompleted); // a wait that is too long fails at once
+        Assert.False(delay.IsCompleted);
+        await cancelled.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => delay);
+    }
+
+    [Fact]
     public async Task Poll_only_never_asks_the_driver_for_a_listener()
     {
         var driver = new IdleDriver();
@@ -183,6 +246,10 @@ public sealed class KopiClientLifecycleTests
 
     private static Dictionary<string, QueueOptions> TwoQueues() =>
         new() { ["a"] = new() { MaxWorkers = 2 }, ["b"] = new() { MaxWorkers = 1 } };
+
+    private static readonly TimeSpan TooLong = KopiClient.MaxFetchWait + TimeSpan.FromTicks(1);
+
+    private static Dictionary<string, QueueOptions> OneQueue(QueueOptions options) => new() { ["a"] = options };
 
     private static Dictionary<string, QueueOptions> Queue(string name, int maxWorkers) => new() { [name] = new() { MaxWorkers = maxWorkers } };
 

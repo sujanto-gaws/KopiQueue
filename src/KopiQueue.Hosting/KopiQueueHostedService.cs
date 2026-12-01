@@ -69,7 +69,15 @@ internal static class KopiQueueClientFactory
 
     public static KopiClientOptions ToClientOptions(KopiQueueOptions options, KopiQueueBuilder builder, IServiceProvider? services) => new()
     {
-        Queues = options.Queues.ToDictionary(q => q.Key, q => new QueueOptions { MaxWorkers = q.Value?.MaxWorkers ?? 0 }, StringComparer.Ordinal),
+        Queues = options.Queues.ToDictionary(
+            q => q.Key,
+            q => new QueueOptions
+            {
+                MaxWorkers = q.Value?.MaxWorkers ?? 0,
+                FetchPollInterval = q.Value?.FetchPollInterval,
+                FetchCooldown = q.Value?.FetchCooldown,
+            },
+            StringComparer.Ordinal),
         Workers = builder.Workers,
         ArgsSerializer = builder.ArgsSerializer,
         RetryPolicy = builder.RetryPolicy,

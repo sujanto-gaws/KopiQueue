@@ -173,6 +173,52 @@ public abstract class QueuePauseTests<TFixture>(TFixture db)
         }
     }
 
+    /// <summary>
+    /// Pauses, resumes and cancels are polled at the client's interval, even for a queue that rarely polls for jobs
+    /// (FR-QUE-04, FR-QUE-06, FR-DB-05).
+    /// </summary>
+    [Fact]
+    public async Task By_polling_pauses_and_cancels_reach_a_queue_that_rarely_polls_at_the_clients_interval()
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var driver = schema.Driver;
+        var worker = new PauseWorker();
+        var admin = new KopiClient(driver); // another client: only polling can tell the working one
+        var blocked = await admin.InsertAsync(new PauseArgs("block"), new InsertOptions { Queue = Queue }, Ct);
+        var client = new KopiClient(driver, new KopiClientOptions
+        {
+            Queues = new Dictionary<string, QueueOptions> { [Queue] = new() { MaxWorkers = 2, FetchPollInterval = TimeSpan.FromMinutes(5) } },
+            Workers = new WorkerRegistry().Add(worker),
+            NotificationMode = NotificationMode.PollOnly,
+            FetchPollInterval = TimeSpan.FromMilliseconds(200),
+        });
+        using var events = client.Subscribe(KopiEventKind.QueuePaused, KopiEventKind.QueueResumed);
+        await client.StartAsync(Ct);
+        try
+        {
+            await worker.Started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            await admin.JobCancelAsync(blocked.Job.Id, Ct);
+            await schema.WaitForCountAsync(j => j.State == JobState.Cancelled, 1, TimeSpan.FromSeconds(30), Ct);
+
+            await admin.QueuePauseAsync(Queue, cancellationToken: Ct);
+            Assert.Equal(KopiEventKind.QueuePaused, (await NextAsync()).Kind);
+            await ClientWaits.UntilPausedAndNotFetchingAsync(Ct, client);
+            await admin.InsertAsync(new PauseArgs("ok"), new InsertOptions { Queue = Queue }, Ct);
+
+            // A resume makes the queue fetch at once, so it doesn't wait for its own poll either.
+            await admin.QueueResumeAsync(Queue, cancellationToken: Ct);
+            Assert.Equal(KopiEventKind.QueueResumed, (await NextAsync()).Kind);
+            await schema.WaitForCountAsync(j => j.State == JobState.Completed, 1, TimeSpan.FromSeconds(30), Ct);
+        }
+        finally
+        {
+            worker.Release.TrySetResult();
+            await client.StopAsync(Ct);
+        }
+
+        async Task<KopiEvent> NextAsync() => await events.Reader.ReadAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(30), Ct);
+    }
+
     private static async Task<KopiClient> StartedAsync(IKopiDriver driver, PauseWorker worker, string id, NotificationMode mode, string[]? queues = null)
     {
         var client = new KopiClient(driver, new KopiClientOptions

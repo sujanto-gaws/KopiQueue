@@ -13,6 +13,15 @@ public sealed partial class KopiClient
 {
     private const int MaxQueueWorkers = 10_000;
 
+    /// <summary>
+    /// The longest fetch poll interval and cooldown. .NET timers cannot wait longer than about 49.7 days: a producer
+    /// whose interval was longer would fail every wait and try again at once.
+    /// </summary>
+    internal static readonly TimeSpan MaxFetchWait = TimeSpan.FromDays(49);
+
+    private const string FetchPollIntervalRule = "must be positive, and at most 49 days";
+    private const string FetchCooldownRule = "must not be negative, and at most 49 days";
+
     /// <summary>The longest client ID the leader lease stores (<c>river_leader.leader_id</c>).</summary>
     private const int MaxClientIdLength = 127;
 
@@ -280,12 +289,22 @@ public sealed partial class KopiClient
                     errors.Add(
                         $"Queue '{name}': MaxWorkers must be between 1 and {MaxQueueWorkers}, not {queue?.MaxWorkers.ToString(CultureInfo.InvariantCulture) ?? "missing"}.");
                 }
+
+                if (queue is { FetchPollInterval: { } poll } && !IsValidFetchPollInterval(poll))
+                {
+                    errors.Add($"Queue '{name}': FetchPollInterval {FetchPollIntervalRule}, or null for the client's.");
+                }
+
+                if (queue is { FetchCooldown: { } cooldown } && !IsValidFetchCooldown(cooldown))
+                {
+                    errors.Add($"Queue '{name}': FetchCooldown {FetchCooldownRule}, or null for the client's.");
+                }
             }
         }
 
         Check(options.JobTimeout > TimeSpan.Zero || options.JobTimeout == Timeout.InfiniteTimeSpan, nameof(KopiClientOptions.JobTimeout), "must be positive, or infinite");
-        Check(options.FetchPollInterval > TimeSpan.Zero, nameof(KopiClientOptions.FetchPollInterval), "must be positive");
-        Check(options.FetchCooldown >= TimeSpan.Zero, nameof(KopiClientOptions.FetchCooldown), "must not be negative");
+        Check(IsValidFetchPollInterval(options.FetchPollInterval), nameof(KopiClientOptions.FetchPollInterval), FetchPollIntervalRule);
+        Check(IsValidFetchCooldown(options.FetchCooldown), nameof(KopiClientOptions.FetchCooldown), FetchCooldownRule);
         Check(options.FetchBatchMax >= 1, nameof(KopiClientOptions.FetchBatchMax), "must be at least 1");
         Check(options.SoftStopTimeout is null || options.SoftStopTimeout >= TimeSpan.Zero, nameof(KopiClientOptions.SoftStopTimeout), "must not be negative");
         Check(options.HardStopGrace >= TimeSpan.Zero, nameof(KopiClientOptions.HardStopGrace), "must not be negative");
@@ -322,6 +341,17 @@ public sealed partial class KopiClient
             }
         }
     }
+
+    private static bool IsValidFetchPollInterval(TimeSpan value) => value > TimeSpan.Zero && value <= MaxFetchWait;
+
+    private static bool IsValidFetchCooldown(TimeSpan value) => value >= TimeSpan.Zero && value <= MaxFetchWait;
+
+    /// <summary>
+    /// A queue's poll interval and cooldown (FR-QUE-06): its own, or the client's where it has none. They only apply to
+    /// fetching. One maintainer polls for every queue's pauses and cancels, at the client's interval (design §3.8).
+    /// </summary>
+    internal static (TimeSpan PollInterval, TimeSpan Cooldown) FetchTimes(KopiClientOptions options, QueueOptions queue) =>
+        (queue.FetchPollInterval ?? options.FetchPollInterval, queue.FetchCooldown ?? options.FetchCooldown);
 
     /// <summary>Checks the configuration and builds the components, starting none of them.</summary>
     private Running Build(IReadOnlyDictionary<string, QueueOptions> queues)
@@ -384,6 +414,7 @@ public sealed partial class KopiClient
             loggers.CreateLogger<Elector>());
         var producers = queues
             .OrderBy(q => q.Key, StringComparer.Ordinal)
+            .Select(q => (q.Key, q.Value, Times: FetchTimes(_options, q.Value)))
             .Select(q => new Producer(
                 _driver,
                 new ProducerOptions
@@ -392,8 +423,8 @@ public sealed partial class KopiClient
                     MaxWorkers = q.Value.MaxWorkers,
                     ClientId = ClientId,
                     FetchBatchMax = _options.FetchBatchMax,
-                    FetchCooldown = _options.FetchCooldown,
-                    FetchPollInterval = _options.FetchPollInterval,
+                    FetchCooldown = q.Times.Cooldown,
+                    FetchPollInterval = q.Times.PollInterval,
                     HardStopGrace = _options.HardStopGrace,
                     PauseChanged = (queue, paused) => Events.Publish(KopiEvent.ForQueue(paused ? KopiEventKind.QueuePaused : KopiEventKind.QueueResumed, queue)),
                 },

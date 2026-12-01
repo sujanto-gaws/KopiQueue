@@ -35,15 +35,32 @@ builder.Services.AddKopiQueue(kq => kq.UseNpgsql().AddWorker<SendEmailArgs, Send
 
 You can also change settings in code with `Configure`. **If a setting is in both, the configuration file wins.** The host won't start if a setting is invalid.
 
+## Fetch settings for one queue
+
+A queue can have its own `FetchPollInterval` and `FetchCooldown`. If you don't set one, the queue uses the client's. For example, this queue looks for jobs every 30 seconds when nothing wakes it:
+
+```json
+"reports": { "MaxWorkers": 2, "FetchPollInterval": "00:00:30" }
+```
+
+To do this in code, call `Configure` **after** `AddQueue`, because `AddQueue` replaces the queue's settings:
+
+```csharp
+.AddQueue("reports", maxWorkers: 2)
+.Configure(o => o.Queues["reports"].FetchPollInterval = TimeSpan.FromSeconds(30))
+```
+
+**Polling for pauses, resumes and cancels always uses the client's `FetchPollInterval`,** even for a queue with its own. After a resume, the queue looks for jobs straight away, unless its cooldown is still running.
+
 ## Settings
 
 | Setting | Default | What it does |
 |---|---|---|
-| `Queues` | None | The queues to work, and how many jobs each can run at once (`MaxWorkers`, 1 to 10,000) |
+| `Queues` | None | The queues to work, and how many jobs each can run at once (`MaxWorkers`, 1 to 10,000). Queues can also have [their own fetch settings](#fetch-settings-for-one-queue) |
 | `ClientId` | Machine name, process ID and a random suffix | Names this client in its jobs and when it leads. At most 127 characters |
 | `JobTimeout` | 1 minute | How long an attempt can run, unless its worker sets a timeout |
-| `FetchPollInterval` | 1 second | How often to look for jobs when nothing wakes the client |
-| `FetchCooldown` | 100 ms | The shortest time between two fetches from a queue |
+| `FetchPollInterval` | 1 second | How often to look for jobs when nothing wakes the client. At most 49 days |
+| `FetchCooldown` | 100 ms | The shortest time between two fetches from a queue. At most 49 days |
 | `FetchBatchMax` | 1,000 | The most jobs to take in one fetch |
 | `NotificationMode` | `Auto` | `Auto` listens for notifications if the database supports them. `ListenNotify` requires them, and `PollOnly` never uses them |
 | `CompleterMode` | `Batch` | How results are saved: `Batch` (fewest writes), `Async` (separately) or `Inline` (before starting another job; mainly for tests) |

@@ -515,12 +515,16 @@ public sealed class KopiClientOptions
     public IJobErrorHandler? ErrorHandler { get; init; }
 
     /// <summary>
-    /// How often each queue looks for jobs when nothing wakes it. Default: 1 s. In poll-only mode this bounds
-    /// how long a job inserted by another process waits.
+    /// How often each queue looks for jobs when nothing wakes it, unless it has its own
+    /// <see cref="QueueOptions.FetchPollInterval"/>. Default: 1 s; at most 49 days. In poll-only mode this bounds
+    /// how long a job inserted by another process waits. Polling for pauses and cancels always uses this value.
     /// </summary>
     public TimeSpan FetchPollInterval { get; init; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>The least time between two fetches of a queue, which coalesces bursts of inserts. Default: 100 ms.</summary>
+    /// <summary>
+    /// The least time between two fetches of a queue, which coalesces bursts of inserts, unless the queue has its own
+    /// <see cref="QueueOptions.FetchCooldown"/>. Default: 100 ms; at most 49 days.
+    /// </summary>
     public TimeSpan FetchCooldown { get; init; } = TimeSpan.FromMilliseconds(100);
 
     /// <summary>The most jobs one fetch takes. Default: 1,000.</summary>
@@ -619,6 +623,22 @@ public sealed class QueueOptions
 {
     /// <summary>The most jobs of the queue this client runs at once: 1 to 10,000.</summary>
     public required int MaxWorkers { get; init; }
+
+    /// <summary>
+    /// How often this queue looks for jobs when nothing wakes it; positive, and at most 49 days. <c>null</c> (the
+    /// default): the client's <see cref="KopiClientOptions.FetchPollInterval"/>.
+    /// </summary>
+    /// <remarks>
+    /// It doesn't change how soon the queue's pauses and cancels arrive by polling. That always depends on the
+    /// client's <see cref="KopiClientOptions.FetchPollInterval"/>.
+    /// </remarks>
+    public TimeSpan? FetchPollInterval { get; init; }
+
+    /// <summary>
+    /// The least time between two fetches of this queue; zero or more, and at most 49 days. <c>null</c> (the default):
+    /// the client's <see cref="KopiClientOptions.FetchCooldown"/>.
+    /// </summary>
+    public TimeSpan? FetchCooldown { get; init; }
 }
 
 /// <summary>How a client learns about new jobs.</summary>

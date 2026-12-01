@@ -54,6 +54,46 @@ public sealed class HostingTests
     }
 
     [Fact]
+    public void A_queues_fetch_settings_come_from_code_and_configuration_which_keeps_what_it_does_not_set()
+    {
+        using var host = Host(
+            kq => kq.UseDriver(_ => new KopiClientLifecycleTests.IdleDriver()).AddQueue("default", 50).AddQueue("email", 10)
+                .Configure(o => o.Queues["email"].FetchPollInterval = TimeSpan.FromSeconds(30))
+                .AddWorker(new KopiClientLifecycleTests.NoopWorker()).UseArgsSerializer(KopiClientLifecycleTests.Json),
+            new()
+            {
+                ["KopiQueue:Queues:email:FetchCooldown"] = "00:00:02",
+                ["KopiQueue:Queues:reports:MaxWorkers"] = "2",
+                ["KopiQueue:Queues:reports:FetchPollInterval"] = "00:01:00",
+            });
+
+        var options = host.Services.GetRequiredService<IOptions<KopiQueueOptions>>().Value;
+        var client = Hosting.KopiQueueClientFactory.ToClientOptions(options, new KopiQueueBuilder(new ServiceCollection()), services: null);
+
+        Assert.Equal(
+            [
+                ("default", 50, null, null),
+                ("email", 10, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(2)),
+                ("reports", 2, (TimeSpan?)TimeSpan.FromMinutes(1), (TimeSpan?)null),
+            ],
+            client.Queues!.OrderBy(q => q.Key, StringComparer.Ordinal)
+                .Select(q => (q.Key, q.Value.MaxWorkers, q.Value.FetchPollInterval, q.Value.FetchCooldown)));
+    }
+
+    [Fact]
+    public async Task An_invalid_queue_fetch_setting_fails_host_startup()
+    {
+        using var host = Host(
+            kq => kq.UseDriver(_ => new KopiClientLifecycleTests.IdleDriver()).AddQueue("default", 1)
+                .AddWorker(new KopiClientLifecycleTests.NoopWorker()).UseArgsSerializer(KopiClientLifecycleTests.Json),
+            new() { ["KopiQueue:Queues:default:FetchPollInterval"] = "50.00:00:00" });
+
+        var error = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("Queue 'default': FetchPollInterval", Assert.Single(error.Failures), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_invalid_configuration_fails_host_startup_listing_every_problem()
     {
         using var host = Host(

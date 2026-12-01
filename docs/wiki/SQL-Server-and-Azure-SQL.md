@@ -28,7 +28,7 @@ On SQL Server, KopiQueue always polls, because it has no equivalent of PostgreSQ
 | By the same client, in any other transaction of yours | At its next poll after the commit |
 | By another client or process | At its next poll after the commit |
 
-- **Clients poll every second by default.** The real wait also includes the time the query takes, and is longer if every worker is busy. To make it shorter, lower `FetchPollInterval`.
+- **Clients poll every second by default.** The real wait also includes the time the query takes, and is longer if every worker is busy. To make it shorter, lower `FetchPollInterval`, for the client or for one queue.
 - **An interval of 100 ms is fine.** In KopiQueue's [benchmarks](https://github.com/sujanto-gaws/KopiQueue/blob/main/docs/benchmarks/sqlserver-m5.md), a poll that found no jobs used 4 logical reads and about 0.1 ms of CPU. Each client polls each of its queues separately, so the total grows with both.
 - **Even "straight away" can mean a short wait**, because each queue waits at least `FetchCooldown` (100 ms by default) between fetches.
 - **[Scheduled jobs and retries](Inserting-Jobs#options)** also depend on `SchedulerInterval`.
@@ -36,7 +36,7 @@ On SQL Server, KopiQueue always polls, because it has no equivalent of PostgreSQ
 
 ### Pauses and cancels
 
-A pause, resume or cancel reaches other clients within `FetchPollInterval`, plus the time of their polling reads before and after it. It can take longer if the database is slow or a read fails. A cancel can also take longer if the client hasn't started the job yet, or another transaction has the job's row locked.
+A pause, resume or cancel reaches other clients within the client's `FetchPollInterval` (not the queue's own), plus the time of their polling reads before and after it. It can take longer if the database is slow or a read fails. A cancel can also take longer if the client hasn't started the job yet, or another transaction has the job's row locked.
 
 ## Isolation
 
