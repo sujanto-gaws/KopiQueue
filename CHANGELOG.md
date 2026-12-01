@@ -4,6 +4,10 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- An [API reference](https://sujanto-gaws.github.io/KopiQueue/) that covers every public type and member in the latest release (NFR-API-03). The user guide links to it.
+
 ## [0.6.0-beta.1] - 2026-11-30
 
 Milestone M6: middleware, an error handler, events, metrics, tracing, health checks, `KopiQueue.Testing`, the `kopi` tool, EF Core migrations and a [user guide](https://github.com/sujanto-gaws/KopiQueue/wiki). The public API is now frozen, except for the experimental driver API.

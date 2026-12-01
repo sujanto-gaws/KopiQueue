@@ -38,11 +38,13 @@ The pages in `docs/wiki/` are the source of the GitHub wiki. Wiki pages can be c
 
 ## The API reference
 
-The API reference covers every public type and member (NFR-API-03, [#196](https://github.com/sujanto-gaws/KopiQueue/issues/196)). It isn't published yet.
+The [API reference](https://sujanto-gaws.github.io/KopiQueue/) covers every public type and member in the latest release (NFR-API-03, [#196](https://github.com/sujanto-gaws/KopiQueue/issues/196)). It's published with GitHub Pages, which must be set up first: see [plan §6.1](03-plan.md#61-publishing-to-nuget).
 
 - **How it's made:** [`tools/api-reference.py`](../tools/api-reference.py) builds it with docfx, whose version is pinned in `.config/dotnet-tools.json`. It uses the DLLs and XML docs from KopiQueue's packages. The site's settings and home page are in [`api-reference/`](api-reference).
 - **What's checked:** the site must match the `PublicAPI` files exactly, every type and member must have a summary, and experimental APIs must be marked. The comment at the top of the script has the details and the exceptions. The build also fails on docfx warnings, such as broken links.
 - **In CI:** the `build + pack` job builds and checks the site on every run. The site is in the run's `api-reference` artifact for 14 days. Releases run the same job, so **a failure there stops the release**.
+- **It's updated by each release.** After the packages are published, `publish.yml` runs [`api-reference.yml`](../.github/workflows/api-reference.yml), which builds and checks the site again from the packages attached to the GitHub release, then publishes it. It does nothing if there's a newer release. Prereleases count, so `1.1.0-alpha.1` would replace `1.0.0`.
+- **To publish it again,** open *Actions*, *api-reference*, *Run workflow*. Under *Use workflow from*, choose the release's tag, and enter the same tag below. `v0.6.0-beta.1` doesn't have the workflow, so use `main` for that release. This works only while `main` has the same public API as the release.
 - **To build it yourself,** you need Python 3. Delete any old packages from `artifacts/packages` first, because the script needs exactly one of each. Then run:
 
   ```

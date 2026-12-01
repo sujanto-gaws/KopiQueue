@@ -1,7 +1,7 @@
 name: publish
 
 # Pushing a version tag (v1.2.3 or v1.2.3-alpha.1) on main runs the full CI, then publishes the
-# exact packages CI built and tested to nuget.org, and creates a GitHub release.
+# exact packages CI built and tested to nuget.org, creates a GitHub release, and publishes the API reference.
 # Setup and the release checklist: docs/03-plan.md §6.1.
 on:
   push:
@@ -88,3 +88,15 @@ jobs:
           flags=(--verify-tag --generate-notes --title "$GITHUB_REF_NAME")
           [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
           gh release create "$GITHUB_REF_NAME" artifacts/packages/*.nupkg "${flags[@]}"
+
+  # If this fails, the packages are already published. Run api-reference.yml by hand, from the release's tag.
+  api-reference:
+    name: API reference
+    needs: publish
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/api-reference.yml
+    with:
+      tag: ${{ github.ref_name }}
