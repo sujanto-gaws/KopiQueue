@@ -55,7 +55,8 @@ public enum JobErrorSource
     /// <summary>
     /// The attempt failed before its worker could run, outside the worker's own error handling: no worker is
     /// registered for the kind on this client (a <see cref="KopiQueueConfigurationException"/>), the args could not be
-    /// deserialised, the worker could not be created, or its <c>Timeout</c> override threw.
+    /// deserialised, the worker could not be created, its <c>Timeout</c> override threw, or the job's timeout is too
+    /// long for a timer (a <see cref="KopiQueueConfigurationException"/>).
     /// </summary>
     Setup,
 }

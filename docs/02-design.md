@@ -128,7 +128,7 @@ It stops them in reverse order. The completer is stopped last among the executio
 
 - **Run function:** `JobExecutor.ExecuteAsync(row, hardStop)` is what the producer runs for each job. It returns once the completer (`IJobCompleter`, task 2.6) has *accepted* the outcome, which frees the slot.
 - **Scope and worker:** a new DI scope per job (FR-DEF-03), in which the args are deserialised and the worker is resolved or created. A client without DI gets an empty service provider, so workers with public constructors still work. Bad args or a worker that cannot be built fail the attempt without running it.
-- **Timeout** (FR-EXE-05): the worker's `Timeout(job)`, else the client's `JobTimeout` (default 1 min). Zero means the client's; `Timeout.InfiniteTimeSpan` (any negative value) means none. The worker's token is cancelled by the timeout or by the client's hard stop.
+- **Timeout** (FR-EXE-05): the worker's `Timeout(job)`, else the client's `JobTimeout` (default 1 min). Zero means the client's; `Timeout.InfiniteTimeSpan` (any negative value) means none. If it's too long for a timer (more than about 49.7 days), the attempt fails as a `Setup` error before the worker runs, and the usual retry rules apply. A worker's own timeout can't be checked at startup ([#202](https://github.com/sujanto-gaws/KopiQueue/issues/202)). The worker's token is cancelled by the timeout or by the client's hard stop.
 - **Outcomes** (FR-EXE-08), as River v0.51.2's `jobexecutor.reportError`, so jobs move the same way whichever library works them (table in §5.2):
   - Returning completes the job.
   - A cancellation caused by the client's hard stop **interrupts** the attempt: the job is made `available` now with `attempt − 1` and no error, so a client stop never uses up an attempt.
@@ -548,7 +548,7 @@ outcome → completer.Enqueue(job.Id, outcome)
 
 - `Worker`: the worker or a worker middleware threw.
 - `Timeout`: the attempt timed out. The exception is a `TimeoutException` with the token's `OperationCanceledException` inside.
-- `Setup`: the attempt failed before its worker ran. There is no worker for the kind (a `KopiQueueConfigurationException`), the args did not deserialise, the worker could not be created, or its `Timeout` override threw.
+- `Setup`: the attempt failed before its worker ran. There is no worker for the kind (a `KopiQueueConfigurationException`), the args did not deserialise, the worker could not be created, its `Timeout` override threw, or the job's timeout is too long for a timer (also a `KopiQueueConfigurationException`).
 
 River documents two methods, `HandleError` and `HandlePanic`. .NET has no panics: a worker reports failure by throwing, so KopiQueue has one method, and `Setup` marks the failures that escaped the worker's own handling, the second half of FR-ERR-05. Returning `null` keeps the outcome. `JobErrorResult { Cancel = true }` cancels the job for good instead of retrying or discarding it, with the error recorded, as River's documented `SetCancelled` does. A handler that throws is logged (event 2111) and the outcome stands. The token is the client's hard stop. The handler is one shared instance, set with `KopiClientOptions.ErrorHandler` or `KopiQueueBuilder.UseErrorHandler` (an instance, or a type resolved from the application's services when the client is created). Without one, failures are only logged, as before.
 

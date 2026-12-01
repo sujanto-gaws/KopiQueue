@@ -75,6 +75,7 @@ An attempt can run for 1 minute by default. When it times out, its cancellation 
 
 - **For every job:** change `JobTimeout`.
 - **For one kind of job:** override `Timeout` in its worker.
+- **Longest timeout:** about 49.7 days. With a longer one, each attempt fails with an error before the worker runs. For no timeout, use `Timeout.InfiniteTimeSpan`.
 - **For no limit:** use `System.Threading.Timeout.InfiniteTimeSpan`. These jobs are never rescued for running too long. If their process crashes, they stay `Running`.
 
 ## Stuck jobs

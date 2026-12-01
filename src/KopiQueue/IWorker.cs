@@ -38,7 +38,8 @@ public interface IWorker<TArgs>
     /// <param name="job">The job about to run.</param>
     /// <returns>
     /// A positive timeout, <see cref="System.Threading.Timeout.InfiniteTimeSpan"/> for none, or <c>null</c> (the default)
-    /// for the client's <c>JobTimeout</c>.
+    /// for the client's <c>JobTimeout</c>. Timers can't wait longer than about 49.7 days: with a longer timeout, the
+    /// attempt fails before the worker runs.
     /// </returns>
     TimeSpan? Timeout(Job<TArgs> job) => null;
 
