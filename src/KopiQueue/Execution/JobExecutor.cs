@@ -255,7 +255,21 @@ internal sealed partial class JobExecutor
             timeout = _options.JobTimeout;
         }
 
-        using var timer = timeout < TimeSpan.Zero ? new CancellationTokenSource() : new CancellationTokenSource(timeout, _time);
+        CancellationTokenSource timeoutSource;
+        try
+        {
+            timeoutSource = timeout < TimeSpan.Zero ? new CancellationTokenSource() : new CancellationTokenSource(timeout, _time);
+        }
+        catch (ArgumentOutOfRangeException e)
+        {
+            // A worker's own timeout can't be checked at startup. If this escaped, the job would stay running until it's rescued,
+            // which can't be before its timeout has passed (#202).
+            var message = $"The job's timeout of {timeout} is too long: a timer can wait about 49.7 days at most. For no timeout, use Timeout.InfiniteTimeSpan.";
+            var error = new AttemptError { At = startedAt, Attempt = job.Attempt, Error = message, Trace = e.ToString() };
+            return Outcome.Failed(error, new KopiQueueConfigurationException(message, e), JobErrorSource.Setup);
+        }
+
+        using var timer = timeoutSource;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(timer.Token, hardStop, cancel);
         try
         {

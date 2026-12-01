@@ -78,19 +78,27 @@ public sealed partial class JobExecutorTests
         var (completer, time, handler) = (new RecordingCompleter(), new FakeTimeProvider(), new RecordingErrorHandler());
         var workers = new WorkerRegistry().Add(new LambdaWorker<PingArgs>((_, _) => Task.CompletedTask)
         {
-            TimeoutOverride = job => job.Args.Text == "bad timeout" ? throw new InvalidOperationException("no timeout for you") : null,
+            TimeoutOverride = job => job.Args.Text switch
+            {
+                "bad timeout" => throw new InvalidOperationException("no timeout for you"),
+                "long timeout" => TimeSpan.FromDays(60),
+                _ => null,
+            },
         });
         var executor = WithErrorHandler(workers, completer, time, handler);
 
         await executor.ExecuteAsync(Row("unknown_kind"), Ct);
         await executor.ExecuteAsync(Row("ping", "not json"), Ct);
         await executor.ExecuteAsync(Row("ping", """{"Text":"bad timeout"}"""), Ct);
+        await executor.ExecuteAsync(Row("ping", """{"Text":"long timeout"}"""), Ct);
 
+        Assert.Equal(4, handler.Seen.Count);
         Assert.All(handler.Seen, c => Assert.Equal(JobErrorSource.Setup, c.Source));
         var unknown = Assert.IsType<KopiQueueConfigurationException>(handler.Seen[0].Exception);
         Assert.Contains("unknown_kind", unknown.Message, StringComparison.Ordinal);
         Assert.Contains("Json", handler.Seen[1].Exception.GetType().Name, StringComparison.Ordinal);
         Assert.Equal("no timeout for you", handler.Seen[2].Exception.Message);
+        Assert.IsType<KopiQueueConfigurationException>(handler.Seen[3].Exception);
         Assert.All(completer.Completions, c => Assert.NotNull(c.Error));
     }
 

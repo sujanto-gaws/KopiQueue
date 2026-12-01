@@ -12,6 +12,7 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 ### Fixed
 
 - `FetchPollInterval` and `FetchCooldown` can be at most 49 days, and a longer value is now a configuration error. Before, a poll interval longer than .NET timers allow (about 49.7 days) made a client that works jobs log warnings without pausing, and it stopped polling for jobs, pauses and cancels.
+- A job whose timeout is too long for a timer (more than about 49.7 days) now fails with a clear error, and is retried or discarded by the usual rules (FR-EXE-05, FR-EXE-08). This applies to `JobTimeout` and to a worker's own `Timeout`. Before, the job never ran and stayed `running`, and by default it wasn't rescued until that timeout had passed. ([#202](https://github.com/sujanto-gaws/KopiQueue/issues/202))
 
 ## [0.6.0-beta.1] - 2026-11-30
 

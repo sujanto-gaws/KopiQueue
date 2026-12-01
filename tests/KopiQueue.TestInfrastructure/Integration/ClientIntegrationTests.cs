@@ -31,6 +31,25 @@ public abstract class ClientIntegrationTests<TFixture>(TFixture db)
         }
     }
 
+    /// <summary>It must not stay running, because it would only be rescued after its timeout (#202).</summary>
+    [Fact]
+    public async Task A_job_whose_timeout_is_too_long_for_a_timer_fails_with_an_error_and_is_retried()
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var driver = schema.Driver;
+        var worker = new ScriptedWorker { TimeoutAfter = TimeSpan.FromDays(60), RetryIn = TimeSpan.FromMinutes(10) };
+        var id = await InsertAsync(driver, "ok");
+
+        await using (await StartedAsync(driver, worker))
+        {
+            var job = await WaitForAsync(driver, id, j => j.State == JobState.Retryable);
+
+            Assert.Equal(1, job.Attempt);
+            Assert.StartsWith("The job's timeout of 60.00:00:00 is too long", Assert.Single(job.Errors).Error, StringComparison.Ordinal);
+            Assert.Empty(worker.Ran);
+        }
+    }
+
     [Fact]
     public async Task A_failing_job_is_retried_until_it_succeeds_with_each_error_recorded()
     {

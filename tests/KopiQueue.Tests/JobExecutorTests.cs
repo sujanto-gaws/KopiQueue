@@ -382,6 +382,47 @@ public sealed partial class JobExecutorTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_timeout_too_long_for_a_timer_fails_the_attempt_with_a_clear_error_and_the_worker_does_not_run(bool workersOwn)
+    {
+        var (completer, time, ran) = (new RecordingCompleter(), new FakeTimeProvider(), false);
+        var tooLong = LongestTimer + TimeSpan.FromMilliseconds(1);
+        var worker = new LambdaWorker<PingArgs>((_, _) =>
+        {
+            ran = true;
+            return Task.CompletedTask;
+        })
+        {
+            TimeoutOverride = _ => workersOwn ? tooLong : null,
+            NextRetryOverride = _ => TimeSpan.FromMinutes(10),
+        };
+        var executor = Executor(new WorkerRegistry().Add(worker), completer, time, timeout: workersOwn ? null : tooLong);
+
+        await executor.ExecuteAsync(Row("ping", attempt: 2, errors: 1), Ct);
+        await executor.ExecuteAsync(Row("ping", attempt: 25, errors: 24), Ct);
+
+        Assert.False(ran);
+        Assert.Equal([JobState.Retryable, JobState.Discarded], completer.Completions.Select(c => c.State)); // the usual rules
+        Assert.Equal(time.GetUtcNow() + TimeSpan.FromMinutes(10), completer.Completions[0].ScheduledAt);
+        var error = completer.Completions[0].Error!;
+        Assert.Equal(2, error.Attempt);
+        Assert.StartsWith($"The job's timeout of {tooLong} is too long", error.Error, StringComparison.Ordinal);
+        Assert.Contains("Timeout.InfiniteTimeSpan", error.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_longest_timeout_a_timer_takes_still_runs_the_worker()
+    {
+        var (completer, time) = (new RecordingCompleter(), new FakeTimeProvider());
+        var worker = new LambdaWorker<PingArgs>((_, _) => Task.CompletedTask) { TimeoutOverride = _ => LongestTimer };
+
+        await Executor(new WorkerRegistry().Add(worker), completer, time).ExecuteAsync(Row("ping"), Ct);
+
+        Assert.Equal(JobState.Completed, Assert.Single(completer.Completions).State);
+    }
+
+    [Theory]
     [InlineData(1, 1)]
     [InlineData(2, 16)]
     [InlineData(3, 81)]
@@ -521,6 +562,9 @@ public sealed partial class JobExecutorTests
     public void A_client_timeout_that_is_not_positive_or_infinite_is_rejected(int seconds) =>
         Assert.Throws<ArgumentOutOfRangeException>(() => new JobExecutor(
             new WorkerRegistry(), Serializer, new RecordingCompleter(), options: new JobExecutorOptions { JobTimeout = TimeSpan.FromSeconds(seconds) }));
+
+    /// <summary>The longest time a .NET timer takes, about 49.7 days.</summary>
+    private static readonly TimeSpan LongestTimer = TimeSpan.FromMilliseconds(uint.MaxValue - 1L);
 
     private static JobExecutor Executor(
         WorkerRegistry workers, RecordingCompleter completer, FakeTimeProvider time, TimeSpan? timeout = null, Func<double>? random = null,
