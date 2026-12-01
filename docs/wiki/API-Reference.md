@@ -1,4 +1,6 @@
-This page lists the main types in each package. **It doesn't list every member.** For those, use the documentation in your editor, which comes with the packages, or the `PublicAPI` files linked below. Entries move from each package's `Unshipped` file to its `Shipped` file when they're frozen.
+This page lists the main types in each package. **For every type and member, use the [full API reference](https://sujanto-gaws.github.io/KopiQueue/)**, which covers the latest release, or the documentation in your editor, which comes with the packages.
+
+Each package's public API is also listed in the `PublicAPI` files linked below. Entries move from each package's `Unshipped` file to its `Shipped` file when they're frozen.
 
 ## `KopiQueue`
 

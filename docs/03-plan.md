@@ -259,7 +259,13 @@ Releases are published by [`.github/workflows/publish.yml`](../.github/workflows
    - the tag must be on `main`;
    - all 8 package IDs must exist at the tag's version.
 3. **Push:** to nuget.org, with symbol packages, using `--skip-duplicate`, so a re-run after a partial failure is safe. Then a GitHub release is created, with generated notes and the packages attached. A tag containing `-` is marked as a prerelease.
-4. **Gate:** the job runs in the GitHub environment `nuget`. Required reviewers on that environment turn every release into a one-click approval.
+4. **Gate:** the `publish` job runs in the GitHub environment `nuget`. Required reviewers on that environment turn every release into a one-click approval.
+5. **API reference:** [`api-reference.yml`](../.github/workflows/api-reference.yml) builds the reference from the release's packages and publishes it to GitHub Pages, if this is the latest release. If that fails, the packages are already published, so run the workflow by hand. See [The API reference](README.md#the-api-reference).
+
+**GitHub Pages, one-time setup.** Until this is done, publishing the API reference fails, but the packages aren't affected:
+
+1. In *Settings*, *Pages*, set *Source* to *GitHub Actions*.
+2. In *Settings*, *Environments*, open `github-pages`, or create it if it isn't there. Limit deployments to selected branches and tags, and allow the branch `main` and the tags `v*`. Releases deploy from their tag, so they need the tag rule.
 
 **Credentials.** No long-lived key is needed once trusted publishing works:
 
@@ -276,6 +282,7 @@ nuget.org's documentation does not say whether a trusted publishing policy cover
 2. Tag and push: `git tag v0.1.0-alpha.1 && git push origin v0.1.0-alpha.1`.
 3. If the environment has reviewers, approve the `publish` run.
 4. Check the packages on nuget.org. Validation and indexing take a few minutes.
+5. Check that the [API reference](https://sujanto-gaws.github.io/KopiQueue/) shows the new version. If it doesn't, publish it again (see [The API reference](README.md#the-api-reference)).
 
 **Versions are permanent.** A published version cannot be deleted, only unlisted, and its number can never be reused. A broken release is fixed by publishing the next version.
 

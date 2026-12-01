@@ -1,0 +1,100 @@
+name: api-reference
+
+# Publishes the API reference for a release to GitHub Pages. It's built from the packages attached to the
+# GitHub release, which are the ones on nuget.org. publish.yml runs this after each release. It can also be
+# run by hand, for example to publish again.
+# Setup and steps: docs/README.md, "The API reference", and docs/03-plan.md §6.1.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, such as v1.2.3. It must be the latest release.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-reference
+  cancel-in-progress: false
+
+jobs:
+  # Runs docfx, so it can only read the repository.
+  build:
+    name: build + check
+    runs-on: ubuntu-latest
+    outputs:
+      latest: ${{ steps.release.outputs.latest }}
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # MinVer derives versions from tags
+
+      # The site covers only the latest release. Without this check, a fix for an older version, or a
+      # re-run of an old release, would replace the newer reference.
+      - name: Check that this is the latest release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+            { echo "::error::'$TAG' is not a version tag"; exit 1; }
+          # A failed command stops the step here, because its output is assigned before it's used.
+          releases=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
+          grep -Fxq -- "$TAG" <<< "$releases" || { echo "::error::$TAG has no published release"; exit 1; }
+          # sort -V puts 1.0.0-rc.1 after 1.0.0, but 1.0.0~rc.1 before it.
+          newest=$(grep -E '^v[0-9]' <<< "$releases" | tr - '~' | sort -V | tail -n 1 | tr '~' -)
+          if [ "$TAG" = "$newest" ]; then
+            echo "latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The API reference was not changed: $newest is newer than $TAG."
+          fi
+
+      - uses: actions/setup-dotnet@v5
+        if: steps.release.outputs.latest == 'true'
+        with:
+          global-json-file: global.json
+
+      - name: Download the release's packages
+        if: steps.release.outputs.latest == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release download "$TAG" --pattern '*.nupkg' --dir artifacts/packages
+
+      # This also checks the site against the PublicAPI files of the branch or tag this runs from. If they
+      # no longer match the release, run the workflow from the release's tag instead.
+      - name: Build the API reference, and check that it covers the public API
+        if: steps.release.outputs.latest == 'true'
+        run: python3 -I -X utf8 tools/api-reference.py
+
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.release.outputs.latest == 'true'
+        with:
+          path: artifacts/api-reference/site
+
+  deploy:
+    name: GitHub Pages
+    needs: build
+    if: needs.build.outputs.latest == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write # deploy-pages proves which workflow the deployment comes from
+    environment:
+      name: github-pages # must allow main and v* tags
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

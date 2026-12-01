@@ -30,6 +30,7 @@ KopiQueue is a background job queue for .NET that keeps its jobs in your **Postg
 | [Observability](Observability) | Logs, metrics, traces, health checks and events |
 | [Testing](Testing) | Assertions, the worker harness and the fake client |
 | [API reference](API-Reference) | The main types in each package |
+| [Full API reference](https://sujanto-gaws.github.io/KopiQueue/) | Every public type and member |
 
 ## Packages
 

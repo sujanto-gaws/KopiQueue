@@ -26,4 +26,5 @@
 **Reference**
 
 - [API reference](API-Reference)
+- [Full API reference](https://sujanto-gaws.github.io/KopiQueue/)
 - [Changelog](https://github.com/sujanto-gaws/KopiQueue/blob/main/CHANGELOG.md)
