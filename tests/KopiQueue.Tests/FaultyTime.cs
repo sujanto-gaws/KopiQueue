@@ -94,6 +94,13 @@ internal sealed class TestLog : ILoggerFactory, ILogger
 
     public int Count(int id) => Events.Count(e => e.Id == id);
 
+    /// <summary>The real time between each event <paramref name="id"/> and the next.</summary>
+    public TimeSpan[] Gaps(int id)
+    {
+        long[] at = [.. Events.Where(e => e.Id == id).Select(e => e.At)];
+        return [.. at.Zip(at.Skip(1), (a, b) => TimeProvider.System.GetElapsedTime(a, b))];
+    }
+
     public ILogger<T> For<T>() => new Logger<T>(this);
 
     public ILogger CreateLogger(string categoryName) => this;

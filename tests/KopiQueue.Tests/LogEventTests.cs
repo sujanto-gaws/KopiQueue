@@ -31,6 +31,7 @@ public sealed class LogEventTests
         2006 Information LogPaused
         2007 Information LogResumed
         2008 Information LogCancelling
+        2009 Error LogWaitFailed
         2100 Warning LogUnknownKind
         2101 Warning LogTimedOut
         2102 Warning LogRetrying
@@ -63,6 +64,7 @@ public sealed class LogEventTests
         2404 Error LogWaitFailed
         2500 Warning LogRefreshFailed
         2501 Debug LogBadNotification
+        2502 Error LogWaitFailed
         2600 Warning LogRescued
         2601 Warning LogDiscarded
         2602 Information LogWorkerUnavailable

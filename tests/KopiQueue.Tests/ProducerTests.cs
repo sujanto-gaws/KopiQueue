@@ -56,6 +56,21 @@ public sealed class ProducerTests
     }
 
     [Fact]
+    public async Task A_stop_during_the_cooldown_fetches_nothing_more()
+    {
+        var (driver, time) = (new FakeDriver(), new MovableClock());
+        await using var producer = Create(driver, time, options => options);
+        await producer.StartAsync(Ct);
+        await WaitFor(() => driver.Fetches.Count == 1 && time.Timers == 1); // fetched on start, then waits to poll
+
+        producer.Wake();
+        await WaitFor(() => time.Timers == 2); // the cooldown's, since the clock hasn't moved
+        await producer.StopAsync(Ct);
+
+        Assert.Single(driver.Fetches);
+    }
+
+    [Fact]
     public async Task Never_runs_more_than_max_workers_and_fetches_again_when_a_slot_frees()
     {
         var (driver, time) = (new FakeDriver(), new FakeTimeProvider());
@@ -385,6 +400,84 @@ public sealed class ProducerTests
         Assert.Equal("The callback failed.", error.Flatten().InnerException?.Message);
         Assert.Equal(0, producer.RunningCount);
         await producer.DisposeAsync();
+    }
+
+    /// <summary>
+    /// In real time: the wait at the top of the loop fails, because the client's timer can't be started (#212). Before, the
+    /// loop logged a failed fetch and went round again at once, so it never fetched again.
+    /// </summary>
+    [Fact]
+    public async Task When_no_timer_can_be_started_it_logs_that_and_still_polls_at_its_interval_on_the_systems_timers()
+    {
+        var (driver, clock, log) = (new FakeDriver(), new FailingClock { TimersFail = true }, new TestLog());
+        var producer = new Producer(
+            driver,
+            new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 1, FetchPollInterval = TimeSpan.FromMilliseconds(200), FetchCooldown = TimeSpan.Zero },
+            (_, _) => Task.CompletedTask,
+            timeProvider: clock,
+            logger: log.For<Producer>());
+        await producer.StartAsync(Ct);
+        await WaitFor(() => driver.Fetches.Count >= 4);
+        clock.TimersFail = false; // so that stopping can start its timers
+        await producer.DisposeAsync();
+
+        // The first fetch needs no wait. Each later one waited once, or the loop was waiting when it stopped.
+        var (fetches, waits) = (driver.Fetches.Count, log.Count(2009));
+        Assert.InRange(waits, fetches - 1, fetches);
+        Assert.All(log.Gaps(2009), gap => Assert.True(gap > TimeSpan.FromMilliseconds(150), $"It went round again after {gap}."));
+        Assert.Equal(0, log.Count(2000));
+        var health = producer.GetHealth(); // the fetches themselves succeed
+        Assert.Equal((0, null), (health.FailedFetches, health.LastError));
+    }
+
+    /// <summary>In real time: a fetch during the stop could start jobs while the client is shutting down.</summary>
+    [Fact]
+    public async Task When_no_timer_can_be_started_it_waits_at_most_a_minute_and_a_stop_during_that_wait_fetches_nothing_more()
+    {
+        var (driver, clock, log) = (new FakeDriver(), new FailingClock { TimersFail = true }, new TestLog());
+        var producer = new Producer(
+            driver,
+            new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 1, FetchPollInterval = TimeSpan.FromHours(1), FetchCooldown = TimeSpan.Zero },
+            (_, _) => Task.CompletedTask,
+            timeProvider: clock,
+            logger: log.For<Producer>());
+        await producer.StartAsync(Ct);
+        await WaitFor(() => log.Count(2009) == 1);
+        clock.TimersFail = false;
+        await producer.StopAsync(Ct);
+        await producer.DisposeAsync();
+
+        Assert.Single(driver.Fetches); // only the first, which needs no wait
+        Assert.EndsWith("which now runs in 00:01:00", log.Events.Single(e => e.Id == 2009).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// In real time: new jobs needn't wait for the end of the poll interval, and a cooldown whose timer can't be started
+    /// isn't a failed fetch.
+    /// </summary>
+    [Fact]
+    public async Task When_no_timer_can_be_started_a_wake_up_during_the_wait_still_fetches_after_the_cooldown()
+    {
+        var (driver, clock, log) = (new FakeDriver(), new FailingClock { TimersFail = true }, new TestLog());
+        var producer = new Producer(
+            driver,
+            new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 1, FetchPollInterval = TimeSpan.FromHours(1), FetchCooldown = TimeSpan.FromMilliseconds(300) },
+            (_, _) => Task.CompletedTask,
+            timeProvider: clock,
+            logger: log.For<Producer>());
+        await producer.StartAsync(Ct);
+        await WaitFor(() => log.Count(2009) == 1); // fetched once, and now waits on the system's timers
+
+        var woken = TimeProvider.System.GetTimestamp();
+        producer.Wake();
+        await WaitFor(() => driver.Fetches.Count == 2);
+        var took = TimeProvider.System.GetElapsedTime(woken);
+        var health = producer.GetHealth();
+        clock.TimersFail = false;
+        await producer.DisposeAsync();
+
+        Assert.True(took > TimeSpan.FromMilliseconds(200), $"It fetched {took} after the wake-up, within its cooldown.");
+        Assert.Equal((0, 0, null), (log.Count(2000), health.FailedFetches, health.LastError));
     }
 
     /// <summary>In real time: the client's timer can't be started, so the grace period runs on the system's.</summary>
