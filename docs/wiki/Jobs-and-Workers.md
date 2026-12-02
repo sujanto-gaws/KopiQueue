@@ -70,6 +70,8 @@ Pass the token to every asynchronous call. It's cancelled when:
 
 .NET can't stop a worker that ignores its token, so it keeps running.
 
+If you register a callback on the token, make sure it doesn't throw. If it throws while the client is cancelling jobs to stop, `StopAsync` finishes stopping and then [throws the error](Queues-and-Configuration#shutdown).
+
 ## Make workers idempotent
 
 A job can run more than once. For example, a process can crash after the work is done but before KopiQueue saves the result. A job that has been running for too long is also [rescued](Errors-Retries-and-Cancellation#stuck-jobs), and its first attempt might still be running.
@@ -133,6 +135,6 @@ await client.StartAsync();
 await client.StopAsync();
 ```
 
-- **Call `StopAsync` before the process exits.** A stopped client can't be started again.
+- **Call `StopAsync` before the process exits.** A stopped client can't be started again. If part of stopping fails, `StopAsync` finishes the rest and then [throws the error](Queues-and-Configuration#shutdown).
 - **To give workers services**, set `KopiClientOptions.Services`. Without it, workers are created with their public constructor, or registered as instances.
 - **To only insert jobs**, leave out `Queues` and `Workers`. That client doesn't need starting or stopping.

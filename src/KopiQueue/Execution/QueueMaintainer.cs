@@ -54,7 +54,9 @@ internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposa
     private readonly WakeSignal _read = new();
     private readonly Lock _lock = new();
     private long _controlVersion;
-    private bool _refreshed;
+
+    // When the last refresh succeeded, as the time of day and as a timestamp; null until one has. See RefreshIsDue.
+    private (DateTimeOffset Clock, long Timestamp)? _refreshed;
     private CancellationTokenSource? _stop;
     private Task? _loop;
     private IDisposable? _subscription;
@@ -220,17 +222,15 @@ internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposa
 
     private async Task RunAsync(CancellationToken stop)
     {
-        var nextRefresh = _refreshed ? _time.GetUtcNow() + _options.RefreshInterval : _time.GetUtcNow();
         while (!stop.IsCancellationRequested)
         {
             try
             {
                 var asked = await _read.WaitAsync(_options.PollInterval, _time, stop).ConfigureAwait(false);
                 _read.Clear();
-                if (_time.GetUtcNow() >= nextRefresh)
+                if (RefreshIsDue())
                 {
                     await RefreshAsync(stop).ConfigureAwait(false);
-                    nextRefresh = _time.GetUtcNow() + _options.RefreshInterval;
                 }
                 else if (asked || _notifier is not { IsConnected: true })
                 {
@@ -256,12 +256,22 @@ internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposa
         }
     }
 
+    /// <summary>
+    /// Whether the interval has passed on either clock. The time of day can move back, which would stop the refreshes, so
+    /// that the queue cleaner could delete the rows of queues still worked. Timestamps may leave out the time that the
+    /// computer was suspended, which would delay the refresh after it (#202).
+    /// </summary>
+    private bool RefreshIsDue() =>
+        _refreshed is not { } last
+        || _time.GetElapsedTime(last.Timestamp) >= _options.RefreshInterval
+        || _time.GetUtcNow() - last.Clock >= _options.RefreshInterval;
+
     private async Task RefreshAsync(CancellationToken cancellationToken)
     {
         var version = Interlocked.Read(ref _controlVersion);
         var rows = await _driver.GetExecutor().QueueCreateOrSetUpdatedAtManyAsync(_names, cancellationToken).ConfigureAwait(false);
-        _refreshed = true;
         ApplyRows(rows, version);
+        _refreshed = (_time.GetUtcNow(), _time.GetTimestamp());
     }
 
     private async Task PollAsync(CancellationToken cancellationToken)

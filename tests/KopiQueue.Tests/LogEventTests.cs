@@ -15,6 +15,7 @@ public sealed class LogEventTests
         1000 Information LogStarted
         1001 Information LogStopping
         1002 Information LogStopped
+        1003 Error LogStopStepFailed
         1100 Debug LogConnected
         1101 Warning LogConnectionLost
         1102 Error LogDisabled
@@ -46,6 +47,7 @@ public sealed class LogEventTests
         2200 Warning LogWriteFailed
         2201 Warning LogAbandoned
         2202 Error LogSubscriberFailed
+        2203 Error LogLoopFailed
         2300 Information LogElected
         2301 Warning LogSteppedDown
         2302 Information LogResigned
@@ -53,10 +55,12 @@ public sealed class LogEventTests
         2304 Warning LogRenewFailed
         2305 Warning LogResignFailed
         2306 Error LogCallbackFailed
+        2307 Error LogLoopFailed
         2400 Information LogStarted
         2401 Information LogStopped
         2402 Debug LogBatch
         2403 Warning LogBatchFailed
+        2404 Error LogWaitFailed
         2500 Warning LogRefreshFailed
         2501 Debug LogBadNotification
         2600 Warning LogRescued

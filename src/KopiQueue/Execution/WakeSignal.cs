@@ -73,5 +73,16 @@ internal sealed class WakeSignal
             cancellationToken.ThrowIfCancellationRequested();
             return false;
         }
+        catch
+        {
+            // The timer could not be started. Unregister, or the next Set would wake this wait instead of the next one.
+            lock (_lock)
+            {
+                _waiter = null;
+                _pending |= waiter.Task.IsCompleted;
+            }
+
+            throw;
+        }
     }
 }

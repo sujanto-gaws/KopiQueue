@@ -174,6 +174,43 @@ public sealed class QueueMaintainerTests
         Assert.Equal(2, db.Refreshed.Count);
     }
 
+    /// <summary>Otherwise, the queue cleaner could delete the rows of queues that are still worked (#202).</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(60 * 24)]
+    public async Task The_queues_are_still_marked_worked_every_minute_when_the_clock_moves_back(int hours)
+    {
+        var clock = new MovableClock();
+        var db = new FakeQueues(clock);
+        await using var client = await StartedAsync(db, clock, ["a"]);
+
+        await Settle(clock, TimeSpan.FromSeconds(1)); // the loop must have started, or it might only see the changed clock
+        clock.Back = TimeSpan.FromHours(hours);
+        await Settle(clock, TimeSpan.FromSeconds(58));
+        Assert.Single(db.Refreshed);
+        await Settle(clock, TimeSpan.FromSeconds(2));
+        Assert.Equal(2, db.Refreshed.Count);
+        await Settle(clock, TimeSpan.FromSeconds(62));
+        Assert.Equal(3, db.Refreshed.Count);
+    }
+
+    /// <summary>As after a computer was suspended, on systems whose timestamps leave that time out.</summary>
+    [Fact]
+    public async Task The_queues_are_marked_worked_at_the_next_poll_when_only_the_time_of_day_shows_that_it_is_due()
+    {
+        var clock = new MovableClock();
+        var db = new FakeQueues(clock);
+        await using var client = await StartedAsync(db, clock, ["a"]);
+
+        await Settle(clock, TimeSpan.FromSeconds(1)); // as above
+        Assert.Single(db.Refreshed);
+        clock.Back = -TimeSpan.FromHours(1);
+        await Settle(clock, TimeSpan.FromSeconds(2));
+        Assert.Equal(2, db.Refreshed.Count);
+        await Settle(clock, TimeSpan.FromSeconds(10));
+        Assert.Equal(2, db.Refreshed.Count); // once, not at every poll
+    }
+
     [Fact]
     public async Task With_notifications_connected_it_does_not_poll()
     {

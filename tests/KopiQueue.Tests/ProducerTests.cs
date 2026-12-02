@@ -314,6 +314,109 @@ public sealed class ProducerTests
         stubborn.SetResult();
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(60 * 24)]
+    public async Task Keeps_polling_when_the_clock_moves_back(int hours)
+    {
+        var (driver, clock) = (new FakeDriver(), new MovableClock());
+        await using var producer = Create(driver, clock, options => options);
+        await producer.StartAsync(Ct);
+        await AdvanceUntil(clock, () => driver.Fetches.Count == 1);
+
+        clock.Back = TimeSpan.FromHours(hours);
+        var poll = await AdvanceUntil(clock, () => driver.Fetches.Count == 2);
+
+        Assert.InRange(poll, TimeSpan.FromSeconds(1) - Step, TimeSpan.FromSeconds(1) + (3 * Step));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(60 * 24)]
+    public async Task The_grace_period_stays_the_same_when_the_clock_moves_back(int hours)
+    {
+        var (driver, clock) = (new FakeDriver { Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) }, new MovableClock());
+        driver.Add("q", 1);
+        var stubborn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var producer = Create(driver, clock, options => options, (_, _) => stubborn.Task); // ignores its token
+        await producer.StartAsync(Ct);
+        await WaitFor(() => producer.GetHealth().FetchingFor is not null); // it's fetching
+
+        // The hard stop first waits for the fetch, and then for the job it started.
+        var timers = clock.Timers;
+        var stop = producer.HardStopAsync();
+        await WaitFor(() => clock.Timers > timers);
+        clock.Back = TimeSpan.FromHours(hours);
+        await Settle(clock, TimeSpan.FromSeconds(3));
+        driver.Hold.SetResult();
+        await WaitFor(() => producer.RunningCount == 1);
+        var tookAfterwards = await AdvanceUntil(clock, () => stop.IsCompleted);
+        await stop;
+
+        // Both waits share the 5 s.
+        Assert.InRange(tookAfterwards, TimeSpan.FromSeconds(2) - Step, TimeSpan.FromSeconds(2) + (3 * Step));
+        stubborn.SetResult();
+        await producer.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task A_hard_stop_waits_for_the_jobs_when_a_cancellation_callback_fails_and_then_throws_its_error()
+    {
+        var (driver, time) = (new FakeDriver(), new FakeTimeProvider());
+        driver.Add("q", 1);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var producer = Create(driver, time, options => options, async (_, ct) =>
+        {
+            using var callback = ct.Register(() => throw new InvalidOperationException("The callback failed."));
+            started.SetResult();
+            await release.Task;
+        });
+        await producer.StartAsync(Ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        var stop = producer.StopAsync(new CancellationToken(canceled: true));
+        await Task.Delay(100, Ct);
+        var early = stop.IsCompleted;
+        release.SetResult();
+        var error = await Assert.ThrowsAsync<AggregateException>(() => stop.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+
+        Assert.False(early);
+        Assert.Equal("The callback failed.", error.Flatten().InnerException?.Message);
+        Assert.Equal(0, producer.RunningCount);
+        await producer.DisposeAsync();
+    }
+
+    /// <summary>In real time: the client's timer can't be started, so the grace period runs on the system's.</summary>
+    [Fact]
+    public async Task A_hard_stop_still_has_a_grace_period_when_its_timer_cannot_be_started()
+    {
+        var (driver, clock) = (new FakeDriver(), new FailingClock());
+        driver.Add("q", 1);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = false;
+        var producer = new Producer(
+            driver,
+            new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 1, HardStopGrace = TimeSpan.FromSeconds(10) },
+            async (_, _) =>
+            {
+                started.SetResult();
+                await Task.Delay(300, CancellationToken.None);
+                finished = true;
+            },
+            timeProvider: clock);
+        await producer.StartAsync(Ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        clock.TimersFail = true;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => producer.HardStopAsync());
+
+        Assert.Equal("The timer could not be started.", error.Message);
+        Assert.True(finished);
+        clock.TimersFail = false;
+        await producer.DisposeAsync();
+    }
+
     [Fact]
     public async Task CancelJob_cancels_only_that_jobs_own_token_and_not_the_hard_stop()
     {
@@ -494,6 +597,17 @@ public sealed class ProducerTests
         int current;
         while ((current = Volatile.Read(ref target)) < value && Interlocked.CompareExchange(ref target, value, current) != current)
         {
+        }
+    }
+
+    /// <summary>Waits in real time, without advancing the fake clock, until <paramref name="condition"/> holds.</summary>
+    private static async Task WaitFor(Func<bool> condition)
+    {
+        var limit = DateTime.UtcNow.AddSeconds(10);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < limit, "The condition was not met within 10 s.");
+            await Task.Delay(5, Ct);
         }
     }
 

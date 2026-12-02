@@ -46,7 +46,8 @@ internal sealed class MaintenanceHostOptions
 /// </summary>
 /// <remarks>
 /// Each loop runs one batch at once, then another at once while batches come back full, and otherwise waits the service's
-/// interval with jitter. A failed batch is logged and tried again after the interval; it never ends the loop.
+/// interval with jitter. A failed batch is logged and tried again after the interval, and a failed wait is logged and
+/// followed by the next batch after the interval or a minute, whichever is shorter. Neither ends the loop (#202).
 /// </remarks>
 internal sealed partial class MaintenanceHost : IAsyncDisposable
 {
@@ -128,20 +129,18 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
                 return;
             }
 
-            await stop.CancelAsync().ConfigureAwait(false);
-            try
-            {
-                await Task.WhenAll(_loops).WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                // Stop waiting; the cancelled loops end on their own.
-            }
+            // Whatever fails, the host must not look as if it were running, or the services would never start again.
+            var steps = new StopSteps();
+            await steps.TryAsync(stop.CancelAsync).ConfigureAwait(false);
+
+            // If the token fires, this stops waiting; the cancelled loops end on their own.
+            await Task.WhenAll(_loops.Select(loop => steps.TryWithinAsync(() => loop.WaitAsync(cancellationToken), cancellationToken))).ConfigureAwait(false);
 
             Volatile.Write(ref _stop, null);
             _loops = [];
             stop.Dispose();
-            LogStopped(_services.Count);
+            steps.Try(() => LogStopped(_services.Count));
+            steps.ThrowIfFailed();
         }
         finally
         {
@@ -186,9 +185,15 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
                     await Task.Yield();
                 }
             }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            catch (Exception) when (stop.IsCancellationRequested)
             {
                 return;
+            }
+            catch (Exception e)
+            {
+                var retry = RetryDelay.AtMostLongest(Jittered(service.Interval));
+                LogWaitFailed(e, service.Name, retry);
+                await RetryDelay.WaitAsync(retry, _time, stop).ConfigureAwait(false);
             }
         }
     }
@@ -224,4 +229,7 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
 
     [LoggerMessage(EventId = 2403, Level = LogLevel.Warning, Message = "Maintenance service {Service} failed; it tries again in about {Interval}")]
     private partial void LogBatchFailed(Exception exception, string service, TimeSpan interval);
+
+    [LoggerMessage(EventId = 2404, Level = LogLevel.Error, Message = "Maintenance service {Service} failed while waiting for its next batch, which now runs in {Delay}")]
+    private partial void LogWaitFailed(Exception exception, string service, TimeSpan delay);
 }
