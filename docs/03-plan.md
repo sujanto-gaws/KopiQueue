@@ -206,6 +206,9 @@ Each task lists the requirement IDs it satisfies. Estimates are in engineer-days
 | 7.10 | Generated API reference, covering every public member ([#196](https://github.com/sujanto-gaws/KopiQueue/issues/196)) | 2 | NFR-API-03 |
 | 7.11 | Check the other time settings for values too long for .NET timers, and handle any problems found ([#202](https://github.com/sujanto-gaws/KopiQueue/issues/202)) | not estimated | FR-DEF-04, FR-EXE-05, FR-HST-02, FR-HST-03, FR-MNT-01, FR-MNT-02 |
 | 7.12 | Handle retention and rescue times that are too long for the database ([#204](https://github.com/sujanto-gaws/KopiQueue/issues/204)) | not estimated | FR-MNT-03, FR-MNT-04, FR-MNT-05, FR-HST-02 |
+| 7.13 | Don't let a cancellation callback that throws make `JobCancelAsync` fail after the cancel is saved ([#210](https://github.com/sujanto-gaws/KopiQueue/issues/210)) | not estimated | FR-ERR-06, FR-EXE-08 |
+| 7.14 | Don't let a cancellation callback that throws at a job's timeout end the process ([#211](https://github.com/sujanto-gaws/KopiQueue/issues/211)) | not estimated | FR-EXE-05, FR-EXE-08 |
+| 7.15 | Make the fetch and queue maintainer loops wait before retrying when their wait fails ([#212](https://github.com/sujanto-gaws/KopiQueue/issues/212)) | not estimated | FR-EXE-03, NFR-REL-04 |
 
 **Other open issues** (not tasks, and not estimated):
 
@@ -237,7 +240,7 @@ Each task lists the requirement IDs it satisfies. Estimates are in engineer-days
 | M7 | 38.5 |
 | **Total** | **≈ 210 ed** |
 
-At 2 FTE that is about 105 working days, or 21 weeks, of pure task time. The 28-week schedule leaves about 25% slack. Tasks 7.11 and 7.12 aren't estimated yet, so they aren't included.
+At 2 FTE that is about 105 working days, or 21 weeks, of pure task time. The 28-week schedule leaves about 25% slack. Tasks 7.11 to 7.15 aren't estimated yet, so they aren't included.
 Adding SQL Server costs about 44 ed and 4 calendar weeks compared with plan v0.1.
 
 ## 6. Engineering practices
