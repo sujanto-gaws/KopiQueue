@@ -27,7 +27,9 @@ public interface IWorker<TArgs>
     /// <param name="job">The job, with its deserialised args.</param>
     /// <param name="cancellationToken">
     /// Cancelled when the job's timeout passes (<see cref="Timeout"/>), when the job is cancelled from outside, or when
-    /// the client stops hard. Pass it to every asynchronous call so the job can unwind.
+    /// the client stops hard. Pass it to every asynchronous call so the job can unwind. A callback registered on it that
+    /// throws is logged when the timeout passes or the job is cancelled from outside, and the job ends as it would
+    /// otherwise; when the client stops hard, its <c>StopAsync</c> throws the error once it has stopped.
     /// </param>
     /// <returns>A task that completes when the job is done.</returns>
     Task WorkAsync(Job<TArgs> job, CancellationToken cancellationToken);
