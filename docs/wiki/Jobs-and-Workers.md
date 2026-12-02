@@ -73,6 +73,7 @@ Pass the token to every asynchronous call. It's cancelled when:
 If you register a callback on the token, make sure it doesn't throw. If it throws:
 
 - **When someone cancels the job,** the client logs the error and the cancel still works. The token is cancelled, and its other callbacks run.
+- **When the job times out,** the client logs the error, and the job times out as usual.
 - **When the client cancels jobs to stop,** `StopAsync` finishes stopping and then [throws the error](Queues-and-Configuration#shutdown).
 
 ## Make workers idempotent

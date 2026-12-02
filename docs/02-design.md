@@ -129,7 +129,7 @@ It stops them in reverse order. The completer is stopped last among the executio
 
 - **Run function:** `JobExecutor.ExecuteAsync(row, hardStop)` is what the producer runs for each job. It returns once the completer (`IJobCompleter`, task 2.6) has *accepted* the outcome, which frees the slot.
 - **Scope and worker:** a new DI scope per job (FR-DEF-03), in which the args are deserialised and the worker is resolved or created. A client without DI gets an empty service provider, so workers with public constructors still work. Bad args or a worker that cannot be built fail the attempt without running it.
-- **Timeout** (FR-EXE-05): the worker's `Timeout(job)`, else the client's `JobTimeout` (default 1 min). Zero means the client's; `Timeout.InfiniteTimeSpan` (any negative value) means none. If it's too long for a timer (more than about 49.7 days), the attempt fails as a `Setup` error before the worker runs, and the usual retry rules apply. A worker's own timeout can't be checked at startup ([#202](https://github.com/sujanto-gaws/KopiQueue/issues/202)). The worker's token is cancelled by the timeout or by the client's hard stop.
+- **Timeout** (FR-EXE-05): the worker's `Timeout(job)`, else the client's `JobTimeout` (default 1 min). Zero means the client's; `Timeout.InfiniteTimeSpan` (any negative value) means none. If it's too long for a timer (more than about 49.7 days), the attempt fails as a `Setup` error before the worker runs, and the usual retry rules apply. A worker's own timeout can't be checked at startup ([#202](https://github.com/sujanto-gaws/KopiQueue/issues/202)). The worker's token is cancelled by the timeout or by the client's hard stop. If a callback on it throws at the timeout, the error is logged (2113) and the attempt times out as usual ([#211](https://github.com/sujanto-gaws/KopiQueue/issues/211), §5.2).
 - **Outcomes** (FR-EXE-08), as River v0.51.2's `jobexecutor.reportError`, so jobs move the same way whichever library works them (table in §5.2):
   - Returning completes the job.
   - A cancellation caused by the client's hard stop **interrupts** the attempt: the job is made `available` now with `attempt − 1` and no error, so a client stop never uses up an attempt.
@@ -543,6 +543,15 @@ catch Exception e            → Error(e)
 if Error: errorHandler?.HandleErrorAsync(job, e, source) may turn it into Cancelled  // after the scope is disposed
 outcome → completer.Enqueue(job.Id, outcome)
 ```
+
+**A callback that throws at the timeout** (task 7.14, [#211](https://github.com/sujanto-gaws/KopiQueue/issues/211), decided 2026-12-02 by the owner):
+
+- **Before:** the timeout was a `CancellationTokenSource(timeout, timeProvider)`. Its own timer cancelled it, and so ran the worker's callbacks, on a timer thread where nothing caught their errors. On the system's timers, that ended the process (FR-EXE-08).
+- **Now:** the executor starts a timer of its own on the client's `TimeProvider`, and the timer cancels a plain source inside a `try`.
+  - **A callback's error** is logged (2113). The attempt times out as usual, with the timeout as its error, and the callback's error isn't added to the job's errors. The token is cancelled and the other callbacks run either way.
+  - **A timer that fires after the job ended** finds the source disposed, and does nothing. The timer is stopped before the source is disposed.
+  - **A timeout too long for a timer** is checked as the constructor checked it, against the real limit of about 49.7 days, whatever the clock.
+- **The other ways the token is cancelled** were already handled: an external cancel logs a callback's error (2010, §5.8), and a hard stop throws it from `StopAsync` at the end (§5.9).
 
 **Worker middleware (plan task 6.1, FR-EXE-09).** `IWorkerMiddleware.InvokeAsync(JobContext, next, ct)` wraps each attempt. `JobContext` carries the fetched `JobRow`, the deserialised args (the instance the worker gets), the worker's type and the job's DI scope. The pipeline runs after the worker is created and inside the timeout, so `ct` is the worker's token and the job's timeout, an external cancel and a hard stop all reach the middleware. What a middleware throws is classified exactly as a worker's exception, so `JobControl.Cancel` and `JobControl.Snooze` work from middleware too. A middleware that returns without calling `next` skips the worker and the job completes; calling `next` a second time throws `InvalidOperationException`, which fails the attempt. An attempt that fails before the worker exists (no worker for the kind, args that do not deserialise, a worker that cannot be created) does not run the middleware. The middleware are instances shared by every job, registered with `KopiClientOptions.WorkerMiddleware` or `KopiQueueBuilder.AddWorkerMiddleware` (an instance, or a type resolved from the application's services once, when the client is created). With none registered the executor calls the worker directly, as before.
 

@@ -4,6 +4,7 @@ using KopiQueue.Drivers;
 using KopiQueue.Execution;
 using KopiQueue.Serialization;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
 namespace KopiQueue.Tests;
@@ -145,6 +146,49 @@ public sealed partial class JobExecutorTests
         var completion = Assert.Single(completer.Completions);
         Assert.Equal(JobState.Available, completion.State);
         Assert.Equal("The job did not finish within its timeout of 00:00:30.", completion.Error!.Error);
+    }
+
+    /// <summary>
+    /// In real time, because the system's timers run the callbacks on a timer thread, where nothing caught the error and the
+    /// process ended (#211).
+    /// </summary>
+    [Fact]
+    public async Task A_callback_that_throws_at_the_timeout_is_logged_and_the_attempt_times_out_as_usual()
+    {
+        var (completer, log) = (new RecordingCompleter(), new TestLog());
+        var othersRan = false;
+        var executor = new JobExecutor(
+            TimingOut(() => othersRan = true),
+            Serializer,
+            completer,
+            options: new JobExecutorOptions { JobTimeout = TimeSpan.FromMilliseconds(200) },
+            timeProvider: TimeProvider.System,
+            logger: log.For<JobExecutor>());
+
+        await executor.ExecuteAsync(Row("ping"), Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        AssertTimedOutAndLogged(completer, log, "00:00:00.2000000");
+        Assert.True(othersRan);
+    }
+
+    /// <summary>A fake clock runs the callbacks inside <c>Advance</c>, which the error came out of.</summary>
+    [Fact]
+    public async Task A_callback_that_throws_at_the_timeout_on_the_clients_clock_is_logged_and_the_attempt_times_out_as_usual()
+    {
+        var (completer, time, log) = (new RecordingCompleter(), new FakeTimeProvider(), new TestLog());
+        var executor = new JobExecutor(
+            TimingOut(),
+            Serializer,
+            completer,
+            options: new JobExecutorOptions { JobTimeout = TimeSpan.FromSeconds(30) },
+            timeProvider: time,
+            logger: log.For<JobExecutor>());
+
+        var run = executor.ExecuteAsync(Row("ping"), Ct);
+        time.Advance(TimeSpan.FromSeconds(30));
+        await run.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        AssertTimedOutAndLogged(completer, log, "00:00:30");
     }
 
     [Fact]
@@ -411,6 +455,26 @@ public sealed partial class JobExecutorTests
         Assert.Contains("Timeout.InfiniteTimeSpan", error.Error, StringComparison.Ordinal);
     }
 
+    /// <summary>The limit is the system's timers', whatever the clock: the token source checked it so before (#211).</summary>
+    [Fact]
+    public async Task A_timeout_too_long_for_a_timer_fails_the_attempt_even_on_a_clock_whose_timers_have_no_limit()
+    {
+        var (completer, ran) = (new RecordingCompleter(), false);
+        var tooLong = LongestTimer + TimeSpan.FromMilliseconds(1);
+        var worker = new LambdaWorker<PingArgs>((_, _) =>
+        {
+            ran = true;
+            return Task.CompletedTask;
+        })
+        { TimeoutOverride = _ => tooLong };
+        var executor = new JobExecutor(new WorkerRegistry().Add(worker), Serializer, completer, timeProvider: new UnlimitedClock());
+
+        await executor.ExecuteAsync(Row("ping"), Ct);
+
+        Assert.False(ran);
+        Assert.StartsWith($"The job's timeout of {tooLong} is too long", Assert.Single(completer.Completions).Error!.Error, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task The_longest_timeout_a_timer_takes_still_runs_the_worker()
     {
@@ -579,6 +643,45 @@ public sealed partial class JobExecutorTests
                 RetryPolicy = policy ?? (random is null ? null : new DefaultRetryPolicy(random)),
             },
             timeProvider: time);
+
+    /// <summary>The system's clock, with timers that take any wait and never fire.</summary>
+    private sealed class UnlimitedClock : TimeProvider
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) => new Idle();
+
+        private sealed class Idle : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose()
+            {
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>A worker that waits for its token, with a callback on it that throws, and optionally another one.</summary>
+    private static WorkerRegistry TimingOut(Action? other = null) =>
+        new WorkerRegistry().Add(new LambdaWorker<PingArgs>(async (_, ct) =>
+        {
+            // The wait first: callbacks run last registered first, so the wait's, which ends the job, runs after the others.
+            // The other way round, the job could unregister them before they ran.
+            var waiting = Task.Delay(Timeout.Infinite, ct);
+            using var after = other is null ? default : ct.Register(other);
+            using var throws = ct.Register(() => throw new InvalidOperationException("The callback failed."));
+            await waiting;
+        }));
+
+    private static void AssertTimedOutAndLogged(RecordingCompleter completer, TestLog log, string timeout)
+    {
+        var completion = Assert.Single(completer.Completions); // the usual outcome of a timeout
+        Assert.Equal(JobState.Available, completion.State);
+        Assert.Equal($"The job did not finish within its timeout of {timeout}.", completion.Error!.Error);
+        var logged = Assert.Single(log.Events, e => e.Id == 2113);
+        Assert.Equal(LogLevel.Error, logged.Level);
+        Assert.Equal("The callback failed.", Assert.Single(Assert.IsType<AggregateException>(logged.Error).Flatten().InnerExceptions).Message);
+    }
 
     private static WorkerRegistry Throwing(Exception exception) =>
         new WorkerRegistry().Add(new LambdaWorker<PingArgs>((_, _) => Throw(exception)));

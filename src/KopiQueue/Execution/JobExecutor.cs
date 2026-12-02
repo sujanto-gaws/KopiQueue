@@ -69,6 +69,9 @@ internal sealed partial class JobExecutor
     private readonly TimeProvider _time;
     private readonly IRetryPolicy _retryPolicy;
     private readonly ILogger _logger;
+
+    /// <summary>The longest wait a .NET timer takes, about 49.7 days.</summary>
+    private static readonly TimeSpan LongestTimer = TimeSpan.FromMilliseconds(uint.MaxValue - 1L);
     private readonly KopiTracing _tracing;
 
     public JobExecutor(
@@ -255,10 +258,11 @@ internal sealed partial class JobExecutor
             timeout = _options.JobTimeout;
         }
 
-        CancellationTokenSource timeoutSource;
+        using var timeoutSource = new CancellationTokenSource();
+        ITimer? timeoutTimer;
         try
         {
-            timeoutSource = timeout < TimeSpan.Zero ? new CancellationTokenSource() : new CancellationTokenSource(timeout, _time);
+            timeoutTimer = timeout < TimeSpan.Zero ? null : StartTimeout(timeout, timeoutSource, job);
         }
         catch (ArgumentOutOfRangeException e)
         {
@@ -269,8 +273,8 @@ internal sealed partial class JobExecutor
             return Outcome.Failed(error, new KopiQueueConfigurationException(message, e), JobErrorSource.Setup);
         }
 
-        using var timer = timeoutSource;
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(timer.Token, hardStop, cancel);
+        using var timer = timeoutTimer; // stopped before the source is disposed
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeoutSource.Token, hardStop, cancel);
         try
         {
             // The middleware runs within the timeout, and what it throws is classified as the worker's would be.
@@ -303,7 +307,7 @@ internal sealed partial class JobExecutor
             LogCancelledExternally(job.Id, job.Kind);
             return new Outcome(OutcomeKind.Cancelled, Error(job, startedAt, e));
         }
-        catch (OperationCanceledException e) when (timer.IsCancellationRequested)
+        catch (OperationCanceledException e) when (timeoutSource.IsCancellationRequested)
         {
             LogTimedOut(job.Id, job.Kind, timeout);
             var message = $"The job did not finish within its timeout of {timeout}.";
@@ -314,6 +318,38 @@ internal sealed partial class JobExecutor
 #pragma warning restore CA1031
         {
             return Outcome.Failed(Error(job, startedAt, e), e, JobErrorSource.Worker);
+        }
+    }
+
+    /// <summary>
+    /// Starts the timer that cancels <paramref name="source"/> at the job's timeout. Not
+    /// <c>new CancellationTokenSource(timeout, time)</c>: its own timer cancels it where nothing catches an error from one of
+    /// the worker's callbacks, which on the system's timers ends the process. This one logs the error, and the attempt times
+    /// out as usual (#211).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is too long for a timer.</exception>
+    private ITimer StartTimeout(TimeSpan timeout, CancellationTokenSource source, JobRow job)
+    {
+        // As that constructor checks it, so a client's clock without the limit behaves as the system's.
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(timeout, LongestTimer, nameof(timeout));
+        return _time.CreateTimer(_ => TimeOut(source, job), state: null, timeout, Timeout.InfiniteTimeSpan);
+    }
+
+    private void TimeOut(CancellationTokenSource source, JobRow job)
+    {
+        try
+        {
+            source.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The job ended meanwhile. A callback's errors come wrapped in an AggregateException, so they don't get here.
+        }
+#pragma warning disable CA1031 // A worker's callback failed, but the token is cancelled and the other callbacks ran (#211).
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            LogTimeoutCallbackFailed(e, job.Id, job.Kind);
         }
     }
 
@@ -480,6 +516,9 @@ internal sealed partial class JobExecutor
 
     [LoggerMessage(EventId = 2112, Level = LogLevel.Information, Message = "Job {JobId} ({Kind}) failed and the error handler cancelled it")]
     private partial void LogCancelledByErrorHandler(long jobId, string kind);
+
+    [LoggerMessage(EventId = 2113, Level = LogLevel.Error, Message = "A cancellation callback of job {JobId} ({Kind}) failed at its timeout; the job times out all the same")]
+    private partial void LogTimeoutCallbackFailed(Exception exception, long jobId, string kind);
 
     /// <summary>How an attempt ended, before classification.</summary>
     /// <remarks>A failure also carries its exception and where it happened, for the error handler.</remarks>

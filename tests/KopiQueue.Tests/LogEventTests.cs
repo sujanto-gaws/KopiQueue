@@ -46,6 +46,7 @@ public sealed class LogEventTests
         2110 Information LogCancelledExternally
         2111 Warning LogErrorHandlerFailed
         2112 Information LogCancelledByErrorHandler
+        2113 Error LogTimeoutCallbackFailed
         2200 Warning LogWriteFailed
         2201 Warning LogAbandoned
         2202 Error LogSubscriberFailed
