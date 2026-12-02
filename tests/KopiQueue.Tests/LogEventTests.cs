@@ -32,6 +32,7 @@ public sealed class LogEventTests
         2007 Information LogResumed
         2008 Information LogCancelling
         2009 Error LogWaitFailed
+        2010 Error LogCancelCallbackFailed
         2100 Warning LogUnknownKind
         2101 Warning LogTimedOut
         2102 Warning LogRetrying

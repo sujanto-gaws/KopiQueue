@@ -1007,6 +1007,11 @@ This spec is for the contributor who writes external cancel (#39).
 - **Telling the worker:** the `QueueMaintainer` handles `cancel` beside `pause` and `resume`, and passes it to the producer of the named queue. `Producer.CancelJob(id)` cancels that job's own token, which is separate from the hard stop's.
   - Without a connected notifier, the maintainer's poll (every `FetchPollInterval`, and once after a reconnect) also asks `JobListCancelAttemptedAsync` about this client's running jobs, a statement per `MaxRowsPerStatement` ids.
   - Two cases can add to §3.8's limit. A job is checked only once this client has started it, not while its fetch is in progress. On SQL Server, the check skips a locked row (`READPAST`), so a cancel on a row that another transaction has locked waits for a later poll.
+- **A callback that throws** (task 7.13, [#210](https://github.com/sujanto-gaws/KopiQueue/issues/210), decided 2026-12-02 by the owner): `Cancel()` runs a token's callbacks on the calling thread, and then throws their errors. The token is cancelled and every callback has run by then, so the cancel worked. `CancelJob` logs the error (2010) and carries on, whichever path called it:
+  - **`JobCancelAsync`** returns the job's row as usual. Before, it threw the error, although the cancel was saved.
+  - **The poll** passes on its other cancels in the same round. Before, the error ended the round and was logged as a failed read (2500).
+  - **A notification** no longer passes the error to the notifier.
+  - **A hard stop** is different: it cancels the token itself, and `StopAsync` throws the error at the end (§5.9).
 - **Reading the outcome:** `JobExecutor.ExecuteAsync(job, hardStop, cancel)` checks the hard stop first, which still interrupts. Then, once `cancel` is signalled, any exception the worker throws (a timeout included) records `cancelled` with that exception as the error. A worker that returns completes the job.
   - `JobControl.Cancel` and `JobControl.Snooze` keep their own handling, and the completer's guard (already in `JobSetStateIfRunningMany` since task 2.6) turns a retry, a snooze or an interruption on a flagged row into `cancelled`.
 - **A cancel during a fetch** (fixed 2026-11-30): a fetch marks jobs running in the database before this client has them, so a cancel can arrive in between. The producer used to ignore it.

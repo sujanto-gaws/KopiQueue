@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using KopiQueue.Drivers;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace KopiQueue.TestInfrastructure.Integration;
@@ -214,6 +215,50 @@ public abstract class CancelTests<TFixture>(TFixture db)
         }
     }
 
+    /// <summary>
+    /// The cancel worked, so a worker's callback that throws is only logged (#210). Before, JobCancelAsync threw it on the
+    /// client that ran the job, and the poll logged it as a failed read.
+    /// </summary>
+    [Theory]
+    [InlineData("by the client running it")]
+    [InlineData("through the notification")]
+    [InlineData("through the poll")]
+    public async Task A_cancel_whose_callback_throws_still_cancels_the_job_and_logs_that(string path)
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        Assert.SkipUnless(path != "through the notification" || db.HasNotifications, "The driver has no notifications.");
+        var driver = schema.Driver;
+        var (worker, log) = (new CancelWorker(), new EventLog());
+        var (mode, poll) = path switch
+        {
+            "through the notification" => (NotificationMode.Auto, TimeSpan.FromMinutes(1)),
+            "through the poll" => (NotificationMode.PollOnly, TimeSpan.FromSeconds(1)),
+            _ => (NotificationMode.PollOnly, TimeSpan.FromMinutes(1)),
+        };
+        var working = await StartedAsync(driver, worker, mode, poll, log);
+        try
+        {
+            if (mode == NotificationMode.Auto)
+            {
+                await WaitUntilAsync(() => working.GetHealth().Notifier is { IsConnected: true });
+            }
+
+            var admin = path == "by the client running it" ? working : new KopiClient(driver);
+            var job = (await admin.InsertAsync(new CancelArgs("throw"), new InsertOptions { Queue = Queue }, Ct)).Job;
+            await worker.Started(job.Id).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+            var marked = await admin.JobCancelAsync(job.Id, Ct);
+            await WaitForStateAsync(driver, job.Id, JobState.Cancelled);
+
+            Assert.Equal(JobState.Running, marked.State);
+            Assert.Equal((1, 0), (log.Count(2010), log.Count(2500)));
+        }
+        finally
+        {
+            await working.StopAsync(Ct);
+        }
+    }
+
     [Fact]
     public async Task Cancelling_jobs_that_have_not_started_finished_or_do_not_exist()
     {
@@ -230,7 +275,8 @@ public abstract class CancelTests<TFixture>(TFixture db)
         await Assert.ThrowsAsync<KopiNotFoundException>(() => admin.JobCancelAsync(long.MaxValue, Ct));
     }
 
-    private static async Task<KopiClient> StartedAsync(IKopiDriver driver, CancelWorker worker, NotificationMode mode, TimeSpan pollInterval)
+    private static async Task<KopiClient> StartedAsync(
+        IKopiDriver driver, CancelWorker worker, NotificationMode mode, TimeSpan pollInterval, ILoggerFactory? log = null)
     {
         var client = new KopiClient(driver, new KopiClientOptions
         {
@@ -239,6 +285,7 @@ public abstract class CancelTests<TFixture>(TFixture db)
             ClientId = "worker-client",
             NotificationMode = mode,
             FetchPollInterval = pollInterval,
+            LoggerFactory = log,
         });
         await client.StartAsync(Ct);
         return client;
@@ -270,7 +317,10 @@ public abstract class CancelTests<TFixture>(TFixture db)
         }
     }
 
-    /// <summary>"wait": runs until its token is cancelled, then lets the cancellation escape. "ignore": runs until released.</summary>
+    /// <summary>
+    /// "wait": runs until its token is cancelled, then lets the cancellation escape. "throw": the same, but a callback on its
+    /// token throws. "ignore": runs until released.
+    /// </summary>
     [JobKind("cancel_job")]
     public sealed record CancelArgs(string Mode) : IJobArgs;
 
@@ -296,11 +346,40 @@ public abstract class CancelTests<TFixture>(TFixture db)
             }
             else
             {
+                using var throws = job.Args.Mode == "throw"
+                    ? cancellationToken.Register(() => throw new InvalidOperationException("The callback failed."))
+                    : default;
                 await Task.Delay(System.Threading.Timeout.Infinite, cancellationToken);
             }
         }
 
         private static TaskCompletionSource Gate(ConcurrentDictionary<long, TaskCompletionSource> gates, long id) =>
             gates.GetOrAdd(id, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+    }
+
+    /// <summary>Records the ID of every event the client logs.</summary>
+    private sealed class EventLog : ILoggerFactory, ILogger
+    {
+        private readonly ConcurrentQueue<int> _ids = new();
+
+        public int Count(int id) => _ids.Count(i => i == id);
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public void AddProvider(ILoggerProvider provider)
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            _ids.Enqueue(eventId.Id);
     }
 }

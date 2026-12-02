@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using KopiQueue.Drivers;
 using KopiQueue.Execution;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
 namespace KopiQueue.Tests;
@@ -539,6 +540,38 @@ public sealed class ProducerTests
         release.SetResult();
         await AdvanceUntil(time, () => producer.RunningCount == 0);
         Assert.False(producer.CancelJob(2)); // finished
+    }
+
+    /// <summary>The cancel worked, so a callback's error must not reach whoever passed it on, such as JobCancelAsync (#210).</summary>
+    [Fact]
+    public async Task CancelJob_still_cancels_the_token_and_runs_the_other_callbacks_when_a_callback_throws_and_logs_that()
+    {
+        var (driver, time, log) = (new FakeDriver(), new FakeTimeProvider(), new TestLog());
+        driver.Add("q", 1);
+        var (registered, othersRan) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), false);
+        await using var producer = new Producer(
+            driver,
+            new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 1 },
+            async (_, _, cancel) =>
+            {
+                using var before = cancel.Register(() => othersRan = true);
+                using var throws = cancel.Register(() => throw new InvalidOperationException("The callback failed."));
+                registered.SetResult();
+                await Task.Delay(Timeout.Infinite, cancel).ContinueWith(_ => { }, TaskScheduler.Default);
+            },
+            timeProvider: time,
+            logger: log.For<Producer>());
+        await producer.StartAsync(Ct);
+        await AdvanceUntil(time, () => registered.Task.IsCompleted);
+
+        Assert.True(producer.CancelJob(1));
+        producer.CancelJob(1); // again, perhaps after the job ended: nothing more is logged
+        await AdvanceUntil(time, () => producer.RunningCount == 0); // the job ended, as its worker chose
+
+        Assert.True(othersRan);
+        var logged = Assert.Single(log.Events, e => e.Id == 2010);
+        Assert.Equal(LogLevel.Error, logged.Level);
+        Assert.Equal("The callback failed.", Assert.Single(Assert.IsType<AggregateException>(logged.Error).InnerExceptions).Message);
     }
 
     [Fact]

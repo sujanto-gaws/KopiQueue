@@ -70,7 +70,10 @@ Pass the token to every asynchronous call. It's cancelled when:
 
 .NET can't stop a worker that ignores its token, so it keeps running.
 
-If you register a callback on the token, make sure it doesn't throw. If it throws while the client is cancelling jobs to stop, `StopAsync` finishes stopping and then [throws the error](Queues-and-Configuration#shutdown).
+If you register a callback on the token, make sure it doesn't throw. If it throws:
+
+- **When someone cancels the job,** the client logs the error and the cancel still works. The token is cancelled, and its other callbacks run.
+- **When the client cancels jobs to stop,** `StopAsync` finishes stopping and then [throws the error](Queues-and-Configuration#shutdown).
 
 ## Make workers idempotent
 

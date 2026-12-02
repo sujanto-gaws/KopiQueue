@@ -139,9 +139,15 @@ public interface IKopiClient
     /// </list>
     /// </summary>
     /// <remarks>
+    /// <para>
     /// By polling, a cancel reaches the client running the job within its <see cref="KopiClientOptions.FetchPollInterval"/>
     /// plus the time of its polling reads before and after it. That takes longer if the database is slow, a read fails,
     /// the client hasn't started the job yet or, on SQL Server, another transaction has the job's row locked.
+    /// </para>
+    /// <para>
+    /// If a callback registered on the worker's token throws when the client cancels it, the client logs the error and
+    /// doesn't throw it, here or anywhere else: the token is cancelled all the same, and its other callbacks run.
+    /// </para>
     /// </remarks>
     /// <param name="id">The job's ID.</param>
     /// <param name="cancellationToken">Cancels the call.</param>

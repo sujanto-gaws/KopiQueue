@@ -138,7 +138,8 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
     /// <summary>
     /// Cancels the token of running job <paramref name="jobId"/> only, for an external cancel (design §5.8). How the job
     /// ends is then up to its worker and the executor. If the job is not running here but a fetch is in progress, which
-    /// may have taken it, the cancel applies if that fetch starts it.
+    /// may have taken it, the cancel applies if that fetch starts it. If a callback on the token throws, the error is
+    /// logged, not thrown, because the token is cancelled and its other callbacks ran (#210).
     /// </summary>
     /// <returns><c>false</c> if the job is not running here yet, or any more.</returns>
     public bool CancelJob(long jobId)
@@ -170,6 +171,13 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
         catch (ObjectDisposedException)
         {
             return false; // it finished meanwhile
+        }
+#pragma warning disable CA1031 // A worker's callback failed, but the token is cancelled and the other callbacks ran (#210).
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            LogCancelCallbackFailed(e, jobId, Queue);
+            return true;
         }
     }
 
@@ -599,6 +607,9 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
 
     [LoggerMessage(EventId = 2009, Level = LogLevel.Error, Message = "Queue {Queue} failed while waiting for its next fetch, which now runs in {Delay}")]
     private partial void LogWaitFailed(Exception exception, string queue, TimeSpan delay);
+
+    [LoggerMessage(EventId = 2010, Level = LogLevel.Error, Message = "A cancellation callback of job {JobId} of queue {Queue} failed; the job's token is cancelled all the same")]
+    private partial void LogCancelCallbackFailed(Exception exception, long jobId, string queue);
 
     private sealed class RunningJob(CancellationTokenSource cancellation)
     {
