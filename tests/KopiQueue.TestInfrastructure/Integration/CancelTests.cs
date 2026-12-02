@@ -339,6 +339,11 @@ public abstract class CancelTests<TFixture>(TFixture db)
         public override async Task WorkAsync(Job<CancelArgs> job, CancellationToken cancellationToken)
         {
             _tokens[job.Id] = cancellationToken;
+
+            // Before it's started: on a token that's already cancelled, the callback would run here instead.
+            using var throws = job.Args.Mode == "throw"
+                ? cancellationToken.Register(() => throw new InvalidOperationException("The callback failed."))
+                : default;
             Gate(_started, job.Id).TrySetResult();
             if (job.Args.Mode == "ignore")
             {
@@ -346,9 +351,6 @@ public abstract class CancelTests<TFixture>(TFixture db)
             }
             else
             {
-                using var throws = job.Args.Mode == "throw"
-                    ? cancellationToken.Register(() => throw new InvalidOperationException("The callback failed."))
-                    : default;
                 await Task.Delay(System.Threading.Timeout.Infinite, cancellationToken);
             }
         }
