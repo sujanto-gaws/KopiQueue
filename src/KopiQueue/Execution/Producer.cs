@@ -388,6 +388,27 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Waits for a wake-up or the poll interval. If the client's clock can't start the timer, the error is logged and it waits
+    /// for a wake-up again on the system's timers, for the poll interval or a minute, whichever is shorter. The loop then
+    /// fetches as usual, so it neither goes round again without waiting nor stops fetching, and a wake-up still ends the
+    /// wait (#212).
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="stop"/> was cancelled.</exception>
+    private async Task WaitForWakeAsync(CancellationToken stop)
+    {
+        try
+        {
+            await _wake.WaitAsync(_options.FetchPollInterval, _time, stop).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!stop.IsCancellationRequested)
+        {
+            var retry = RetryDelay.AtMostLongest(_options.FetchPollInterval);
+            LogWaitFailed(e, Queue, retry);
+            await _wake.WaitAsync(retry, TimeProvider.System, stop).ConfigureAwait(false);
+        }
+    }
+
     private async Task RunAsync(CancellationToken stop)
     {
         long? lastFetch = null; // a timestamp, so a change of the clock cannot stretch the cooldown
@@ -395,7 +416,7 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
         {
             try
             {
-                await _wake.WaitAsync(_options.FetchPollInterval, _time, stop).ConfigureAwait(false);
+                await WaitForWakeAsync(stop).ConfigureAwait(false);
                 if (IsPaused)
                 {
                     // Look again after clearing, so a resume in between is not missed.
@@ -408,10 +429,10 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
 
                 if (lastFetch is { } last && _options.FetchCooldown - _time.GetElapsedTime(last) is var cooldown && cooldown > TimeSpan.Zero)
                 {
-                    await Task.Delay(cooldown, _time, stop).ConfigureAwait(false);
-                    if (IsPaused)
+                    // On the system's timers if the clock can't start one, so the fetch isn't counted as failed (#212).
+                    if (!await RetryDelay.WaitAsync(cooldown, _time, stop).ConfigureAwait(false) || IsPaused)
                     {
-                        continue; // paused during the cooldown: only a fetch already sent completes
+                        continue; // stopped, or paused during the cooldown: only a fetch already sent completes
                     }
                 }
 
@@ -575,6 +596,9 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
 
     [LoggerMessage(EventId = 2008, Level = LogLevel.Information, Message = "Job {JobId} of queue {Queue} was cancelled from outside; cancelling its token")]
     private partial void LogCancelling(long jobId, string queue);
+
+    [LoggerMessage(EventId = 2009, Level = LogLevel.Error, Message = "Queue {Queue} failed while waiting for its next fetch, which now runs in {Delay}")]
+    private partial void LogWaitFailed(Exception exception, string queue, TimeSpan delay);
 
     private sealed class RunningJob(CancellationTokenSource cancellation)
     {

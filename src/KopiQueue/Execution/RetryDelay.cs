@@ -1,6 +1,9 @@
 namespace KopiQueue.Execution;
 
-/// <summary>The waits before a background loop tries again after an error (#202).</summary>
+/// <summary>
+/// The waits before a background loop tries again after an error (#202), and a wait that falls back to the system's timers
+/// (#202, #212).
+/// </summary>
 internal static class RetryDelay
 {
     /// <summary>The longest wait after an unexpected error, however long the loop's own interval is.</summary>

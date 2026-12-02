@@ -290,6 +290,72 @@ public sealed class QueueMaintainerTests
         Assert.Single(db.Refreshed);
     }
 
+    /// <summary>
+    /// In real time: the wait at the top of the loop fails, because the client's timer can't be started (#212). Before, the
+    /// loop logged a failed read and went round again at once, so it never read again.
+    /// </summary>
+    [Fact]
+    public async Task When_no_timer_can_be_started_it_logs_that_and_still_polls_at_its_interval_on_the_systems_timers()
+    {
+        var (clock, log) = (new FailingClock { TimersFail = true }, new TestLog());
+        var db = new FakeQueues(clock);
+        var producer = new Producer(db, new ProducerOptions { Queue = "a", MaxWorkers = 1, ClientId = "client" }, (_, _) => Task.CompletedTask, timeProvider: clock);
+        var maintainer = new QueueMaintainer(
+            db, [producer], new QueueMaintainerOptions { PollInterval = TimeSpan.FromMilliseconds(200) }, timeProvider: clock, logger: log.For<QueueMaintainer>());
+        await maintainer.StartAsync(Ct); // refreshes once, without a wait
+        await WaitFor(() => db.Polls >= 3);
+        clock.TimersFail = false;
+        await maintainer.DisposeAsync();
+        await producer.DisposeAsync();
+
+        // Each poll waited once, or the loop was waiting when it stopped.
+        var (polls, waits) = (db.Polls, log.Count(2502));
+        Assert.InRange(waits, polls, polls + 1);
+        Assert.All(log.Gaps(2502), gap => Assert.True(gap > TimeSpan.FromMilliseconds(150), $"It went round again after {gap}."));
+        Assert.Equal(0, log.Count(2500));
+    }
+
+    /// <summary>In real time: connecting the notifier asks for a read, to catch up on what it missed.</summary>
+    [Fact]
+    public async Task When_no_timer_can_be_started_a_read_asked_for_during_the_wait_still_happens_at_once()
+    {
+        var (clock, log) = (new FailingClock { TimersFail = true }, new TestLog());
+        var db = new FakeQueues(clock);
+        await using var notifier = new Notifier(new FakeListener(new FakeConnection()));
+        var producer = new Producer(db, new ProducerOptions { Queue = "a", MaxWorkers = 1, ClientId = "client" }, (_, _) => Task.CompletedTask, timeProvider: clock);
+        var maintainer = new QueueMaintainer(
+            db, [producer], new QueueMaintainerOptions { PollInterval = TimeSpan.FromHours(1) }, notifier, clock, log.For<QueueMaintainer>());
+        await maintainer.StartAsync(Ct);
+        await WaitFor(() => log.Count(2502) == 1);
+
+        await notifier.StartAndResyncAsync(Ct);
+        await WaitFor(() => db.Polls == 1);
+        clock.TimersFail = false;
+        await maintainer.DisposeAsync();
+        await producer.DisposeAsync();
+
+        Assert.Equal(0, log.Count(2500));
+    }
+
+    /// <summary>In real time, as above.</summary>
+    [Fact]
+    public async Task When_no_timer_can_be_started_it_waits_at_most_a_minute_and_a_stop_during_that_wait_reads_nothing_more()
+    {
+        var (clock, log) = (new FailingClock { TimersFail = true }, new TestLog());
+        var db = new FakeQueues(clock);
+        var producer = new Producer(db, new ProducerOptions { Queue = "a", MaxWorkers = 1, ClientId = "client" }, (_, _) => Task.CompletedTask, timeProvider: clock);
+        var maintainer = new QueueMaintainer(
+            db, [producer], new QueueMaintainerOptions { PollInterval = TimeSpan.FromHours(1) }, timeProvider: clock, logger: log.For<QueueMaintainer>());
+        await maintainer.StartAsync(Ct);
+        await WaitFor(() => log.Count(2502) == 1);
+        clock.TimersFail = false;
+        await maintainer.DisposeAsync();
+        await producer.DisposeAsync();
+
+        Assert.Equal((1, 0), (db.Refreshed.Count, db.Polls)); // only the refresh at the start
+        Assert.EndsWith("which now runs in 00:01:00", log.Events.Single(e => e.Id == 2502).Message, StringComparison.Ordinal);
+    }
+
     private static async Task<Working> StartedAsync(
         FakeQueues db,
         FakeTimeProvider time,

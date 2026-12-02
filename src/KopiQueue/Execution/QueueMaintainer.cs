@@ -220,13 +220,35 @@ internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposa
         }
     }
 
+    /// <summary>
+    /// Waits until a read is asked for or the poll interval passes. If the client's clock can't start the timer, the error is
+    /// logged and it waits again on the system's timers, for the poll interval or a minute, whichever is shorter. The loop
+    /// then reads as usual, so it neither goes round again without waiting nor stops reading, and a request to read still
+    /// ends the wait (#212).
+    /// </summary>
+    /// <returns>Whether a read was asked for.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="stop"/> was cancelled.</exception>
+    private async Task<bool> WaitForReadAsync(CancellationToken stop)
+    {
+        try
+        {
+            return await _read.WaitAsync(_options.PollInterval, _time, stop).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!stop.IsCancellationRequested)
+        {
+            var retry = RetryDelay.AtMostLongest(_options.PollInterval);
+            LogWaitFailed(e, retry);
+            return await _read.WaitAsync(retry, TimeProvider.System, stop).ConfigureAwait(false);
+        }
+    }
+
     private async Task RunAsync(CancellationToken stop)
     {
         while (!stop.IsCancellationRequested)
         {
             try
             {
-                var asked = await _read.WaitAsync(_options.PollInterval, _time, stop).ConfigureAwait(false);
+                var asked = await WaitForReadAsync(stop).ConfigureAwait(false);
                 _read.Clear();
                 if (RefreshIsDue())
                 {
@@ -330,4 +352,7 @@ internal sealed partial class QueueMaintainer : IStartStopService, IAsyncDisposa
 
     [LoggerMessage(EventId = 2501, Level = LogLevel.Debug, Message = "Ignored a control notification that is not valid JSON")]
     private partial void LogBadNotification();
+
+    [LoggerMessage(EventId = 2502, Level = LogLevel.Error, Message = "Reading the client's queues failed while waiting for the next read, which now runs in {Delay}")]
+    private partial void LogWaitFailed(Exception exception, TimeSpan delay);
 }
