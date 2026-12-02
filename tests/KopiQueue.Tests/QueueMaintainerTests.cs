@@ -101,6 +101,46 @@ public sealed class QueueMaintainerTests
         Assert.False(client.Producer("a").IsPaused || client.Producer("b").IsPaused); // a cancel is not a pause
     }
 
+    /// <summary>Before, the error came out of the notification handler (#210).</summary>
+    [Fact]
+    public async Task A_cancel_notification_whose_callback_throws_still_cancels_the_job_and_logs_that()
+    {
+        var (time, log) = (new FakeTimeProvider(), new TestLog());
+        var db = new FakeQueues(time);
+        db.Give("a", 1);
+        var running = new Running { CallbackThrows = true };
+        await using var client = await StartedAsync(db, time, ["a"], run: running.RunAsync, log: log);
+        await AdvanceUntil(time, () => running.Started.Count == 1);
+
+        client.Queues.OnControlNotification("""{"action": "cancel", "job_id": 1, "queue": "a"}""");
+        await WaitFor(() => running.Cancelled.Contains(1));
+
+        Assert.Equal(1, log.Count(2010));
+    }
+
+    /// <summary>
+    /// Before, the first callback's error ended the round: it was logged as a failed read (2500), and the other cancel
+    /// waited for the next poll (#210).
+    /// </summary>
+    [Fact]
+    public async Task Without_notifications_cancels_whose_callbacks_throw_are_all_passed_on_in_the_same_poll()
+    {
+        var (time, log) = (new FakeTimeProvider(), new TestLog());
+        var db = new FakeQueues(time);
+        db.Give("a", 1, 2);
+        var running = new Running { CallbackThrows = true };
+        await using var client = await StartedAsync(db, time, ["a"], run: running.RunAsync, log: log);
+        await AdvanceUntil(time, () => running.Started.Count == 2);
+        await Settle(time, TimeSpan.FromSeconds(2));
+
+        db.CancelAttempted[1] = 0;
+        db.CancelAttempted[2] = 0;
+        var waited = await AdvanceUntil(time, () => running.Cancelled.Count == 2);
+
+        Assert.True(waited <= TimeSpan.FromSeconds(1) + Step, $"took {waited}");
+        Assert.Equal((2, 0), (log.Count(2010), log.Count(2500)));
+    }
+
     [Fact]
     public async Task Without_notifications_a_cancel_is_read_within_the_poll_interval_for_this_clients_running_jobs()
     {
@@ -361,16 +401,18 @@ public sealed class QueueMaintainerTests
         FakeTimeProvider time,
         string[] queues,
         Notifier? notifier = null,
-        Func<JobRow, CancellationToken, CancellationToken, Task>? run = null)
+        Func<JobRow, CancellationToken, CancellationToken, Task>? run = null,
+        TestLog? log = null)
     {
         var producers = queues
             .Select(q => new Producer(
                 db,
                 new ProducerOptions { Queue = q, MaxWorkers = 5, ClientId = "client" },
                 run ?? ((_, _, _) => Task.CompletedTask),
-                timeProvider: time))
+                timeProvider: time,
+                logger: log?.For<Producer>()))
             .ToArray();
-        var maintainer = new QueueMaintainer(db, producers, new QueueMaintainerOptions(), notifier, time);
+        var maintainer = new QueueMaintainer(db, producers, new QueueMaintainerOptions(), notifier, time, log?.For<QueueMaintainer>());
         await maintainer.StartAsync(Ct);
         foreach (var producer in producers)
         {
@@ -428,11 +470,18 @@ public sealed class QueueMaintainerTests
 
         public ConcurrentBag<long> Cancelled { get; } = [];
 
+        /// <summary>Each job's cancel token has a callback that throws.</summary>
+        public bool CallbackThrows { get; init; }
+
         public async Task RunAsync(JobRow job, CancellationToken hardStop, CancellationToken cancel)
         {
-            Started.Add(job.Id);
             using var either = CancellationTokenSource.CreateLinkedTokenSource(hardStop, cancel);
-            await Task.Delay(Timeout.Infinite, either.Token).ContinueWith(_ => { }, TaskScheduler.Default);
+            var waiting = Task.Delay(Timeout.Infinite, either.Token).ContinueWith(_ => { }, TaskScheduler.Default);
+
+            // After the wait: callbacks run last registered first, so this one runs before the job can unregister it.
+            using var throws = CallbackThrows ? cancel.Register(() => throw new InvalidOperationException("The callback failed.")) : default;
+            Started.Add(job.Id);
+            await waiting;
             if (cancel.IsCancellationRequested)
             {
                 Cancelled.Add(job.Id);
