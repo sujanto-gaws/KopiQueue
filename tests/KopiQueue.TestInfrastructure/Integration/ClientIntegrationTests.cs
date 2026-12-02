@@ -489,10 +489,15 @@ public abstract class ClientIntegrationTests<TFixture>(TFixture db)
 
                         break;
                     case "hang-with-failing-callback":
-                        using (cancellationToken.Register(() => throw new InvalidOperationException("The callback failed.")))
                         {
-                            _callbackRegistered.TrySetResult();
-                            await Task.Delay(System.Threading.Timeout.Infinite, cancellationToken);
+                            // The wait first: callbacks run last registered first, so the wait's, which ends the job, runs
+                            // after this one. The other way round, the job could unregister this one before it ran (#210).
+                            var waiting = Task.Delay(System.Threading.Timeout.Infinite, cancellationToken);
+                            using (cancellationToken.Register(() => throw new InvalidOperationException("The callback failed.")))
+                            {
+                                _callbackRegistered.TrySetResult();
+                                await waiting;
+                            }
                         }
 
                         break;

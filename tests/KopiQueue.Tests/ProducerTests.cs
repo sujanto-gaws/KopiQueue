@@ -554,10 +554,12 @@ public sealed class ProducerTests
             new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 1 },
             async (_, _, cancel) =>
             {
-                using var before = cancel.Register(() => othersRan = true);
+                // Callbacks run last registered first: the delay's last, so the job can't unregister the others before they run.
+                var waiting = Task.Delay(Timeout.Infinite, cancel).ContinueWith(_ => { }, TaskScheduler.Default);
+                using var after = cancel.Register(() => othersRan = true);
                 using var throws = cancel.Register(() => throw new InvalidOperationException("The callback failed."));
                 registered.SetResult();
-                await Task.Delay(Timeout.Infinite, cancel).ContinueWith(_ => { }, TaskScheduler.Default);
+                await waiting;
             },
             timeProvider: time,
             logger: log.For<Producer>());

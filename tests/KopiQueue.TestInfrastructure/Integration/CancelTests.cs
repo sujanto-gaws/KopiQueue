@@ -339,20 +339,23 @@ public abstract class CancelTests<TFixture>(TFixture db)
         public override async Task WorkAsync(Job<CancelArgs> job, CancellationToken cancellationToken)
         {
             _tokens[job.Id] = cancellationToken;
+            if (job.Args.Mode == "ignore")
+            {
+                Gate(_started, job.Id).TrySetResult();
+                await Gate(_released, job.Id).Task;
+                return;
+            }
 
-            // Before it's started: on a token that's already cancelled, the callback would run here instead.
+            var waiting = Task.Delay(System.Threading.Timeout.Infinite, cancellationToken);
+
+            // After the wait, because callbacks run last registered first: the wait's would end the job, which could then
+            // unregister this one before it runs. Before the job counts as started, or a cancel could come first, and this
+            // would run here instead.
             using var throws = job.Args.Mode == "throw"
                 ? cancellationToken.Register(() => throw new InvalidOperationException("The callback failed."))
                 : default;
             Gate(_started, job.Id).TrySetResult();
-            if (job.Args.Mode == "ignore")
-            {
-                await Gate(_released, job.Id).Task;
-            }
-            else
-            {
-                await Task.Delay(System.Threading.Timeout.Infinite, cancellationToken);
-            }
+            await waiting;
         }
 
         private static TaskCompletionSource Gate(ConcurrentDictionary<long, TaskCompletionSource> gates, long id) =>

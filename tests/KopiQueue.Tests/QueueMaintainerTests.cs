@@ -475,10 +475,13 @@ public sealed class QueueMaintainerTests
 
         public async Task RunAsync(JobRow job, CancellationToken hardStop, CancellationToken cancel)
         {
+            using var either = CancellationTokenSource.CreateLinkedTokenSource(hardStop, cancel);
+            var waiting = Task.Delay(Timeout.Infinite, either.Token).ContinueWith(_ => { }, TaskScheduler.Default);
+
+            // After the wait: callbacks run last registered first, so this one runs before the job can unregister it.
             using var throws = CallbackThrows ? cancel.Register(() => throw new InvalidOperationException("The callback failed.")) : default;
             Started.Add(job.Id);
-            using var either = CancellationTokenSource.CreateLinkedTokenSource(hardStop, cancel);
-            await Task.Delay(Timeout.Infinite, either.Token).ContinueWith(_ => { }, TaskScheduler.Default);
+            await waiting;
             if (cancel.IsCancellationRequested)
             {
                 Cancelled.Add(job.Id);
