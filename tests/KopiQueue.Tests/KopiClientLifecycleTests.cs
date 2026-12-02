@@ -50,6 +50,62 @@ public sealed class KopiClientLifecycleTests
     }
 
     [Fact]
+    public async Task A_stop_with_one_failed_step_finishes_the_others_and_then_throws_that_error()
+    {
+        var (driver, log) = (new IdleDriver { Elects = true }, new TestLog { FailsOn = [1001] }); // "is stopping", the first step
+        var client = new KopiClient(driver, Working(log));
+        using var events = client.Subscribe(KopiEventKind.JobCompleted);
+        await client.StartAsync(Ct);
+        await Until(() => driver.Queues.Count() == 2 && log.Count(2400) == 1);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => client.StopAsync(Ct));
+        var again = await Assert.ThrowsAsync<InvalidOperationException>(() => client.StopAsync(Ct));
+        var fetches = driver.Fetches;
+        await Task.Delay(200, Ct);
+
+        Assert.Equal("The log is full.", error.Message);
+        Assert.Same(error, again);
+        Assert.Equal(fetches, driver.Fetches);
+        Assert.Equal((1, 1, 1), (driver.Resignations, log.Count(1003), log.Count(1002)));
+        Assert.False(client.IsWorking);
+        Assert.Equal(ClientState.Stopped, client.GetHealth().State);
+        Assert.True(events.Reader.Completion.IsCompleted);
+    }
+
+    /// <summary>Asking whether a level is enabled can fail too, and it comes before any other step.</summary>
+    [Fact]
+    public async Task A_stop_finishes_its_steps_when_the_log_does_not_even_tell_what_is_enabled()
+    {
+        var (driver, log) = (new IdleDriver { Elects = true }, new TestLog());
+        var client = new KopiClient(driver, Working(log));
+        await client.StartAsync(Ct);
+        await Until(() => driver.Queues.Count() == 2 && log.Count(2400) == 1);
+
+        log.IsEnabledFails = true;
+        await Assert.ThrowsAnyAsync<Exception>(() => client.StopAsync(Ct));
+
+        Assert.Equal(1, driver.Resignations);
+        Assert.Equal(ClientState.Stopped, client.GetHealth().State);
+    }
+
+    /// <summary>The timers for storing results and for resigning can't be started, so both run on the system's.</summary>
+    [Fact]
+    public async Task A_stop_with_several_failed_steps_finishes_the_others_and_then_throws_them_all()
+    {
+        var (driver, log, clock) = (new IdleDriver { Elects = true }, new TestLog { FailsOn = [1003] }, new FailingClock());
+        var client = new KopiClient(driver, Working(log, clock));
+        await client.StartAsync(Ct);
+        await Until(() => driver.Queues.Count() == 2 && log.Count(2400) == 1);
+
+        clock.TimersFail = true;
+        var error = await Assert.ThrowsAsync<AggregateException>(() => client.StopAsync(Ct));
+
+        Assert.Equal(["The timer could not be started.", "The timer could not be started."], error.InnerExceptions.Select(e => e.Message));
+        Assert.Equal((1, 2, 1), (driver.Resignations, log.Count(1003), log.Count(1002))); // though 1003 could not be logged
+        Assert.False(client.IsWorking);
+    }
+
+    [Fact]
     public async Task A_client_starts_once()
     {
         var client = new KopiClient(new IdleDriver(), Working());
@@ -339,11 +395,13 @@ public sealed class KopiClientLifecycleTests
         Assert.Equal(0, driver.ListenerRequests);
     }
 
-    private static KopiClientOptions Working() => new()
+    private static KopiClientOptions Working(TestLog? log = null, TimeProvider? time = null) => new()
     {
         Queues = TwoQueues(),
         Workers = Workers(), ArgsSerializer = Json,
         FetchPollInterval = TimeSpan.FromMilliseconds(20),
+        LoggerFactory = log,
+        TimeProvider = time,
     };
 
     /// <summary>A client that works jobs, with one time set. An elect interval gets the longest lease, so only its own limit matters.</summary>
@@ -438,6 +496,7 @@ public sealed class KopiClientLifecycleTests
     {
         private int _fetches;
         private int _listenerRequests;
+        private int _resignations;
         private volatile Exception? _failure;
         private volatile FetchHold? _hold;
 
@@ -502,11 +561,21 @@ public sealed class KopiClientLifecycleTests
             return Failure is { } failure ? throw failure : [];
         }
 
-        public Task<bool> LeaderAttemptElectAsync(LeaderElectParams parameters, CancellationToken cancellationToken) => Task.FromResult(false);
+        /// <summary>Whether the client wins the leader lease. Default: no.</summary>
+        public bool Elects { get; init; }
 
-        public Task<bool> LeaderAttemptReelectAsync(LeaderElectParams parameters, CancellationToken cancellationToken) => Task.FromResult(false);
+        /// <summary>How often the client resigned.</summary>
+        public int Resignations => Volatile.Read(ref _resignations);
 
-        public Task<bool> LeaderResignAsync(string leaderId, CancellationToken cancellationToken) => Task.FromResult(false);
+        public Task<bool> LeaderAttemptElectAsync(LeaderElectParams parameters, CancellationToken cancellationToken) => Task.FromResult(Elects);
+
+        public Task<bool> LeaderAttemptReelectAsync(LeaderElectParams parameters, CancellationToken cancellationToken) => Task.FromResult(Elects);
+
+        public Task<bool> LeaderResignAsync(string leaderId, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _resignations);
+            return Task.FromResult(Elects);
+        }
 
         public Task<IReadOnlyList<QueueRow>> QueueCreateOrSetUpdatedAtManyAsync(IReadOnlyList<string> names, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<QueueRow>>([]);

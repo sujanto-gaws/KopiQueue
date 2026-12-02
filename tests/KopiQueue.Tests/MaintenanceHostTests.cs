@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using KopiQueue.Execution;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
 namespace KopiQueue.Tests;
@@ -141,6 +142,80 @@ public sealed class MaintenanceHostTests
     }
 
     [Fact]
+    public async Task A_failed_wait_is_logged_and_the_service_runs_again_after_its_interval()
+    {
+        var (time, log) = (new FakeTimeProvider(), new TestLog());
+        var failing = new FakeService(time, "failing") { FailedWaits = 2 };
+        var healthy = new FakeService(time, "healthy");
+        await using var host = Logged(time, log, failing, healthy);
+
+        await host.OnLeadershipChangedAsync(true, Ct);
+        await AdvanceUntil(time, () => failing.Batches == 3 && healthy.Batches >= 3);
+
+        Assert.InRange(failing.At[1] - failing.At[0], Interval - Step, Interval + Step);
+        Assert.InRange(failing.At[2] - failing.At[1], Interval - Step, Interval + Step);
+        var errors = log.Events.Where(e => e.Id == 2404).ToList();
+        Assert.Equal(2, errors.Count);
+        Assert.All(errors, e => Assert.Equal((LogLevel.Error, "The wait failed."), (e.Level, e.Error?.Message)));
+    }
+
+    [Fact]
+    public async Task After_a_failed_wait_a_service_with_a_long_interval_runs_again_within_a_minute()
+    {
+        var clock = new MovableClock();
+        var service = new FakeService(clock, "scheduler") { FailedWaits = 1, IntervalOverride = KopiClient.MaxSchedulerInterval };
+        await using var host = Host(clock, service);
+
+        await host.OnLeadershipChangedAsync(true, Ct);
+        await WaitUntil(() => clock.Timers == 1); // the wait before it runs again
+        clock.Advance(TimeSpan.FromSeconds(59));
+        await Task.Delay(50, Ct);
+        var early = service.Batches;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await WaitUntil(() => service.Batches == 2);
+
+        Assert.Equal(1, early);
+    }
+
+    /// <summary>A loop survives its errors unless they can't even be logged.</summary>
+    [Fact]
+    public async Task Leading_again_restarts_the_services_after_one_of_their_loops_ended()
+    {
+        var (time, log) = (new FakeTimeProvider(), new TestLog { FailsOn = [2404] });
+        var failing = new FakeService(time, "failing") { FailedWaits = 1 };
+        var healthy = new FakeService(time, "healthy");
+        await using var host = Logged(time, log, failing, healthy);
+        await host.OnLeadershipChangedAsync(true, Ct);
+        await WaitUntil(() => log.Count(2404) == 1 && healthy.Batches == 1);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.OnLeadershipChangedAsync(false, Ct));
+        Assert.Equal("The log is full.", error.Message);
+        Assert.False(host.IsRunning);
+
+        await host.OnLeadershipChangedAsync(true, Ct);
+        await WaitUntil(() => failing.Batches == 2 && healthy.Batches == 2);
+        Assert.True(host.IsRunning);
+    }
+
+    [Fact]
+    public async Task A_failing_cancellation_callback_does_not_keep_the_services_from_stopping_and_restarting()
+    {
+        var time = new FakeTimeProvider();
+        var service = new FakeService(time, "slow") { Hangs = true, FailsWhenCancelled = true };
+        await using var host = Host(time, service);
+        await host.OnLeadershipChangedAsync(true, Ct);
+        await WaitUntil(() => service.Batches == 1 && service.IsHanging);
+
+        await Assert.ThrowsAsync<AggregateException>(() => host.OnLeadershipChangedAsync(false, Ct));
+        Assert.True(service.SawCancellation);
+        Assert.False(host.IsRunning);
+
+        service.FailsWhenCancelled = false;
+        await host.OnLeadershipChangedAsync(true, Ct);
+        await WaitUntil(() => service.Batches == 2);
+    }
+
+    [Fact]
     public void A_service_without_a_positive_interval_or_batch_size_is_refused()
     {
         var time = new FakeTimeProvider();
@@ -151,6 +226,9 @@ public sealed class MaintenanceHostTests
 
     private static MaintenanceHost Host(FakeTimeProvider time, params FakeService[] services) =>
         new(services, new MaintenanceHostOptions { Jitter = 0 }, time);
+
+    private static MaintenanceHost Logged(FakeTimeProvider time, TestLog log, params FakeService[] services) =>
+        new(services, new MaintenanceHostOptions { Jitter = 0 }, time, log.For<MaintenanceHost>());
 
     private static async Task<TimeSpan> AdvanceUntil(FakeTimeProvider time, Func<bool> condition)
     {
@@ -213,6 +291,15 @@ public sealed class MaintenanceHostTests
 
         public bool Hangs { get; init; }
 
+        /// <summary>Whether a callback on a hanging batch's token throws.</summary>
+        public bool FailsWhenCancelled { get; set; }
+
+        /// <summary>Whether a batch has started to hang, so its token's callback is registered.</summary>
+        public bool IsHanging { get; private set; }
+
+        /// <summary>How many of the next waits fail.</summary>
+        public int FailedWaits { get; set; }
+
         public bool SawCancellation { get; private set; }
 
         public int Batches => Volatile.Read(ref _batches);
@@ -229,8 +316,12 @@ public sealed class MaintenanceHostTests
             Interlocked.Increment(ref _batches);
             if (Hangs)
             {
+                using var callback = FailsWhenCancelled
+                    ? cancellationToken.Register(() => throw new InvalidOperationException("The callback failed."))
+                    : default;
                 try
                 {
+                    IsHanging = true;
                     await Task.Delay(Timeout.Infinite, cancellationToken);
                 }
                 catch (OperationCanceledException)
@@ -246,6 +337,17 @@ public sealed class MaintenanceHostTests
             }
 
             return Script.TryDequeue(out var rows) ? rows : Handles;
+        }
+
+        public Task WaitAsync(TimeSpan wait, TimeProvider clock, CancellationToken cancellationToken)
+        {
+            if (FailedWaits > 0)
+            {
+                FailedWaits--;
+                throw new InvalidOperationException("The wait failed.");
+            }
+
+            return Task.Delay(wait, clock, cancellationToken);
         }
     }
 }

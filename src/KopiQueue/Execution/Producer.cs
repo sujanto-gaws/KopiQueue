@@ -275,15 +275,15 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
     /// </summary>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        try
+        var steps = new StopSteps();
+        var stopped = await steps.TryWithinAsync(() => StopFetchingAsync().WaitAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
+        if ((!stopped && cancellationToken.IsCancellationRequested)
+            || !await steps.TryWithinAsync(() => WaitForRunningAsync(cancellationToken), cancellationToken).ConfigureAwait(false))
         {
-            await StopFetchingAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
-            await WaitForRunningAsync(cancellationToken).ConfigureAwait(false);
+            await steps.TryAsync(HardStopAsync).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            await HardStopAsync().ConfigureAwait(false);
-        }
+
+        steps.ThrowIfFailed();
     }
 
     /// <summary>
@@ -292,65 +292,80 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
     /// </summary>
     public async Task StopFetchingAsync()
     {
+        var steps = new StopSteps();
         Task? loop;
         IDisposable[] subscriptions;
         lock (_lock)
         {
             (loop, subscriptions) = (_loop, _subscriptions);
             _subscriptions = [];
-            _stopFetching?.Cancel();
+            steps.Try(() => _stopFetching?.Cancel());
         }
 
         foreach (var subscription in subscriptions)
         {
-            subscription.Dispose();
+            steps.Try(subscription.Dispose);
         }
 
         if (loop is not null)
         {
-            await loop.ConfigureAwait(false);
+            await steps.TryAsync(() => loop).ConfigureAwait(false);
         }
+
+        steps.ThrowIfFailed();
     }
 
     /// <summary>Waits until no job is running.</summary>
     public Task WaitForRunningAsync(CancellationToken cancellationToken) =>
         Task.WhenAll(_running.Values.Select(r => r.Task)).WaitAsync(cancellationToken);
 
-    /// <summary>Cancels every running job's token, then waits at most the grace period for them to finish.</summary>
+    /// <summary>
+    /// Cancels every running job's token, then waits at most the grace period for them to finish. If a worker's
+    /// cancellation callback throws, it still waits, and throws the callback's error afterwards.
+    /// </summary>
     public async Task HardStopAsync()
     {
+        var steps = new StopSteps();
         var count = _running.Count;
         if (count > 0)
         {
-            LogHardStop(count, Queue);
+            steps.Try(() => LogHardStop(count, Queue));
         }
 
         lock (_lock)
         {
-            _stopFetching?.Cancel();
+            steps.Try(() => _stopFetching?.Cancel());
         }
 
-        await _hardStop.CancelAsync().ConfigureAwait(false);
-        try
+        await steps.TryAsync(_hardStop.CancelAsync).ConfigureAwait(false);
+
+        // One timer for both waits, so a change of the clock cannot change the grace period. The loop first: a fetch the
+        // hard stop aborted may still have started jobs.
+        using (var grace = steps.StartLimit(_options.HardStopGrace, _time))
         {
-            // The loop first: a fetch the hard stop aborted may still have started jobs.
             var loop = _loop ?? Task.CompletedTask;
-            var deadline = _time.GetUtcNow() + _options.HardStopGrace;
-            await loop.WaitAsync(_options.HardStopGrace, _time).ConfigureAwait(false);
-            var left = deadline - _time.GetUtcNow();
-            await Task.WhenAll(_running.Values.Select(r => r.Task)).WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, _time).ConfigureAwait(false);
+            var ended = await steps.TryWithinAsync(() => loop.WaitAsync(grace.Token), grace.Token).ConfigureAwait(false);
+            var finished = await steps.TryWithinAsync(() => WaitForRunningAsync(grace.Token), grace.Token).ConfigureAwait(false);
+            if (!(ended && finished) && grace.IsCancellationRequested)
+            {
+                steps.Try(() => LogAbandoned(_running.Count, Queue));
+            }
         }
-        catch (TimeoutException)
-        {
-            LogAbandoned(_running.Count, Queue);
-        }
+
+        steps.ThrowIfFailed();
     }
 
     public async ValueTask DisposeAsync()
     {
-        await StopAsync(new CancellationToken(canceled: true)).ConfigureAwait(false);
-        _stopFetching?.Dispose();
-        _hardStop.Dispose();
+        try
+        {
+            await StopAsync(new CancellationToken(canceled: true)).ConfigureAwait(false);
+        }
+        finally
+        {
+            _stopFetching?.Dispose();
+            _hardStop.Dispose();
+        }
     }
 
     /// <summary>Handles an insert notification: wakes the producer if it names this queue.</summary>
@@ -375,7 +390,7 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
 
     private async Task RunAsync(CancellationToken stop)
     {
-        var lastFetch = DateTimeOffset.MinValue;
+        long? lastFetch = null; // a timestamp, so a change of the clock cannot stretch the cooldown
         while (!stop.IsCancellationRequested)
         {
             try
@@ -391,10 +406,9 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
                     }
                 }
 
-                var sinceLast = _time.GetUtcNow() - lastFetch;
-                if (sinceLast < _options.FetchCooldown)
+                if (lastFetch is { } last && _options.FetchCooldown - _time.GetElapsedTime(last) is var cooldown && cooldown > TimeSpan.Zero)
                 {
-                    await Task.Delay(_options.FetchCooldown - sinceLast, _time, stop).ConfigureAwait(false);
+                    await Task.Delay(cooldown, _time, stop).ConfigureAwait(false);
                     if (IsPaused)
                     {
                         continue; // paused during the cooldown: only a fetch already sent completes
@@ -416,7 +430,7 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
                 }
 
                 var limit = Math.Min(free, _fetchMax);
-                lastFetch = _time.GetUtcNow();
+                lastFetch = _time.GetTimestamp();
                 _wake.Clear(); // this fetch covers every wake-up so far
 
                 if (await FetchAsync(limit).ConfigureAwait(false) >= limit)

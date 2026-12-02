@@ -82,6 +82,17 @@ public sealed class WakeSignalTests
     }
 
     [Fact]
+    public async Task A_set_after_a_wait_whose_timer_could_not_be_started_reaches_the_next_wait()
+    {
+        var (signal, clock) = (new WakeSignal(), new MovableClock { FailingTimers = [1] });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => signal.WaitAsync(TimeSpan.FromSeconds(1), clock, Ct));
+
+        signal.Set();
+
+        Assert.True(await signal.WaitAsync(TimeSpan.Zero, clock, Ct));
+    }
+
+    [Fact]
     public async Task A_set_racing_the_timeout_is_never_lost()
     {
         var time = new FakeTimeProvider();

@@ -173,6 +173,95 @@ public sealed class JobCompleterTests
         Assert.Equal(0, reported);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(60 * 24)]
+    public async Task A_batch_is_still_written_in_time_when_the_clock_moves_back(int hours)
+    {
+        var (driver, clock) = (new FakeDriver(), new MovableClock());
+        await using var completer = Batch(driver, clock);
+        await completer.StartAsync(Ct);
+
+        await completer.CompleteAsync(Completion(1), Ct);
+        await Until(() => clock.Timers == 1); // it waits for more
+        clock.Back = TimeSpan.FromHours(hours);
+        await completer.CompleteAsync(Completion(2), Ct);
+        await Settle(clock, TimeSpan.FromMilliseconds(100));
+
+        Assert.Equal([1L, 2L], Assert.Single(driver.Batches).Select(p => p.Id));
+    }
+
+    [Fact]
+    public async Task Completions_are_kept_and_written_after_an_unexpected_error()
+    {
+        var (driver, clock, log) = (new FakeDriver(), new MovableClock { FailingTimers = [1] }, new TestLog()); // the wait for more
+        await using var completer = JobCompleter.Create(CompleterKind.Batch, driver, timeProvider: clock, logger: log.For<JobCompleter>());
+        await completer.StartAsync(Ct);
+
+        await completer.CompleteAsync(Completion(1), Ct);
+        await AdvanceUntil(clock, () => driver.Batches.Count == 1);
+        await completer.CompleteAsync(Completion(2), Ct);
+        await AdvanceUntil(clock, () => driver.Batches.Count == 2);
+
+        Assert.Equal([1L, 2L], driver.Batches.SelectMany(b => b).Select(p => p.Id));
+        var error = Assert.Single(log.Events, e => e.Id == 2203);
+        Assert.Equal("The timer could not be started.", error.Error?.Message);
+    }
+
+    /// <summary>In real time: no timer of the client's clock can be started, so it waits on the system's.</summary>
+    [Theory]
+    [InlineData(nameof(CompleterKind.Batch))]
+    [InlineData(nameof(CompleterKind.Async))]
+    [InlineData(nameof(CompleterKind.Inline))]
+    public async Task A_failed_write_is_retried_even_when_no_timer_can_be_started(string kind)
+    {
+        var driver = new FakeDriver { FailNext = 2 };
+        await using var completer = JobCompleter.Create(Enum.Parse<CompleterKind>(kind), driver, timeProvider: new FailingClock { TimersFail = true });
+        await completer.StartAsync(Ct);
+
+        await completer.CompleteAsync(Completion(1), Ct);
+        await Until(() => driver.Batches.Count == 1);
+        await completer.StopAsync(Ct);
+
+        Assert.Equal((3, 1), (driver.Calls, driver.Batches.Count));
+    }
+
+    /// <summary>Writing a stored outcome again could overwrite a later attempt's: the driver only checks that the job is running.</summary>
+    [Theory]
+    [InlineData(nameof(CompleterKind.Batch))]
+    [InlineData(nameof(CompleterKind.Async))]
+    [InlineData(nameof(CompleterKind.Inline))]
+    public async Task A_stored_completion_is_never_written_again_when_reporting_it_fails(string kind)
+    {
+        var (driver, log) = (new FakeDriver(), new TestLog { FailsOn = [2202] });
+        await using var completer = JobCompleter.Create(
+            Enum.Parse<CompleterKind>(kind), driver, onCompleted: _ => throw new InvalidOperationException("The subscriber failed."), logger: log.For<JobCompleter>());
+        await completer.StartAsync(Ct);
+
+        await completer.CompleteAsync(Completion(1), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await Until(() => log.Count(2202) == 1);
+        await completer.CompleteAsync(Completion(2), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await Until(() => log.Count(2202) >= 2);
+        await Task.Delay(300, Ct); // longer than the wait before a failed write is tried again
+
+        Assert.Equal([1L, 2L], driver.Batches.SelectMany(b => b).Select(p => p.Id).Order());
+    }
+
+    [Fact]
+    public async Task A_hard_stop_abandons_completions_that_are_kept_after_an_unexpected_error()
+    {
+        var driver = new FakeDriver { FailNext = int.MaxValue };
+        var (clock, log) = (new MovableClock { FailingTimers = [1] }, new TestLog());
+        await using var completer = JobCompleter.Create(CompleterKind.Batch, driver, timeProvider: clock, logger: log.For<JobCompleter>());
+        await completer.StartAsync(Ct);
+        await completer.CompleteAsync(Completion(1), Ct);
+        await Until(() => log.Count(2203) == 1);
+
+        await completer.StopAsync(new CancellationToken(canceled: true)).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Contains("1 job", Assert.Single(log.Events, e => e.Id == 2201).Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task The_inline_completer_writes_before_returning()
     {

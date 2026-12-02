@@ -57,7 +57,8 @@ internal sealed class JobCompleterOptions
 /// <para>
 /// A failed write is retried with backoff until it succeeds or the completer is stopped hard, so a database outage
 /// holds completions back without losing them or crashing the host (NFR-REL-04). Jobs whose completions are abandoned
-/// at a hard stop stay <c>running</c> and are rescued later (at-least-once).
+/// at a hard stop stay <c>running</c> and are rescued later (at-least-once). An unexpected error does not end the batch
+/// completer's loop: it is logged, and what was collected is kept and written after <see cref="JobCompleterOptions.RetryMinDelay"/> (#202).
 /// </para>
 /// <para>
 /// Stop order (design §5.9 step 4): stop the producers first, so nothing new arrives; then <see cref="StopAsync"/>
@@ -120,22 +121,28 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
     /// <summary>Writes what is pending; if <paramref name="cancellationToken"/> fires first, abandons it.</summary>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        try
+        var steps = new StopSteps();
+        if (!await steps.TryWithinAsync(() => DrainAsync().WaitAsync(cancellationToken), cancellationToken).ConfigureAwait(false)
+            && cancellationToken.IsCancellationRequested)
         {
-            await DrainAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+            await steps.TryAsync(_abort.CancelAsync).ConfigureAwait(false);
+            await steps.TryAsync(DrainAsync).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            await _abort.CancelAsync().ConfigureAwait(false);
-            await DrainAsync().ConfigureAwait(false);
-        }
+
+        steps.ThrowIfFailed();
     }
 
     public async ValueTask DisposeAsync()
     {
-        await StopAsync(new CancellationToken(canceled: true)).ConfigureAwait(false);
-        _abort.Dispose();
-        DisposeCore();
+        try
+        {
+            await StopAsync(new CancellationToken(canceled: true)).ConfigureAwait(false);
+        }
+        finally
+        {
+            _abort.Dispose();
+            DisposeCore();
+        }
     }
 
     /// <summary>Stops taking completions and returns when everything taken was written or abandoned.</summary>
@@ -162,11 +169,10 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
         var delay = Options.RetryMinDelay;
         for (var failures = 0; ; failures++)
         {
+            IReadOnlyList<JobRow>? rows = null;
             try
             {
-                var rows = await _driver.GetExecutor().JobSetStateIfRunningManyAsync(parameters, Abort).ConfigureAwait(false);
-                Report(batch, rows);
-                return true;
+                rows = await _driver.GetExecutor().JobSetStateIfRunningManyAsync(parameters, Abort).ConfigureAwait(false);
             }
             catch (Exception) when (Abort.IsCancellationRequested)
             {
@@ -181,11 +187,15 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
                 LogWriteFailed(e, batch.Count, failures + 1, delay);
             }
 
-            try
+            if (rows is not null)
             {
-                await Task.Delay(delay, Time, Abort).ConfigureAwait(false);
+                // Outside the try: a stored batch must never be written again. By then its jobs could be running again, and
+                // writing it would end those attempts with the old outcomes.
+                Report(batch, rows);
+                return true;
             }
-            catch (OperationCanceledException)
+
+            if (!await RetryDelay.WaitAsync(delay, Time, Abort).ConfigureAwait(false))
             {
                 LogAbandoned(batch.Count);
                 return false;
@@ -207,6 +217,7 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
         ScheduledAt = c.ScheduledAt,
     };
 
+    /// <summary>Reports a stored batch. Never throws: see <see cref="WriteAsync"/>.</summary>
     private void Report(IReadOnlyList<JobCompletion> batch, IReadOnlyList<JobRow> rows)
     {
         if (_onCompleted is null)
@@ -214,18 +225,23 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
             return;
         }
 
-        var byId = rows.ToDictionary(r => r.Id);
-        var completed = batch.Select(c => new CompletedJob(c, byId.GetValueOrDefault(c.Job.Id))).ToArray();
+#pragma warning disable CA1031 // A failing subscriber, or failing to log that, must not undo a write or stop the completer.
         try
         {
-            _onCompleted(completed);
+            var byId = rows.ToDictionary(r => r.Id);
+            _onCompleted([.. batch.Select(c => new CompletedJob(c, byId.GetValueOrDefault(c.Job.Id)))]);
         }
-#pragma warning disable CA1031 // A failing subscriber must not undo a write or stop the completer.
         catch (Exception e)
-#pragma warning restore CA1031
         {
-            LogSubscriberFailed(e);
+            try
+            {
+                LogSubscriberFailed(e);
+            }
+            catch (Exception)
+            {
+            }
         }
+#pragma warning restore CA1031
     }
 
     [LoggerMessage(EventId = 2200, Level = LogLevel.Warning, Message = "Writing {Count} job completions failed (try {Try}); trying again in {Delay}")]
@@ -236,6 +252,10 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
 
     [LoggerMessage(EventId = 2202, Level = LogLevel.Error, Message = "A job completion subscriber failed")]
     private partial void LogSubscriberFailed(Exception exception);
+
+    /// <summary>Logs an unexpected error in the batch completer's loop.</summary>
+    [LoggerMessage(EventId = 2203, Level = LogLevel.Error, Message = "Storing job completions failed unexpectedly; the {Count} collected so far are kept, and writing is tried again in {Delay}")]
+    protected partial void LogLoopFailed(Exception exception, int count, TimeSpan delay);
 }
 
 /// <summary>Writes each completion before returning (design §5.3, <c>Inline</c>).</summary>
@@ -357,33 +377,60 @@ internal sealed class BatchJobCompleter : JobCompleter
 
     private async Task RunAsync()
     {
-        var reader = _channel.Reader;
         var batch = new List<JobCompletion>(MaxBatchSize);
-        while (await WaitToReadAsync(Timeout.InfiniteTimeSpan).ConfigureAwait(false))
+        while (true)
         {
-            var deadline = Time.GetUtcNow() + Options.FlushInterval;
-            while (batch.Count < MaxBatchSize)
+            try
             {
-                while (batch.Count < MaxBatchSize && reader.TryRead(out var completion))
+                // What an unexpected error left is written as it is: collecting more could fail again before it is written.
+                if (batch.Count == 0)
                 {
-                    batch.Add(completion);
+                    if (!await WaitToReadAsync(Timeout.InfiniteTimeSpan).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    await CollectAsync(batch).ConfigureAwait(false);
                 }
 
-                var left = deadline - Time.GetUtcNow();
-                if (batch.Count >= MaxBatchSize || left <= TimeSpan.Zero || !await WaitToReadAsync(left).ConfigureAwait(false))
+                if (batch.Count > 0)
+                {
+                    await WriteAsync([.. batch]).ConfigureAwait(false);
+                    batch.Clear();
+                }
+            }
+#pragma warning disable CA1031 // Without this loop, no outcome would be stored any more.
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                LogLoopFailed(e, batch.Count, Options.RetryMinDelay);
+                if (!await RetryDelay.WaitAsync(Options.RetryMinDelay, Time, Abort).ConfigureAwait(false))
                 {
                     break;
                 }
             }
-
-            if (batch.Count > 0)
-            {
-                await WriteAsync([.. batch]).ConfigureAwait(false);
-                batch.Clear();
-            }
         }
 
-        Abandoned(reader.Count);
+        Abandoned(batch.Count + _channel.Reader.Count);
+    }
+
+    /// <summary>Collects completions until the batch is full or the flush interval has passed, by a clock that never goes back.</summary>
+    private async Task CollectAsync(List<JobCompletion> batch)
+    {
+        var started = Time.GetTimestamp();
+        while (true)
+        {
+            while (batch.Count < MaxBatchSize && _channel.Reader.TryRead(out var completion))
+            {
+                batch.Add(completion);
+            }
+
+            var left = Options.FlushInterval - Time.GetElapsedTime(started);
+            if (batch.Count >= MaxBatchSize || left <= TimeSpan.Zero || !await WaitToReadAsync(left).ConfigureAwait(false))
+            {
+                return;
+            }
+        }
     }
 
     /// <summary>Waits for a completion to read; <c>false</c> on timeout, when the channel is closed, or at a hard stop.</summary>

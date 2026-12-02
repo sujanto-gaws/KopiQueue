@@ -217,8 +217,13 @@ public sealed class ElectorTests
         await elector.StartAsync(Ct);
         await AdvanceUntil(time, () => lease.Attempts == 1);
 
+        // The clock must not move while the notification is on its way, or the next interval could come first. Subscribers
+        // are called in order, and the elector subscribed first: it has been woken once this one hears.
+        var heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = notifier.Subscribe(NotificationTopic.Leadership, _ => heard.TrySetResult(), onResync: () => { });
         lease.Release();
         connection.Send(NotificationTopic.Leadership, """{"leader_id" : "other", "action" : "resigned"}""");
+        await heard.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
         var waited = await AdvanceUntil(time, () => elector.IsLeader);
 
         Assert.True(waited < Interval, $"Won {waited} after the resignation, not at the next interval.");
@@ -322,6 +327,254 @@ public sealed class ElectorTests
             lease, new ElectorOptions { ClientId = "me", ElectInterval = Interval, LeaderTtl = Interval * 1.5 }, timeProvider: time));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(60 * 24)]
+    public async Task Steps_down_in_time_when_the_clock_moved_back_and_renewals_fail(int hours)
+    {
+        var clock = new MovableClock();
+        var lease = new FakeLease(clock);
+        await using var elector = Elector(lease, clock);
+        await elector.StartAsync(Ct);
+        await AdvanceUntil(clock, () => elector.IsLeader);
+
+        clock.Back = TimeSpan.FromHours(hours);
+        lease.DatabaseDown = true;
+        var held = await AdvanceUntil(clock, () => !elector.IsLeader);
+
+        Assert.InRange(held, (Ttl * 2 / 3) - Step, (Ttl * 2 / 3) + Step);
+    }
+
+    /// <summary>The time left by the clock is then too long for a timer (#202).</summary>
+    [Fact]
+    public async Task Keeps_renewing_when_the_clock_moves_back_further_than_a_timer_can_wait()
+    {
+        var clock = new MovableClock();
+        var (lease, log, reports) = (new FakeLease(clock), new TestLog(), new ConcurrentQueue<bool>());
+        await using var elector = Logged(lease, clock, log, reports);
+        await elector.StartAsync(Ct);
+        await AdvanceUntil(clock, () => elector.IsLeader);
+
+        clock.Back = TimeSpan.FromDays(60);
+        await AdvanceUntil(clock, () => lease.Renewals >= 3);
+
+        Assert.Equal([true], reports);
+        Assert.Equal((0, 0), (log.Count(2304), log.Count(2307)));
+    }
+
+    [Fact]
+    public async Task Steps_down_at_its_next_renewal_when_the_clock_moves_forward_past_its_lease()
+    {
+        var clock = new MovableClock();
+        var (lease, reports) = (new FakeLease(clock), new ConcurrentQueue<bool>());
+        await using var elector = Elector(lease, clock, reports);
+        await elector.StartAsync(Ct);
+        await AdvanceUntil(clock, () => elector.IsLeader);
+
+        clock.Back = -TimeSpan.FromHours(1);
+        var held = await AdvanceUntil(clock, () => reports.Contains(false));
+
+        Assert.InRange(held, TimeSpan.Zero, Interval + Step);
+    }
+
+    [Fact]
+    public async Task A_follower_logs_an_unexpected_error_and_tries_again_within_a_minute()
+    {
+        var clock = new MovableClock { FailingTimers = [1] }; // its first wait
+        var (lease, log) = (new FakeLease(clock), new TestLog());
+        lease.Hold("other", TimeSpan.FromDays(1));
+        await using var elector = new Elector(
+            lease,
+            new ElectorOptions { ClientId = "me", ElectInterval = TimeSpan.FromHours(1), LeaderTtl = TimeSpan.FromHours(3), Jitter = 0 },
+            timeProvider: clock,
+            logger: log.For<Elector>());
+
+        await elector.StartAsync(Ct);
+        await Until(() => clock.Timers == 2); // the wait before it tries again
+        clock.Advance(TimeSpan.FromSeconds(59));
+        await Task.Delay(50, Ct);
+        var early = lease.Attempts;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await Until(() => lease.Attempts == 2);
+
+        Assert.Equal(1, early);
+        var error = Assert.Single(log.Events, e => e.Id == 2307);
+        Assert.Equal("The timer could not be started.", error.Error?.Message);
+    }
+
+    [Fact]
+    public async Task A_leader_keeps_leading_after_an_unexpected_error()
+    {
+        var clock = new MovableClock { FailingTimers = [1] }; // its first wait
+        var (lease, log, reports) = (new FakeLease(clock), new TestLog(), new ConcurrentQueue<bool>());
+        await using var elector = Logged(lease, clock, log, reports);
+
+        await elector.StartAsync(Ct);
+        await AdvanceUntil(clock, () => lease.Renewals == 2);
+
+        Assert.True(elector.IsLeader);
+        Assert.Equal([true], reports);
+        Assert.Equal(1, log.Count(2307));
+    }
+
+    [Fact]
+    public async Task A_renewal_timer_that_cannot_be_started_counts_as_a_failed_renewal()
+    {
+        var clock = new MovableClock { FailingTimers = [2] }; // its first wait, and then the first renewal
+        var (lease, log, reports) = (new FakeLease(clock), new TestLog(), new ConcurrentQueue<bool>());
+        await using var elector = Logged(lease, clock, log, reports);
+
+        await elector.StartAsync(Ct);
+        await AdvanceUntil(clock, () => lease.Renewals == 1 || reports.Contains(false));
+
+        Assert.Equal([true], reports.Take(1));
+        Assert.Equal((1, 0), (log.Count(2304), log.Count(2307)));
+    }
+
+    /// <summary>In real time: no timer of the client's clock can be started, so it waits on the system's.</summary>
+    [Fact]
+    public async Task A_leader_that_keeps_failing_steps_down_in_time_and_does_not_retry_in_a_tight_loop()
+    {
+        var clock = new FailingClock { TimersFail = true };
+        var (lease, log, reports) = (new FakeLease(TimeProvider.System), new TestLog(), new ConcurrentQueue<(bool Leader, DateTimeOffset At)>());
+        await using var elector = new Elector(
+            lease,
+            new ElectorOptions { ClientId = "me", ElectInterval = TimeSpan.FromSeconds(1), LeaderTtl = TimeSpan.FromSeconds(12), Jitter = 0 }, // it steps down after 8 s
+            onLeadershipChanged: (leader, _) => Report(reports, (leader, DateTimeOffset.UtcNow)),
+            timeProvider: clock,
+            logger: log.For<Elector>());
+
+        await elector.StartAsync(Ct);
+        await Until(() => reports.Count >= 2);
+        var changes = reports.ToArray();
+
+        Assert.Equal([true, false], changes.Take(2).Select(c => c.Leader));
+        Assert.True(changes[1].At < changes[0].At + TimeSpan.FromSeconds(12), "It stepped down before its lease expired.");
+        Assert.InRange(log.Count(2307), 1, 20);
+        Assert.Equal(0, lease.Renewals);
+    }
+
+    [Fact]
+    public async Task A_leader_whose_clock_cannot_be_read_tries_again_after_a_second_and_can_still_resign()
+    {
+        var clock = new FailingClock();
+        var (lease, log, reports) = (new FakeLease(TimeProvider.System), new TestLog(), new ConcurrentQueue<bool>());
+        var elector = new Elector(
+            lease,
+            new ElectorOptions { ClientId = "me", ElectInterval = TimeSpan.FromMinutes(10), LeaderTtl = TimeSpan.FromHours(1), Jitter = 0 },
+            onLeadershipChanged: (leader, _) =>
+            {
+                clock.ReadsFail = true;
+                return Report(reports, leader);
+            },
+            timeProvider: clock,
+            logger: log.For<Elector>());
+
+        await elector.StartAsync(Ct);
+        await Until(() => log.Count(2307) >= 2);
+        await elector.StopAsync(Ct);
+
+        // The time between them, because a slow computer can only make it longer.
+        var errors = log.Events.Where(e => e.Id == 2307).ToList();
+        Assert.True(TimeProvider.System.GetElapsedTime(errors[0].At, errors[1].At) > TimeSpan.FromMilliseconds(900));
+        Assert.Equal([true, false], reports);
+        Assert.Null(lease.Holder);
+    }
+
+    /// <summary>The usual wait after the error would end at 10 s, when the lease expires.</summary>
+    [Fact]
+    public async Task After_an_unexpected_error_a_leader_does_not_wait_past_its_step_down_time()
+    {
+        var clock = new MovableClock { FailingTimers = [3] }; // after its first wait and renewal: its second wait
+        var (lease, log, reports) = (new FakeLease(clock), new TestLog(), new ConcurrentQueue<bool>());
+        await using var elector = new Elector(
+            lease,
+            new ElectorOptions { ClientId = "me", ElectInterval = Interval, LeaderTtl = Interval * 2, Jitter = 0 },
+            onLeadershipChanged: (leader, _) => Report(reports, leader),
+            timeProvider: clock,
+            logger: log.For<Elector>());
+        await elector.StartAsync(Ct);
+        await Until(() => clock.Timers == 1);
+
+        lease.DatabaseDown = true;
+        var held = await AdvanceUntil(clock, () => reports.Contains(false));
+
+        Assert.Equal(1, log.Count(2307));
+        Assert.InRange(held, (Interval * 4 / 3) - Step, (Interval * 4 / 3) + (3 * Step));
+    }
+
+    /// <summary>The loop survives its errors unless they can't even be logged.</summary>
+    [Fact]
+    public async Task Stopping_a_leader_whose_loop_ended_still_steps_down_and_resigns_and_then_throws_its_error()
+    {
+        var clock = new MovableClock { FailingTimers = [1] };
+        var (lease, log, reports) = (new FakeLease(clock), new TestLog { FailsOn = [2307] }, new ConcurrentQueue<bool>());
+        var elector = Logged(lease, clock, log, reports);
+        await elector.StartAsync(Ct);
+        await Until(() => log.Count(2307) == 1); // not only the failed timer: a stop before the error is caught ends the loop normally
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => elector.StopAsync(Ct));
+
+        Assert.Equal("The log is full.", error.Message);
+        Assert.Equal([true, false], reports);
+        Assert.Null(lease.Holder);
+        Assert.False(elector.IsLeader);
+    }
+
+    [Fact]
+    public async Task A_failing_log_does_not_keep_maintenance_from_starting_or_stopping()
+    {
+        var clock = new MovableClock();
+        var (lease, reports) = (new FakeLease(clock), new ConcurrentQueue<bool>());
+        await using var elector = Logged(lease, clock, new TestLog { FailsOn = [2300, 2301] }, reports);
+
+        await elector.StartAsync(Ct);
+        await AdvanceUntil(clock, () => elector.IsLeader && !reports.IsEmpty);
+        lease.DatabaseDown = true;
+        await AdvanceUntil(clock, () => !elector.IsLeader);
+
+        Assert.Equal([true, false], reports);
+    }
+
+    [Fact]
+    public async Task A_leader_steps_down_once_when_its_callback_fails_and_that_cannot_be_logged()
+    {
+        var clock = new MovableClock();
+        var (lease, log, calls) = (new FakeLease(clock), new TestLog { FailsOn = [2306] }, 0);
+        await using var elector = new Elector(
+            lease,
+            Options(),
+            onLeadershipChanged: (_, _) =>
+            {
+                Interlocked.Increment(ref calls);
+                throw new InvalidOperationException("The callback failed.");
+            },
+            timeProvider: clock,
+            logger: log.For<Elector>());
+
+        await elector.StartAsync(Ct);
+        await AdvanceUntil(clock, () => elector.IsLeader && Volatile.Read(ref calls) == 1);
+        lease.DatabaseDown = true;
+        await AdvanceUntil(clock, () => !elector.IsLeader);
+
+        Assert.Equal(2, calls);
+        Assert.Equal((2, 0), (log.Count(2306), log.Count(2307)));
+    }
+
+    private static Elector Logged(FakeLease lease, TimeProvider time, TestLog log, ConcurrentQueue<bool> reports) =>
+        new(lease, Options(), onLeadershipChanged: (leader, _) => Report(reports, leader), timeProvider: time, logger: log.For<Elector>());
+
+    /// <summary>Waits in real time, without advancing the fake clock, until <paramref name="condition"/> holds.</summary>
+    private static async Task Until(Func<bool> condition)
+    {
+        var limit = DateTime.UtcNow.AddSeconds(20);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < limit, "The condition was not met within 20 s.");
+            await Task.Delay(5, Ct);
+        }
+    }
+
     private static (FakeLease Lease, FakeTimeProvider Time) Lease()
     {
         var time = new FakeTimeProvider();
@@ -352,7 +605,8 @@ public sealed class ElectorTests
             await Task.Delay(5, Ct);
             if (!condition())
             {
-                time.Advance(Step);
+                // The loop can run inside Advance, which never returns if the loop never waits. The test must fail then, not hang.
+                await Task.Run(() => time.Advance(Step), Ct).WaitAsync(TimeSpan.FromSeconds(20), Ct);
             }
         }
 

@@ -195,6 +195,29 @@ public abstract class ClientIntegrationTests<TFixture>(TFixture db)
         Assert.InRange(worker.Interrupted, 1, 10);
     }
 
+    /// <summary>Such a callback once left the job running and the client leading, because the stop ended there (#202).</summary>
+    [Fact]
+    public async Task A_stop_during_which_a_cancellation_callback_fails_still_stores_the_outcome_and_resigns_and_then_throws()
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var driver = schema.Driver;
+        var worker = new ScriptedWorker();
+        var id = await InsertAsync(driver, "hang-with-failing-callback");
+        var client = await StartedClientAsync(driver, worker);
+        await schema.WaitForLeaderAsync(l => l == "test-client", TimeSpan.FromSeconds(10), Ct);
+        await worker.CallbackRegistered.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        var error = await Assert.ThrowsAsync<AggregateException>(() => client.StopAsync(new CancellationToken(canceled: true)));
+        var job = await driver.GetExecutor().JobGetByIdAsync(id, Ct);
+        var leader = await schema.LeaderAsync(Ct);
+        var again = await Assert.ThrowsAsync<AggregateException>(() => client.StopAsync(Ct));
+
+        Assert.Equal("The callback failed.", Assert.Single(error.Flatten().InnerExceptions).Message);
+        Assert.Equal((JobState.Available, 0, 0), (job!.State, job.Attempt, job.Errors.Count));
+        Assert.Null(leader);
+        Assert.Same(error, again);
+    }
+
     [Fact]
     public async Task During_a_rolling_deploy_a_job_of_an_unknown_kind_is_retried_until_a_client_with_its_worker_takes_it()
     {
@@ -414,6 +437,10 @@ public abstract class ClientIntegrationTests<TFixture>(TFixture db)
         private int _peak;
         private int _interrupted;
         private int _started;
+        private readonly TaskCompletionSource _callbackRegistered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes when a "hang-with-failing-callback" job has registered its callback.</summary>
+        public Task CallbackRegistered => _callbackRegistered.Task;
 
         public TimeSpan? TimeoutAfter { get; init; }
 
@@ -458,6 +485,14 @@ public abstract class ClientIntegrationTests<TFixture>(TFixture db)
                         {
                             SawCancellation = true;
                             throw;
+                        }
+
+                        break;
+                    case "hang-with-failing-callback":
+                        using (cancellationToken.Register(() => throw new InvalidOperationException("The callback failed.")))
+                        {
+                            _callbackRegistered.TrySetResult();
+                            await Task.Delay(System.Threading.Timeout.Infinite, cancellationToken);
                         }
 
                         break;

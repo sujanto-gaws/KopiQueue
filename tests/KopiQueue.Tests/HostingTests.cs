@@ -203,6 +203,42 @@ public sealed class HostingTests
         Assert.False(client.IsWorking);
     }
 
+    /// <summary>Registered first, the other service stops after the client (#202).</summary>
+    [Fact]
+    public async Task When_the_client_fails_to_stop_the_host_still_stops_its_other_services_and_then_throws()
+    {
+        var (clock, other) = (new FailingClock(), new OtherService());
+        using var host = Host(
+            kq =>
+            {
+                kq.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(other));
+                kq.Services.AddSingleton<TimeProvider>(clock);
+                kq.UseDriver(_ => new KopiClientLifecycleTests.IdleDriver()).AddQueue("default", 1)
+                    .AddWorker(new KopiClientLifecycleTests.NoopWorker()).UseArgsSerializer(KopiClientLifecycleTests.Json);
+            });
+        await host.StartAsync(Ct);
+
+        clock.TimersFail = true;
+        var error = await Assert.ThrowsAsync<AggregateException>(() => host.StopAsync(Ct));
+
+        Assert.All(error.Flatten().InnerExceptions, e => Assert.Equal("The timer could not be started.", e.Message));
+        Assert.True(other.Stopped);
+        Assert.Equal(ClientState.Stopped, host.Services.GetRequiredService<KopiClient>().GetHealth().State);
+    }
+
+    private sealed class OtherService : IHostedService
+    {
+        public bool Stopped { get; private set; }
+
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            Stopped = true;
+            return Task.CompletedTask;
+        }
+    }
+
     [Fact]
     public async Task Migrate_on_startup_migrates_before_any_hosted_service_starts()
     {

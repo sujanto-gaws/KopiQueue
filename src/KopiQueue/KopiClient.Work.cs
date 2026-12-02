@@ -149,7 +149,7 @@ public sealed partial class KopiClient
         }
         catch
         {
-            await running.DisposeAsync().ConfigureAwait(false);
+            await running.CloseAsync(StopStepsFor(running)).ConfigureAwait(false); // what fails here is only logged
             throw;
         }
 
@@ -174,8 +174,22 @@ public sealed partial class KopiClient
     /// and closes the notifier. Jobs still running after that stay <c>running</c> in the database and are rescued later
     /// (at-least-once).
     /// </summary>
-    /// <remarks>Calling it again, or on a client that never started, is harmless; inserting still works afterwards.</remarks>
+    /// <remarks>
+    /// <para>
+    /// If one of these steps fails, the error is logged and the later steps still run. Then it throws the error, or an
+    /// <see cref="AggregateException"/> if several steps failed. For example, a worker's callback on its cancellation token
+    /// may throw when the running jobs are cancelled. The client has stopped, but some outcomes may not have been stored.
+    /// </para>
+    /// <para>
+    /// Calling it again returns the same result, including any error, without stopping again. On a client that never
+    /// started, it does nothing. Inserting still works afterwards.
+    /// </para>
+    /// </remarks>
     /// <param name="cancellationToken">Ends the soft stop; for a hosted client, the host's shutdown token.</param>
+    /// <exception cref="AggregateException">
+    /// Several steps failed, or cancellation callbacks threw during the hard stop. If one step failed in another way, its
+    /// own error is thrown.
+    /// </exception>
     public Task StopAsync(CancellationToken cancellationToken = default)
     {
         lock (_lifecycle)
@@ -199,49 +213,59 @@ public sealed partial class KopiClient
 
     private async Task StopCoreAsync(Running running, CancellationToken cancellationToken)
     {
-        using var observation = running.Observation; // the active workers and leadership are reported until it has stopped
-        if (running.Logger.IsEnabled(LogLevel.Information))
-        {
-            var count = running.Producers.Sum(p => p.RunningCount);
-            LogStopping(running.Logger, ClientId, count);
-        }
+        // Every step runs even if an earlier one fails, each with its own time limit; the errors are thrown at the end.
+        var steps = StopStepsFor(running);
+        steps.Try(
+            () =>
+            {
+                if (running.Logger.IsEnabled(LogLevel.Information))
+                {
+                    var count = running.Producers.Sum(p => p.RunningCount);
+                    LogStopping(running.Logger, ClientId, count);
+                }
+            },
+            "log that it is stopping");
+
         using var soft = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (_options.SoftStopTimeout is { } timeout)
+        if (_options.SoftStopTimeout is { } timeout && !steps.Try(() => soft.CancelAfter(timeout), "start the soft stop timeout"))
         {
-            soft.CancelAfter(timeout);
+            await soft.CancelAsync().ConfigureAwait(false); // without its timeout, the soft stop could wait forever
         }
 
         // 1. Stop fetching and unsubscribe; a fetch in progress still starts its jobs.
-        await Task.WhenAll(running.Producers.Select(p => p.StopFetchingAsync())).ConfigureAwait(false);
-        await running.Queues.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        await Task.WhenAll(running.Producers.Select(p => steps.TryAsync(p.StopFetchingAsync, "stop fetching"))).ConfigureAwait(false);
+        await steps.TryAsync(() => running.Queues.StopAsync(CancellationToken.None), "stop the queue maintainer").ConfigureAwait(false);
 
-        // 2-3. Soft stop, then hard stop.
-        try
+        // 2-3. Soft stop, then hard stop, which also follows if waiting fails: jobs may still need the completer.
+        var finished = await Task.WhenAll(running.Producers.Select(
+            p => steps.TryWithinAsync(() => p.WaitForRunningAsync(soft.Token), soft.Token, "wait for the running jobs"))).ConfigureAwait(false);
+        if (finished.Contains(false))
         {
-            await Task.WhenAll(running.Producers.Select(p => p.WaitForRunningAsync(soft.Token))).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (soft.IsCancellationRequested)
-        {
-            await Task.WhenAll(running.Producers.Select(p => p.HardStopAsync())).ConfigureAwait(false);
+            await Task.WhenAll(running.Producers.Select(p => steps.TryAsync(p.HardStopAsync, "hard stop"))).ConfigureAwait(false);
         }
 
         // 4. Write what is pending, interrupted jobs included, within the grace period.
-        using (var flush = new CancellationTokenSource(_options.HardStopGrace, _timeProvider))
+        using (var flush = steps.StartLimit(_options.HardStopGrace, _timeProvider, "start the time limit for storing outcomes"))
         {
-            await running.Completer.StopAsync(flush.Token).ConfigureAwait(false);
+            await steps.TryAsync(() => running.Completer.StopAsync(flush.Token), "store the pending outcomes").ConfigureAwait(false);
         }
 
         // 5. Resign leadership, so another client takes over at once, within the grace period.
-        using (var resign = new CancellationTokenSource(_options.HardStopGrace, _timeProvider))
+        using (var resign = steps.StartLimit(_options.HardStopGrace, _timeProvider, "start the time limit for resigning"))
         {
-            await running.Elector.StopAsync(resign.Token).ConfigureAwait(false);
+            await steps.TryAsync(() => running.Elector.StopAsync(resign.Token), "stop electing and resign").ConfigureAwait(false);
         }
 
         // 6. Close the notifier, then end the event subscriptions: every stored outcome has been published.
-        await running.DisposeAsync().ConfigureAwait(false);
-        Events.Close();
-        LogStopped(running.Logger, ClientId);
+        await running.CloseAsync(steps).ConfigureAwait(false);
+        steps.Try(Events.Close, "end the event subscriptions");
+        steps.Try(() => LogStopped(running.Logger, ClientId), "log that it stopped");
+        steps.Try(() => running.Observation?.Dispose(), "end the metrics"); // the active workers and leadership are reported until here
+        steps.ThrowIfFailed();
     }
+
+    /// <summary>Logs each step that fails.</summary>
+    private StopSteps StopStepsFor(Running running) => new((e, step) => LogStopStepFailed(running.Logger, e, ClientId, step));
 
     /// <summary>
     /// Everything wrong with <paramref name="options"/> on its own, without the driver (FR-DEF-06): queues and workers
@@ -568,6 +592,9 @@ public sealed partial class KopiClient
     [LoggerMessage(EventId = 1002, Level = LogLevel.Information, Message = "Client {ClientId} stopped")]
     private static partial void LogStopped(ILogger logger, string clientId);
 
+    [LoggerMessage(EventId = 1003, Level = LogLevel.Error, Message = "Client {ClientId} could not finish a step of stopping ({Step}); the other steps still run")]
+    private static partial void LogStopStepFailed(ILogger logger, Exception exception, string clientId, string step);
+
     /// <summary>The components of a working client.</summary>
     private sealed class Running(
         Producer[] producers,
@@ -576,7 +603,7 @@ public sealed partial class KopiClient
         Elector elector,
         MaintenanceHost maintenance,
         Notifier? notifier,
-        ILogger logger) : IAsyncDisposable
+        ILogger logger)
     {
         public Producer[] Producers { get; } = producers;
 
@@ -595,20 +622,21 @@ public sealed partial class KopiClient
         /// <summary>Reports this client to the observable metrics until disposed; set once it has started.</summary>
         public IDisposable? Observation { get; set; }
 
-        public async ValueTask DisposeAsync()
+        /// <summary>Closes every component in order, even if one fails to close.</summary>
+        public async Task CloseAsync(StopSteps steps)
         {
             foreach (var producer in Producers)
             {
-                await producer.DisposeAsync().ConfigureAwait(false);
+                await steps.TryAsync(() => producer.DisposeAsync().AsTask(), "close a queue").ConfigureAwait(false);
             }
 
-            await Queues.DisposeAsync().ConfigureAwait(false);
-            await Completer.DisposeAsync().ConfigureAwait(false);
-            await Elector.DisposeAsync().ConfigureAwait(false);
-            await Maintenance.DisposeAsync().ConfigureAwait(false);
-            if (Notifier is not null)
+            await steps.TryAsync(() => Queues.DisposeAsync().AsTask(), "close the queue maintainer").ConfigureAwait(false);
+            await steps.TryAsync(() => Completer.DisposeAsync().AsTask(), "close the completer").ConfigureAwait(false);
+            await steps.TryAsync(() => Elector.DisposeAsync().AsTask(), "close the elector").ConfigureAwait(false);
+            await steps.TryAsync(() => Maintenance.DisposeAsync().AsTask(), "close the maintenance services").ConfigureAwait(false);
+            if (Notifier is { } notifier)
             {
-                await Notifier.DisposeAsync().ConfigureAwait(false);
+                await steps.TryAsync(() => notifier.DisposeAsync().AsTask(), "close the notifier").ConfigureAwait(false);
             }
         }
     }

@@ -26,7 +26,8 @@ internal sealed class ElectorOptions
 /// <see cref="ElectorOptions.ElectInterval"/>, and at once when the leader announces that it resigned or the notifier
 /// reconnects. A leader renews every interval. It steps down when another client holds the lease, or when renewals have
 /// failed until a third of the lease is left (the safety margin), so that its maintenance has stopped before another
-/// client can win. On stop a leader steps down and resigns, which lets another client win at once.
+/// client can win. On stop a leader steps down and resigns, which lets another client win at once. An unexpected error
+/// is logged and does not end the loop: a leader carries on, and steps down when it would have anyway (#202).
 /// </summary>
 /// <remarks>
 /// Leadership changes are reported to the callback given to the constructor, which is awaited: while it runs, the elector
@@ -49,9 +50,8 @@ internal sealed partial class Elector : IStartStopService, IAsyncDisposable
     private Task? _stopping;
     private int _isLeader;
 
-    // When the current lease must be treated as lost if it has not been renewed: TTL − TTL/3 after the start of the last
-    // successful election or renewal, measured on this client's clock before the statement was sent.
-    private DateTimeOffset _stepDownBy;
+    // The start of the last successful election or renewal, before its statement was sent: see TimeLeft.
+    private Moment _leaseStarted;
 
     public Elector(
         IKopiDriver driver,
@@ -130,40 +130,53 @@ internal sealed partial class Elector : IStartStopService, IAsyncDisposable
             _stopping ??= Task.CompletedTask;
         }
 
-        _subscription?.Dispose();
-        if (_stop is not null)
-        {
-            await _stop.CancelAsync().ConfigureAwait(false);
-        }
-
-        if (loop is not null)
-        {
-            await loop.ConfigureAwait(false);
-        }
-
+        var steps = new StopSteps();
+        await StopLoopAsync(loop, steps).ConfigureAwait(false);
         _stop?.Dispose();
+        steps.ThrowIfFailed();
     }
 
     private async Task StopCoreAsync(CancellationToken cancellationToken)
     {
-        _subscription?.Dispose();
-        await _stop!.CancelAsync().ConfigureAwait(false);
-        await _loop!.ConfigureAwait(false);
-
+        // Each step runs even if an earlier one fails: a leader that does not resign keeps its lease until it expires.
+        var steps = new StopSteps();
+        await StopLoopAsync(_loop, steps).ConfigureAwait(false);
         if (IsLeader)
         {
-            await StepDownAsync("the client is stopping", cancellationToken).ConfigureAwait(false);
-            try
+            await steps.TryAsync(() => StepDownAsync("the client is stopping", cancellationToken)).ConfigureAwait(false);
+            await steps.TryAsync(() => ResignAsync(cancellationToken)).ConfigureAwait(false);
+            Volatile.Write(ref _isLeader, 0);
+        }
+
+        steps.ThrowIfFailed();
+    }
+
+    private async Task StopLoopAsync(Task? loop, StopSteps steps)
+    {
+        steps.Try(() => _subscription?.Dispose());
+        if (_stop is { } stop)
+        {
+            await steps.TryAsync(stop.CancelAsync).ConfigureAwait(false);
+        }
+
+        if (loop is not null)
+        {
+            await steps.TryAsync(() => loop).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ResignAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (await _driver.GetExecutor().LeaderResignAsync(_options.ClientId, cancellationToken).ConfigureAwait(false))
             {
-                if (await _driver.GetExecutor().LeaderResignAsync(_options.ClientId, cancellationToken).ConfigureAwait(false))
-                {
-                    LogResigned(_options.ClientId);
-                }
+                LogResigned(_options.ClientId);
             }
-            catch (Exception e) when (e is not OperationCanceledException || cancellationToken.IsCancellationRequested)
-            {
-                LogResignFailed(e, _options.ClientId, _options.LeaderTtl);
-            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException || cancellationToken.IsCancellationRequested)
+        {
+            LogResignFailed(e, _options.ClientId, _options.LeaderTtl);
         }
     }
 
@@ -182,27 +195,43 @@ internal sealed partial class Elector : IStartStopService, IAsyncDisposable
                     await TryElectAsync(stop).ConfigureAwait(false);
                 }
 
-                var wait = Jittered(_options.ElectInterval);
-                if (IsLeader)
-                {
-                    // Never sleep past the step-down time: a hung renewal must not keep maintenance running.
-                    var left = _stepDownBy - _time.GetUtcNow();
-                    wait = left < wait ? (left > TimeSpan.Zero ? left : TimeSpan.Zero) : wait;
-                }
-
-                await _wake.WaitAsync(wait, _time, stop).ConfigureAwait(false);
+                await _wake.WaitAsync(WithinLease(Jittered(_options.ElectInterval)), _time, stop).ConfigureAwait(false);
             }
             catch (Exception) when (stop.IsCancellationRequested)
             {
                 // A provider can report a command the stop cancelled as its own error (SqlClient: a SqlException), not a cancellation.
                 return;
             }
+#pragma warning disable CA1031 // Without this loop, a leader would never step down, and a follower would never be elected.
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                var retry = RetryIn();
+                LogLoopFailed(e, _options.ClientId, retry);
+                await RetryDelay.WaitAsync(retry, _time, stop).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>The wait after an unexpected error. It never throws, even if the error was that the clock could not be read.</summary>
+    private TimeSpan RetryIn()
+    {
+        var retry = RetryDelay.AtMostLongest(Jittered(_options.ElectInterval));
+        try
+        {
+            return WithinLease(retry);
+        }
+#pragma warning disable CA1031 // How long is left is not known, so look again soon.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return retry < TimeSpan.FromSeconds(1) ? retry : TimeSpan.FromSeconds(1);
         }
     }
 
     private async Task TryElectAsync(CancellationToken stop)
     {
-        var started = _time.GetUtcNow();
+        var started = Now();
         bool won;
         try
         {
@@ -216,46 +245,52 @@ internal sealed partial class Elector : IStartStopService, IAsyncDisposable
 
         if (won)
         {
-            _stepDownBy = StepDownTime(started);
+            _leaseStarted = started;
             Volatile.Write(ref _isLeader, 1);
-            LogElected(_options.ClientId);
-            await ReportAsync(true, stop).ConfigureAwait(false);
+            try
+            {
+                LogElected(_options.ClientId);
+            }
+            finally
+            {
+                // Even if logging failed: nothing else would start maintenance while this client leads.
+                await ReportAsync(true, stop).ConfigureAwait(false);
+            }
         }
     }
 
     private async Task RenewAsync(CancellationToken stop)
     {
-        var started = _time.GetUtcNow();
-        var left = _stepDownBy - started;
+        var left = TimeLeft();
         if (left <= TimeSpan.Zero)
         {
             await StepDownAsync("its lease could not be renewed in time", stop).ConfigureAwait(false);
             return;
         }
 
+        var started = Now();
         bool renewed;
-        using (var timeout = new CancellationTokenSource(left, _time))
-        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop, timeout.Token))
+        try
         {
-            try
+            // Inside the try: without a time limit the renewal is not sent, which counts as a failed renewal.
+            using var timeout = new CancellationTokenSource(left, _time);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop, timeout.Token);
+            renewed = await _driver.GetExecutor().LeaderAttemptReelectAsync(_params, deadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!stop.IsCancellationRequested)
+        {
+            LogRenewFailed(e, _options.ClientId);
+            if (TimeLeft() <= TimeSpan.Zero)
             {
-                renewed = await _driver.GetExecutor().LeaderAttemptReelectAsync(_params, deadline.Token).ConfigureAwait(false);
+                await StepDownAsync("its lease could not be renewed in time", stop).ConfigureAwait(false);
             }
-            catch (Exception e) when (!stop.IsCancellationRequested)
-            {
-                LogRenewFailed(e, _options.ClientId);
-                if (_time.GetUtcNow() >= _stepDownBy)
-                {
-                    await StepDownAsync("its lease could not be renewed in time", stop).ConfigureAwait(false);
-                }
 
-                return;
-            }
+            return;
         }
 
         if (renewed)
         {
-            _stepDownBy = StepDownTime(started);
+            _leaseStarted = started;
         }
         else
         {
@@ -265,10 +300,16 @@ internal sealed partial class Elector : IStartStopService, IAsyncDisposable
 
     private async Task StepDownAsync(string reason, CancellationToken cancellationToken)
     {
-        // Stop maintenance first, so that IsLeader is false only once nothing runs as leader any more.
-        LogSteppedDown(_options.ClientId, reason);
-        await ReportAsync(false, cancellationToken).ConfigureAwait(false);
-        Volatile.Write(ref _isLeader, 0);
+        try
+        {
+            LogSteppedDown(_options.ClientId, reason);
+        }
+        finally
+        {
+            // Even if logging failed. Stop maintenance first, so that IsLeader is false only once nothing runs as leader any more.
+            await ReportAsync(false, cancellationToken).ConfigureAwait(false);
+            Volatile.Write(ref _isLeader, 0);
+        }
     }
 
     private async Task ReportAsync(bool isLeader, CancellationToken cancellationToken)
@@ -284,11 +325,49 @@ internal sealed partial class Elector : IStartStopService, IAsyncDisposable
         }
         catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            LogCallbackFailed(e, isLeader);
+            try
+            {
+                LogCallbackFailed(e, isLeader);
+            }
+#pragma warning disable CA1031 // A leader that should step down would otherwise stay leader, and try again without waiting.
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+            }
         }
     }
 
-    private DateTimeOffset StepDownTime(DateTimeOffset started) => started + _options.LeaderTtl - (_options.LeaderTtl / 3);
+    private Moment Now() => new(_time.GetUtcNow(), _time.GetTimestamp());
+
+    /// <summary>
+    /// How long a leader may still lead without renewing: until TTL − TTL/3 after its last election or renewal started. It
+    /// uses whichever clock shows less time left. The time of day can move back, which would delay the step-down and can
+    /// be more than a timer can wait, and timestamps may leave out the time that the computer was suspended (#202).
+    /// </summary>
+    private TimeSpan TimeLeft()
+    {
+        var holds = _options.LeaderTtl - (_options.LeaderTtl / 3);
+        var left = holds - _time.GetElapsedTime(_leaseStarted.Timestamp);
+        if (left <= TimeSpan.Zero)
+        {
+            return left;
+        }
+
+        var leftByClock = _leaseStarted.Clock + holds - _time.GetUtcNow();
+        return leftByClock < left ? leftByClock : left;
+    }
+
+    /// <summary><paramref name="wait"/>, but never past a leader's step-down time: a hung renewal must not keep maintenance running.</summary>
+    private TimeSpan WithinLease(TimeSpan wait)
+    {
+        if (!IsLeader)
+        {
+            return wait;
+        }
+
+        var left = TimeLeft();
+        return left < wait ? (left > TimeSpan.Zero ? left : TimeSpan.Zero) : wait;
+    }
 
     private TimeSpan Jittered(TimeSpan interval) =>
         _options.Jitter <= 0 ? interval : interval * (1 + (_options.Jitter * ((Random.Shared.NextDouble() * 2) - 1)));
@@ -341,4 +420,12 @@ internal sealed partial class Elector : IStartStopService, IAsyncDisposable
 
     [LoggerMessage(EventId = 2306, Level = LogLevel.Error, Message = "The leadership callback failed (leader: {IsLeader})")]
     private partial void LogCallbackFailed(Exception exception, bool isLeader);
+
+    [LoggerMessage(EventId = 2307, Level = LogLevel.Error, Message = "Client {ClientId}'s leader election failed unexpectedly; it tries again in {Delay}")]
+    private partial void LogLoopFailed(Exception exception, string clientId, TimeSpan delay);
+
+    /// <summary>A moment on both clocks.</summary>
+    /// <param name="Clock">The time of day, which can be changed.</param>
+    /// <param name="Timestamp">A timestamp, which never goes back.</param>
+    private readonly record struct Moment(DateTimeOffset Clock, long Timestamp);
 }
