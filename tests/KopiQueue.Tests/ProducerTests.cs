@@ -375,6 +375,102 @@ public sealed class ProducerTests
         await producer.DisposeAsync();
     }
 
+    /// <summary>
+    /// The client hard stops each queue and then closes it: closing must not wait again for the same jobs, or throw the
+    /// hard stop's error again (#202).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task After_a_hard_stop_closing_does_not_wait_again_for_jobs_that_ignore_it(bool callbackThrows)
+    {
+        var (driver, time, log) = (new FakeDriver(), new FakeTimeProvider(), new TestLog());
+        driver.Add("q", 1);
+        var stubborn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var producer = new Producer(
+            driver,
+            new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 1, HardStopGrace = TimeSpan.FromSeconds(5) },
+            async (_, ct) =>
+            {
+                using var throws = callbackThrows ? ct.Register(() => throw new InvalidOperationException("The callback failed.")) : default;
+                await stubborn.Task; // ignores its token
+            },
+            timeProvider: time,
+            logger: log.For<Producer>());
+        await producer.StartAsync(Ct);
+        await AdvanceUntil(time, () => producer.RunningCount == 1);
+        var stop = producer.HardStopAsync();
+        await AdvanceUntil(time, () => stop.IsCompleted);
+        if (callbackThrows)
+        {
+            await Assert.ThrowsAsync<AggregateException>(() => stop);
+        }
+        else
+        {
+            await stop;
+        }
+
+        await producer.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct); // without moving the clock
+
+        Assert.Equal((1, 1), (log.Count(2003), log.Count(2004))); // logged once, by the hard stop
+        Assert.Equal([1L], producer.RunningJobIds); // the job still runs, as after any abandoned hard stop
+        stubborn.SetResult();
+    }
+
+    [Fact]
+    public async Task A_second_hard_stop_during_the_first_ends_with_it()
+    {
+        var (driver, time, log) = (new FakeDriver(), new FakeTimeProvider(), new TestLog());
+        driver.Add("q", 1);
+        var stubborn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var producer = new Producer(
+            driver,
+            new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 1, HardStopGrace = TimeSpan.FromSeconds(5) },
+            (_, _) => stubborn.Task,
+            timeProvider: time,
+            logger: log.For<Producer>());
+        await producer.StartAsync(Ct);
+        await AdvanceUntil(time, () => producer.RunningCount == 1);
+
+        var first = producer.HardStopAsync();
+        var second = producer.HardStopAsync();
+        await Settle(time, TimeSpan.FromSeconds(4));
+        var early = second.IsCompleted;
+        var took = await AdvanceUntil(time, () => first.IsCompleted && second.IsCompleted);
+        await Task.WhenAll(first, second);
+
+        Assert.False(early);
+        Assert.InRange(took, TimeSpan.FromSeconds(1) - Step, TimeSpan.FromSeconds(1) + (3 * Step)); // the same 5 s
+        Assert.Equal((1, 1), (log.Count(2003), log.Count(2004)));
+        stubborn.SetResult();
+        await producer.DisposeAsync();
+    }
+
+    /// <summary>A queue that was never hard stopped, for example after a failed start, still is when it's closed.</summary>
+    [Fact]
+    public async Task Closing_a_queue_that_was_not_hard_stopped_still_hard_stops_it()
+    {
+        var (driver, time, log) = (new FakeDriver(), new FakeTimeProvider(), new TestLog());
+        driver.Add("q", 1);
+        var stubborn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var producer = new Producer(
+            driver,
+            new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 1, HardStopGrace = TimeSpan.FromSeconds(5) },
+            (_, _) => stubborn.Task,
+            timeProvider: time,
+            logger: log.For<Producer>());
+        await producer.StartAsync(Ct);
+        await AdvanceUntil(time, () => producer.RunningCount == 1);
+
+        var close = producer.DisposeAsync().AsTask();
+        var took = await AdvanceUntil(time, () => close.IsCompleted);
+        await close;
+
+        Assert.InRange(took, TimeSpan.FromSeconds(5) - Step, TimeSpan.FromSeconds(5) + (3 * Step));
+        Assert.Equal((1, 1), (log.Count(2003), log.Count(2004)));
+        stubborn.SetResult();
+    }
+
     [Fact]
     public async Task A_hard_stop_waits_for_the_jobs_when_a_cancellation_callback_fails_and_then_throws_its_error()
     {

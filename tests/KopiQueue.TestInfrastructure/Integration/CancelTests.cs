@@ -361,30 +361,4 @@ public abstract class CancelTests<TFixture>(TFixture db)
         private static TaskCompletionSource Gate(ConcurrentDictionary<long, TaskCompletionSource> gates, long id) =>
             gates.GetOrAdd(id, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
     }
-
-    /// <summary>Records the ID of every event the client logs.</summary>
-    private sealed class EventLog : ILoggerFactory, ILogger
-    {
-        private readonly ConcurrentQueue<int> _ids = new();
-
-        public int Count(int id) => _ids.Count(i => i == id);
-
-        public ILogger CreateLogger(string categoryName) => this;
-
-        public void AddProvider(ILoggerProvider provider)
-        {
-        }
-
-        public void Dispose()
-        {
-        }
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            _ids.Enqueue(eventId.Id);
-    }
 }

@@ -115,7 +115,7 @@ In a hosted app, the client stops with the host:
 
 1. It stops fetching jobs.
 2. It waits for running jobs to finish, for as long as `SoftStopTimeout` and the host's shutdown timeout allow.
-3. It cancels the tokens of any jobs still running, then gives them `HardStopGrace` to stop.
+3. It cancels the tokens of any jobs still running, then gives them `HardStopGrace` to stop. That's one grace period, however many queues there are.
 4. It saves the results.
 
 If one of these steps fails, the client logs the error and continues with the rest. For example, a callback that a worker registered on its cancellation token might throw. `StopAsync` then throws the error, or an `AggregateException` if several steps failed. In a hosted app, the host stops its other services first, then throws the error. If you see an error like this, check the log, because some results might not have been saved. Those jobs are treated as [stuck jobs](Errors-Retries-and-Cancellation#stuck-jobs).

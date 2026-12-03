@@ -169,7 +169,8 @@ public sealed partial class KopiClient
     /// <summary>
     /// Stops working jobs: stops fetching, then waits for the running jobs (soft stop). When
     /// <paramref name="cancellationToken"/> fires, or <see cref="KopiClientOptions.SoftStopTimeout"/> passes, it cancels
-    /// the running jobs' tokens (hard stop) and waits at most <see cref="KopiClientOptions.HardStopGrace"/> for them.
+    /// the running jobs' tokens (hard stop) and waits at most <see cref="KopiClientOptions.HardStopGrace"/> for them,
+    /// once for all the queues.
     /// Then it writes the pending outcomes, again within the grace period, resigns leadership if it leads,
     /// and closes the notifier. Jobs still running after that stay <c>running</c> in the database and are rescued later
     /// (at-least-once).

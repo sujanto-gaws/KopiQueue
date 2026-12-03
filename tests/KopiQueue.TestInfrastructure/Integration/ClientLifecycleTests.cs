@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using KopiQueue.Drivers;
 using Xunit;
 
@@ -106,6 +107,50 @@ public abstract class ClientLifecycleTests<TFixture>(TFixture db)
         AssertInterrupted(work, await GetAsync(driver, id));
     }
 
+    /// <summary>
+    /// Closing a queue used to hard stop it again, so a stop waited the grace period once more for each queue, one after
+    /// another, and logged the warnings again (#202).
+    /// </summary>
+    [Fact]
+    public async Task A_hard_stop_waits_one_grace_period_for_jobs_that_ignore_it_however_many_queues_there_are()
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var driver = schema.Driver;
+        var (work, log, grace) = (new Stubborn(), new EventLog(), TimeSpan.FromSeconds(2));
+        var client = new KopiClient(driver, new KopiClientOptions
+        {
+            Queues = new Dictionary<string, QueueOptions> { ["a"] = new() { MaxWorkers = 1 }, ["b"] = new() { MaxWorkers = 1 }, ["c"] = new() { MaxWorkers = 1 } },
+            Workers = new WorkerRegistry().Add(work),
+            FetchPollInterval = TimeSpan.FromMilliseconds(100),
+            FetchCooldown = TimeSpan.FromMilliseconds(5),
+            NotificationMode = NotificationMode.PollOnly,
+            SoftStopTimeout = TimeSpan.Zero,
+            HardStopGrace = grace,
+            LoggerFactory = log,
+        });
+        foreach (var queue in new[] { "a", "b", "c" })
+        {
+            await client.InsertAsync(new StubbornArgs(), new InsertOptions { Queue = queue }, Ct);
+        }
+
+        await client.StartAsync(Ct);
+        try
+        {
+            await work.AllStarted.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+            var watch = Stopwatch.StartNew();
+
+            await client.StopAsync(Ct).WaitAsync(TimeSpan.FromSeconds(60), Ct);
+
+            // One grace period, and some time to store outcomes and resign; it was about four grace periods.
+            Assert.InRange(watch.Elapsed, grace - TimeSpan.FromMilliseconds(100), 2.5 * grace);
+            Assert.Equal((3, 3), (log.Count(2003), log.Count(2004))); // once for each queue
+        }
+        finally
+        {
+            work.Release.TrySetResult();
+        }
+    }
+
     private static void AssertInterrupted(Work work, JobRow job)
     {
         Assert.True(work.SawCancellation);
@@ -155,6 +200,29 @@ public abstract class ClientLifecycleTests<TFixture>(TFixture db)
         public NotificationMode NotificationMode { get; init; } = NotificationMode.Auto;
 
         public TimeSpan? SoftStopTimeout { get; init; }
+    }
+
+    [JobKind("lifecycle-stubborn")]
+    public sealed record StubbornArgs : IJobArgs;
+
+    /// <summary>Ignores its token until released; <see cref="AllStarted"/> is set once three jobs have started.</summary>
+    private sealed class Stubborn : Worker<StubbornArgs>
+    {
+        private int _started;
+
+        public TaskCompletionSource AllStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async Task WorkAsync(Job<StubbornArgs> job, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _started) == 3)
+            {
+                AllStarted.TrySetResult();
+            }
+
+            await Release.Task; // ignores the token
+        }
     }
 
     [JobKind("lifecycle")]

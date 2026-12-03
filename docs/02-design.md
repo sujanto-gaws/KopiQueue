@@ -1051,6 +1051,7 @@ Jobs still running after the hard stop stay in `running` and are later rescued (
 - **Steps 2–3:** if waiting for the jobs fails, or the timer for `SoftStopTimeout` can't start, a hard stop follows. The jobs then finish or run out of time before the completer closes, because they may still need it.
 - **Time limits:** if the timer for `HardStopGrace` can't start on the client's clock, that's a failed step too, and the limit uses the system's timers instead.
 - **Step 6:** each component is closed even if another can't be, and then the event subscriptions end.
+- **One grace period** ([#202](https://github.com/sujanto-gaws/KopiQueue/issues/202), decided 2026-12-03 by the owner): a queue is hard stopped at most once. Closing a queue in step 6 hard stops it only if step 3 didn't. Before, closing each queue hard stopped it again and waited up to `HardStopGrace` once more for jobs that had ignored step 3, one queue after another, and logged 2003 and 2004 again. A stop could take (1 + number of queues) × `HardStopGrace`. A second hard stop now waits for the first to end, and doesn't throw its errors again.
 - **Logging:** a log that fails can't keep the other steps from running.
 - **In a hosted app,** the host stops its other services too, and then throws the error.
 - **If `StartAsync` fails,** it closes the components in the same way. It still throws the original error, and errors from closing are only logged.
