@@ -316,13 +316,16 @@ public sealed class MaintenanceHostTests
             Interlocked.Increment(ref _batches);
             if (Hangs)
             {
+                // The wait first: callbacks run last registered first, so the wait's, which ends the batch, runs after this
+                // one. The other way round, the batch could unregister this one before it ran (#210).
+                var waiting = Task.Delay(Timeout.Infinite, cancellationToken);
                 using var callback = FailsWhenCancelled
                     ? cancellationToken.Register(() => throw new InvalidOperationException("The callback failed."))
                     : default;
                 try
                 {
                     IsHanging = true;
-                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                    await waiting;
                 }
                 catch (OperationCanceledException)
                 {
