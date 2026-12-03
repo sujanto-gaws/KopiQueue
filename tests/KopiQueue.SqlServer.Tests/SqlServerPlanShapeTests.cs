@@ -1,8 +1,9 @@
-using System.Globalization;
+using System.Data;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using KopiQueue.Drivers;
 using KopiQueue.Migrations;
+using KopiQueue.SqlServer.Migrations;
 using KopiQueue.SqlServer.Tests.Migrations;
 using KopiQueue.TestInfrastructure;
 using Microsoft.Data.SqlClient;
@@ -16,8 +17,10 @@ namespace KopiQueue.SqlServer.Tests;
 /// limits, read every row under <c>UPDLOCK</c> and escalate to a table lock that blocked every other producer.
 /// </summary>
 /// <remarks>
-/// Query Store records the plan of every statement, including those compiled with <c>OPTION (RECOMPILE)</c>, which the
-/// plan cache does not keep. The lock promotions come from <c>sys.dm_db_index_operational_stats</c>.
+/// Query Store records the plans, including those of statements compiled with <c>OPTION (RECOMPILE)</c>, which the plan
+/// cache does not keep. Delete-many's are the exception: the tests run its batch with <c>SET STATISTICS XML ON</c> and
+/// check the actual plans (see <see cref="DeleteManyPlansAsync"/>). The lock promotions come from
+/// <c>sys.dm_db_index_operational_stats</c>.
 /// </remarks>
 public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture<SqlServerFixture>
 {
@@ -49,12 +52,8 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
         "JOIN @expired AS e", // the job cleaner
     ];
 
-    /// <summary>
-    /// Delete-many's delete. Query Store on SQL Server 2025 (17.0.1000.7) records neither of delete-many's statements, for
-    /// a reason we don't know, even after a flush. So from 2025 the tests check its plan only if it's there. Its
-    /// <c>FORCESEEK</c> still rules out a scan: SQL Server fails a statement whose hint it can't follow.
-    /// </summary>
-    private const string DeleteManyStatement = "JOIN @matched AS m";
+    /// <summary>Part of delete-many's delete, which locks the jobs it deletes. Its first step finds them and may scan.</summary>
+    private const string DeleteManyDelete = "JOIN @matched AS m";
 
     /// <summary>Starts one job by ID, for the worker test harness. Only the small-table test runs it.</summary>
     private const string StartStatement = ".kopi_job SET state = 'running', attempt = attempt + 1";
@@ -80,6 +79,11 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
 
         var plans = await PlansAsync(schema, LockingStatements);
         Assert.True(plans.Count >= 20, $"Query Store recorded only {plans.Count} plans.");
+        await ReportDeleteManyInQueryStoreAsync(plans);
+
+        // After Query Store is read: see DeleteManyPlansAsync. The bulk queue still holds more than Full jobs.
+        plans.AddRange(await DeleteManyPlansAsync(schema, "bulk", 10));
+        plans.AddRange(await DeleteManyPlansAsync(schema, "bulk", Full));
         var scans = plans
             .Where(p => !p.Text.Contains(TestSetup, StringComparison.Ordinal) && !p.Text.Contains(FilteredRead, StringComparison.Ordinal))
             .SelectMany(p => JobTableAccess(p.Plan, schema).Where(op => !op.EndsWith("Seek", StringComparison.Ordinal)).Select(op => $"{op}: {Shorten(p.Text)}"))
@@ -119,9 +123,10 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
         await executor.JobRetryAsync(saved.Id, Ct);
         await executor.JobDeleteAsync(saved.Id, Ct);
         await executor.JobDeleteFinalizedAsync(new JobDeleteFinalizedParams { CompletedRetention = TimeSpan.FromDays(1), Max = 10 }, Ct);
-        await executor.JobDeleteManyAsync(new JobDeleteManyQuery { Filter = new JobDeleteManyParams { Queues = ["default"] }, Max = 10 }, Ct);
 
-        var locking = (await PlansAsync(schema, [.. LockingStatements, StartStatement]))
+        var plans = await PlansAsync(schema, [.. LockingStatements, StartStatement]);
+        plans.AddRange(await DeleteManyPlansAsync(schema, "default", 10)); // in place of a call of the driver's delete-many
+        var locking = plans
             .Where(p => Regex.IsMatch(p.Text, @"\b(UPDATE|DELETE|UPDLOCK)\b") && JobTableAccess(p.Plan, schema).Any())
             .ToList();
         Assert.True(locking.Count >= 10, $"Only {locking.Count} plans of statements that lock jobs were checked.");
@@ -237,8 +242,83 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
     }
 
     /// <summary>
+    /// The actual plans of delete-many's statements at <paramref name="max"/> jobs of <paramref name="queue"/>, from
+    /// running the driver's own statement and parameters with <c>SET STATISTICS XML ON</c>, in a transaction that is then
+    /// rolled back. Fails unless the delete's plan is among them.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Query Store on SQL Server 2025 RTM (17.0.1000.7) records none of this batch's statements, nor <c>job_list.sql</c>'s
+    /// (#197). Each has a statement compiled with <c>OPTION (RECOMPILE)</c> that reads a filter through <c>OPENJSON</c>;
+    /// with a filter set, no plan of the batch is cached either, on 2019 as well. Query Store on 2019 records them anyway.
+    /// </para>
+    /// <para>
+    /// On 2025 RTM, such batches also put Query Store in read-only state now and then (<c>readonly_reason</c> 262144), and
+    /// it then records nothing more. So the tests run this only after reading Query Store.
+    /// </para>
+    /// </remarks>
+    private async Task<List<(string Text, string Plan)>> DeleteManyPlansAsync(string schema, string queue, int max)
+    {
+        var sql = new SqlServerStatements(schema, SqlServerMigrationDriver.DefaultTablePrefix).JobDeleteMany
+            .Replace(SqlServerStatements.MetadataPlaceholder, "1 = 1", StringComparison.Ordinal); // as for a filter without metadata
+        await using var connection = await db.OpenConnectionAsync(Ct);
+        await using (var on = new SqlCommand("SET STATISTICS XML ON", connection))
+        {
+            await on.ExecuteNonQueryAsync(Ct);
+        }
+
+        var plans = new List<(string Text, string Plan)>();
+        await using (var transaction = (SqlTransaction)await connection.BeginTransactionAsync(Ct))
+        {
+            await using var cmd = new SqlCommand(sql, connection, transaction);
+            cmd.Parameters.AddRange(SqlServerExecutor.FilterParameters(new JobDeleteManyParams { Queues = [queue] }, []));
+            cmd.Parameters.Add(new SqlParameter("@max", SqlDbType.Int) { Value = max });
+            await using (var reader = await cmd.ExecuteReaderAsync(Ct))
+            {
+                do
+                {
+                    var showplan = reader.FieldCount == 1 && reader.GetName(0).Contains("Showplan", StringComparison.Ordinal);
+                    while (await reader.ReadAsync(Ct))
+                    {
+                        if (showplan)
+                        {
+                            plans.AddRange(XDocument.Parse(reader.GetString(0)).Descendants(Showplan + "StmtSimple")
+                                .Select(s => ((string?)s.Attribute("StatementText") ?? string.Empty, s.ToString())));
+                        }
+                    }
+                }
+                while (await reader.NextResultAsync(Ct));
+            }
+
+            await transaction.RollbackAsync(Ct);
+        }
+
+        await using (var off = new SqlCommand("SET STATISTICS XML OFF", connection))
+        {
+            await off.ExecuteNonQueryAsync(Ct);
+        }
+
+        Assert.True(
+            plans.Any(p => Flatten(p.Text).Contains(DeleteManyDelete, StringComparison.Ordinal)),
+            $"No actual plan of delete-many's delete among {plans.Count}:\n" + string.Join("\n", plans.Select(p => Shorten(p.Text))));
+        return plans;
+    }
+
+    /// <summary>
+    /// Writes to the test's output whether Query Store recorded delete-many's delete, which it doesn't on every server
+    /// (see <see cref="DeleteManyPlansAsync"/>). Its plan is checked either way.
+    /// </summary>
+    private async Task ReportDeleteManyInQueryStoreAsync(List<(string Text, string Plan)> plans)
+    {
+        var version = await db.ScalarAsync("SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128))");
+        var recorded = plans.Any(p => Flatten(p.Text).Contains(DeleteManyDelete, StringComparison.Ordinal));
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"SQL Server {version}: Query Store {(recorded ? "recorded" : "did not record")} delete-many's delete.");
+    }
+
+    /// <summary>
     /// The text and plan of every statement Query Store recorded on <paramref name="schema"/>'s tables, once they include
-    /// each of <paramref name="expected"/> and, before SQL Server 2025, <see cref="DeleteManyStatement"/>, within 30 s.
+    /// each of <paramref name="expected"/>, within 30 s.
     /// </summary>
     /// <remarks>
     /// Query Store records plans in the background, so on a busy server the latest ones can be missing at first. A
@@ -247,8 +327,7 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
     private async Task<List<(string Text, string Plan)>> PlansAsync(string schema, IEnumerable<string> expected)
     {
         await db.ScalarAsync($"SELECT COUNT(*) AS last_query FROM [{schema}].kopi_queue");
-        var major = Convert.ToInt32(await db.ScalarAsync("SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int)"), CultureInfo.InvariantCulture);
-        string[] all = [.. expected, .. major < 17 ? [DeleteManyStatement] : Array.Empty<string>(), "AS last_query"];
+        string[] all = [.. expected, "AS last_query"];
         var limit = DateTime.UtcNow.AddSeconds(30);
         while (true)
         {
@@ -260,7 +339,16 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
                 return plans;
             }
 
-            Assert.True(DateTime.UtcNow < limit, "Query Store didn't record these statements within 30 s:\n" + string.Join("\n", missing));
+            if (DateTime.UtcNow >= limit)
+            {
+                // Read-only with reason 262144 is SQL Server 2025 RTM's state described at DeleteManyPlansAsync.
+                var state = await db.ScalarAsync(
+                    "SELECT CONCAT(actual_state_desc, ', readonly_reason ', readonly_reason) FROM sys.database_query_store_options");
+                Assert.Fail(
+                    $"Query Store ({state}; {plans.Count} plans on the schema) didn't record these statements within 30 s:\n"
+                    + string.Join("\n", missing));
+            }
+
             await Task.Delay(50, Ct);
         }
     }
