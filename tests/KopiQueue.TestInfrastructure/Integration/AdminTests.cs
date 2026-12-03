@@ -211,7 +211,7 @@ public abstract class AdminTests<TFixture>(TFixture db)
         }
         finally
         {
-            await working.StopAsync(Ct);
+            await working.StopWithinLimitAsync(Ct); // a job left running ends only when released or cancelled
         }
     }
 
