@@ -45,7 +45,7 @@ public sealed class SqlServerPollOnlyTests(SqlServerFixture db) : IClassFixture<
         }
         finally
         {
-            await working.StopAsync(Ct);
+            await working.StopWithinLimitAsync(Ct); // a job left running ends only when cancelled
         }
     }
 

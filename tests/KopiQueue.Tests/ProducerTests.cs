@@ -387,18 +387,23 @@ public sealed class ProducerTests
         var (driver, time, log) = (new FakeDriver(), new FakeTimeProvider(), new TestLog());
         driver.Add("q", 1);
         var stubborn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var producer = new Producer(
             driver,
             new ProducerOptions { Queue = "q", ClientId = "client-1", MaxWorkers = 1, HardStopGrace = TimeSpan.FromSeconds(5) },
             async (_, ct) =>
             {
                 using var throws = callbackThrows ? ct.Register(() => throw new InvalidOperationException("The callback failed.")) : default;
+                registered.SetResult();
                 await stubborn.Task; // ignores its token
             },
             timeProvider: time,
             logger: log.For<Producer>());
         await producer.StartAsync(Ct);
-        await AdvanceUntil(time, () => producer.RunningCount == 1);
+
+        // Not only until the job counts as running: it does before its work starts, and a callback registered after the
+        // cancel runs at once, in the work, instead of in the hard stop.
+        await AdvanceUntil(time, () => registered.Task.IsCompleted);
         var stop = producer.HardStopAsync();
         await AdvanceUntil(time, () => stop.IsCompleted);
         if (callbackThrows)

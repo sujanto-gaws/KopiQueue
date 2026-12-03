@@ -47,7 +47,7 @@ public abstract class CancelTests<TFixture>(TFixture db)
         }
         finally
         {
-            await working.StopAsync(Ct);
+            await StopAsync(working, worker);
         }
     }
 
@@ -73,7 +73,7 @@ public abstract class CancelTests<TFixture>(TFixture db)
         }
         finally
         {
-            await working.StopAsync(Ct);
+            await StopAsync(working, worker);
         }
     }
 
@@ -97,7 +97,7 @@ public abstract class CancelTests<TFixture>(TFixture db)
         }
         finally
         {
-            await working.StopAsync(Ct);
+            await StopAsync(working, worker);
         }
     }
 
@@ -141,7 +141,7 @@ public abstract class CancelTests<TFixture>(TFixture db)
         }
         finally
         {
-            await working.StopAsync(Ct);
+            await StopAsync(working, worker);
         }
     }
 
@@ -168,7 +168,7 @@ public abstract class CancelTests<TFixture>(TFixture db)
         }
         finally
         {
-            await working.StopAsync(Ct);
+            await StopAsync(working, worker);
         }
     }
 
@@ -255,7 +255,7 @@ public abstract class CancelTests<TFixture>(TFixture db)
         }
         finally
         {
-            await working.StopAsync(Ct);
+            await StopAsync(working, worker);
         }
     }
 
@@ -289,6 +289,13 @@ public abstract class CancelTests<TFixture>(TFixture db)
         });
         await client.StartAsync(Ct);
         return client;
+    }
+
+    /// <summary>Releases every "ignore" job, which no cancel ends, then stops the client within a limit.</summary>
+    private static async Task StopAsync(KopiClient working, CancelWorker worker)
+    {
+        worker.ReleaseAll();
+        await working.StopWithinLimitAsync(Ct);
     }
 
     private static async Task<JobRow> WaitForStateAsync(IKopiDriver driver, long id, JobState state)
@@ -329,10 +336,14 @@ public abstract class CancelTests<TFixture>(TFixture db)
         private readonly ConcurrentDictionary<long, TaskCompletionSource> _started = new();
         private readonly ConcurrentDictionary<long, TaskCompletionSource> _released = new();
         private readonly ConcurrentDictionary<long, CancellationToken> _tokens = new();
+        private readonly TaskCompletionSource _all = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task Started(long id) => Gate(_started, id).Task;
 
         public void Release(long id) => Gate(_released, id).TrySetResult();
+
+        /// <summary>Releases the "ignore" jobs running now and those that start later.</summary>
+        public void ReleaseAll() => _all.TrySetResult();
 
         public bool TokenCancelled(long id) => _tokens.TryGetValue(id, out var token) && token.IsCancellationRequested;
 
@@ -342,7 +353,7 @@ public abstract class CancelTests<TFixture>(TFixture db)
             if (job.Args.Mode == "ignore")
             {
                 Gate(_started, job.Id).TrySetResult();
-                await Gate(_released, job.Id).Task;
+                await Task.WhenAny(Gate(_released, job.Id).Task, _all.Task);
                 return;
             }
 
