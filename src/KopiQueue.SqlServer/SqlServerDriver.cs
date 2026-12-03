@@ -56,6 +56,9 @@ public sealed class SqlServerDriver : IKopiDriver
         BulkCopy = false,
         MaxRowsPerStatement = 1000,
         DatabaseSystem = "microsoft.sql_server",
+
+        // A duration reaches DATEADD as whole seconds in an int: 2,147,483,647 s is about 24,855.13 days.
+        MaxDuration = TimeSpan.FromDays(24_855),
     };
 
     private readonly SqlServerMigrationDriver _migrationDriver;

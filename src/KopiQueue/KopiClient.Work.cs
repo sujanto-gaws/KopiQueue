@@ -397,6 +397,35 @@ public sealed partial class KopiClient
         }
     }
 
+    /// <summary>
+    /// The retention and rescue times longer than the database takes (#204): each is a configuration error of its own.
+    /// Only a client that works jobs is checked, since only it cleans up and rescues, and only it has the driver at hand.
+    /// </summary>
+    internal static List<string> DurationErrors(KopiClientOptions options, TimeSpan? limit)
+    {
+        var errors = new List<string>();
+        if (limit is not { } longest)
+        {
+            return errors;
+        }
+
+        Check(options.RescueStuckJobsAfter, nameof(KopiClientOptions.RescueStuckJobsAfter));
+        Check(options.QueueRetention, nameof(KopiClientOptions.QueueRetention));
+        Check(options.CompletedJobRetention, nameof(KopiClientOptions.CompletedJobRetention));
+        Check(options.CancelledJobRetention, nameof(KopiClientOptions.CancelledJobRetention));
+        Check(options.DiscardedJobRetention, nameof(KopiClientOptions.DiscardedJobRetention));
+        return errors;
+
+        void Check(TimeSpan? value, string option)
+        {
+            if (value > longest)
+            {
+                var days = longest.TotalDays.ToString("#,0.##", CultureInfo.InvariantCulture);
+                errors.Add($"KopiClientOptions.{option} must be at most {days} days with this database.");
+            }
+        }
+    }
+
     private static bool IsValidFetchPollInterval(TimeSpan value) => value > TimeSpan.Zero && value <= MaxTimerWait;
 
     private static bool IsValidFetchCooldown(TimeSpan value) => value >= TimeSpan.Zero && value <= MaxTimerWait;
@@ -411,7 +440,9 @@ public sealed partial class KopiClient
     /// <summary>Checks the configuration and builds the components, starting none of them.</summary>
     private Running Build(IReadOnlyDictionary<string, QueueOptions> queues)
     {
-        if (ConfigurationErrors(_options) is [_, ..] errors)
+        var errors = ConfigurationErrors(_options);
+        errors.AddRange(DurationErrors(_options, _driver.Capabilities.MaxDuration));
+        if (errors.Count > 0)
         {
             throw new KopiQueueConfigurationException(string.Join(Environment.NewLine, errors));
         }

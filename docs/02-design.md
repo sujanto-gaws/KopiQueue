@@ -1295,9 +1295,9 @@ With no middleware registered, inserts take exactly the path they took before.
 | `FetchCooldown` | 100 ms | Not negative, at most 49 days |
 | `JobTimeout` | 1 min | Positive, at most 49 days, or `Timeout.InfiniteTimeSpan`. A worker's own timeout isn't checked at startup (§5.2) |
 | `MaxAttempts` | 25 | |
-| `RescueStuckJobsAfter` | JobTimeout + 1 h (1 h when `JobTimeout` is infinite) | Rescuer (task 3.4, §5.7). Greater than `JobTimeout`; a worker's longer timeout wins; no timeout means no rescue by age. Also an upper bound on how long a job may run (at-least-once) |
-| `CompletedJobRetention` / `Cancelled` / `Discarded` | 24 h / 24 h / 7 d | Job cleaner (task 3.5, §5.7): how long a finalised job is kept after its `finalized_at`. Positive, no minimum. `null` = never delete that state's jobs; all three `null` = no job cleaner |
-| `QueueRetention` | 24 h | Queue cleaner (task 3.5): how long a queue row is kept after no client has worked the queue. At least 5 min, since clients mark their queues worked every minute (§3.8). `null` = never delete |
+| `RescueStuckJobsAfter` | JobTimeout + 1 h (1 h when `JobTimeout` is infinite) | Rescuer (task 3.4, §5.7). Greater than `JobTimeout`; a worker's longer timeout wins; no timeout means no rescue by age. Also an upper bound on how long a job may run (at-least-once). At most the database's limit (`DriverCapabilities.MaxDuration`): 24,855 days on SQL Server, 2,191,500 on PostgreSQL. |
+| `CompletedJobRetention` / `Cancelled` / `Discarded` | 24 h / 24 h / 7 d | Job cleaner (task 3.5, §5.7): how long a finalised job is kept after its `finalized_at`. Positive, no minimum. `null` = never delete that state's jobs; all three `null` = no job cleaner. At most the database's limit (`DriverCapabilities.MaxDuration`): 24,855 days on SQL Server, 2,191,500 on PostgreSQL. |
+| `QueueRetention` | 24 h | Queue cleaner (task 3.5): how long a queue row is kept after no client has worked the queue. At least 5 min, since clients mark their queues worked every minute (§3.8). `null` = never delete. At most the database's limit (`DriverCapabilities.MaxDuration`): 24,855 days on SQL Server, 2,191,500 on PostgreSQL. |
 | `ElectInterval` / `LeaderTtl` | 5 s / 15 s | At most 37 and 74 days; `LeaderTtl` at least 2 × `ElectInterval` (task 3.1, §5.5) |
 | `SchedulerInterval` | 5 s | Positive, at most 45 days (49.5 with jitter). The leader's scheduler (task 3.3, §5.7), with ±10% jitter; the executor makes a retry or snooze due within it `available` at once |
 | `NotificationMode` | `Auto` | `Auto` \| `ListenNotify` \| `PollOnly`. SQL Server is always `PollOnly` (plus LocalWaker) |
@@ -1309,6 +1309,17 @@ With no middleware registered, inserts take exactly the path they took before.
 | `MigrateOnStartup` | `false` | Hosted clients only (task 6.7, FR-MIG-07, §8) |
 
 All options are validated at startup with `IValidateOptions<KopiQueueOptions>`. Invalid configuration fails host startup.
+
+**Retention and rescue limits** ([#204](https://github.com/sujanto-gaws/KopiQueue/issues/204), decided 2026-12-03 by the owner): `RescueStuckJobsAfter`, `QueueRetention` and the three job retentions are subtracted from the database's clock, so each database limits them. Each driver states its limit in `DriverCapabilities.MaxDuration`, in whole days:
+
+| Database | Limit | Why |
+|---|---|---|
+| SQL Server | 24,855 days (about 68 years) | `DATEADD` takes whole seconds in an `int`: 2,147,483,647 s is about 24,855.13 days |
+| PostgreSQL | 2,191,500 days (6,000 years of 365.25 days) | Timestamps start in 4713 BC, about 6,740 years back today and further as time passes. The rest is a margin for a clock set far back |
+
+- **Checked when a client starts working jobs,** in `KopiClient.DurationErrors`, each as its own configuration error. Only that client cleans up and rescues, and only it has the driver: the startup check of a hosted app runs before the driver is created, so an app that only inserts isn't affected.
+- **The two databases differ** for values between about 68 and 6,000 years, an exception to FR-DB-03 that the owner chose over a shared limit. Before, a longer value passed validation and the service's every batch failed (2403).
+- **A driver without a limit** leaves it `null`. The in-memory test driver doesn't clean up or rescue, so it has none.
 
 ## 8. Driver abstraction
 
