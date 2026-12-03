@@ -69,6 +69,9 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
     private readonly WakeSignal _wake = new();
     private readonly ConcurrentDictionary<long, RunningJob> _running = new();
     private readonly CancellationTokenSource _hardStop = new();
+
+    /// <summary>Completes when the first hard stop has ended; <c>null</c> until one starts.</summary>
+    private Task? _hardStopped;
     private readonly Lock _lock = new();
 
     // A fetch marks jobs running in the database before they are in _running, so a cancel can come in between. This lock
@@ -329,9 +332,30 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
 
     /// <summary>
     /// Cancels every running job's token, then waits at most the grace period for them to finish. If a worker's
-    /// cancellation callback throws, it still waits, and throws the callback's error afterwards.
+    /// cancellation callback throws, it still waits, and throws the callback's error afterwards. A later call only waits
+    /// for the first one to end: the jobs have had their grace period, so it doesn't wait for them again, log again or
+    /// throw the first call's errors again (#202).
     /// </summary>
     public async Task HardStopAsync()
+    {
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Interlocked.CompareExchange(ref _hardStopped, first.Task, null) is { } earlier)
+        {
+            await earlier.ConfigureAwait(false); // never faults
+            return;
+        }
+
+        try
+        {
+            await HardStopOnceAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            first.SetResult();
+        }
+    }
+
+    private async Task HardStopOnceAsync()
     {
         var steps = new StopSteps();
         var count = _running.Count;
