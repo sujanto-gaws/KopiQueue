@@ -57,6 +57,10 @@ public sealed class NpgsqlDriver : IKopiDriver
         BulkCopy = true,
         MaxRowsPerStatement = null,
         DatabaseSystem = "postgresql",
+
+        // 6,000 years of 365.25 days. The cutoff is now minus the duration, and timestamps start in 4713 BC: about 6,740
+        // years back today, and further as time passes. The rest is a margin for a clock set far back.
+        MaxDuration = TimeSpan.FromDays(2_191_500),
     };
 
     private readonly NpgsqlDataSource _dataSource;

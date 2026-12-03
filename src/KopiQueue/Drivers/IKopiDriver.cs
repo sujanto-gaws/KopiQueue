@@ -335,6 +335,13 @@ public sealed class DriverCapabilities
     /// <c>postgresql</c> or <c>microsoft.sql_server</c>. <c>null</c> leaves the attribute out.
     /// </summary>
     public string? DatabaseSystem { get; init; }
+
+    /// <summary>
+    /// The longest retention or rescue time the database takes, or <c>null</c> for no limit. A client that works jobs
+    /// rejects a longer <c>RescueStuckJobsAfter</c>, <c>QueueRetention</c> or job retention when it starts. PostgreSQL takes
+    /// 2,191,500 days (6,000 years) and SQL Server 24,855 days (about 68 years).
+    /// </summary>
+    public TimeSpan? MaxDuration { get; init; }
 }
 
 /// <summary>One outcome for <see cref="IKopiExecutor.JobSetStateIfRunningManyAsync"/>; a <c>null</c> field leaves its column as it is.</summary>

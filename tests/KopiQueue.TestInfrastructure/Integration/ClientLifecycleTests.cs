@@ -151,6 +151,39 @@ public abstract class ClientLifecycleTests<TFixture>(TFixture db)
         }
     }
 
+    /// <summary>
+    /// A retention or rescue time just over the driver's limit is a configuration error when the client starts (#204). The
+    /// longest one works on the database: see the conformance test.
+    /// </summary>
+    [Theory]
+    [InlineData(nameof(KopiClientOptions.RescueStuckJobsAfter))]
+    [InlineData(nameof(KopiClientOptions.QueueRetention))]
+    [InlineData(nameof(KopiClientOptions.CompletedJobRetention))]
+    [InlineData(nameof(KopiClientOptions.CancelledJobRetention))]
+    [InlineData(nameof(KopiClientOptions.DiscardedJobRetention))]
+    public async Task A_retention_or_rescue_time_just_over_the_drivers_limit_fails_start(string setting)
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var driver = schema.Driver;
+        var tooLong = driver.Capabilities.MaxDuration!.Value + TimeSpan.FromTicks(1);
+        TimeSpan? Duration(string name) => name == setting ? tooLong : null;
+        var client = new KopiClient(driver, new KopiClientOptions
+        {
+            Queues = new Dictionary<string, QueueOptions> { ["work"] = new() { MaxWorkers = 1 } },
+            Workers = new WorkerRegistry().Add(new Work()),
+            RescueStuckJobsAfter = Duration(nameof(KopiClientOptions.RescueStuckJobsAfter)),
+            QueueRetention = Duration(nameof(KopiClientOptions.QueueRetention)),
+            CompletedJobRetention = Duration(nameof(KopiClientOptions.CompletedJobRetention)),
+            CancelledJobRetention = Duration(nameof(KopiClientOptions.CancelledJobRetention)),
+            DiscardedJobRetention = Duration(nameof(KopiClientOptions.DiscardedJobRetention)),
+        });
+
+        var error = await Assert.ThrowsAsync<KopiQueueConfigurationException>(() => client.StartAsync(Ct));
+
+        Assert.StartsWith($"KopiClientOptions.{setting} must be at most ", error.Message, StringComparison.Ordinal);
+        Assert.False(client.IsWorking);
+    }
+
     private static void AssertInterrupted(Work work, JobRow job)
     {
         Assert.True(work.SawCancellation);

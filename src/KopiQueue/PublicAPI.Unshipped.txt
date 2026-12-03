@@ -1,4 +1,6 @@
 #nullable enable
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.MaxDuration.get -> System.TimeSpan?
+[KQ0001]KopiQueue.Drivers.DriverCapabilities.MaxDuration.init -> void
 KopiQueue.QueueOptions.FetchCooldown.get -> System.TimeSpan?
 KopiQueue.QueueOptions.FetchCooldown.init -> void
 KopiQueue.QueueOptions.FetchPollInterval.get -> System.TimeSpan?

@@ -20,6 +20,7 @@ public sealed class NpgsqlDriverTests(PostgresFixture db) : IClassFixture<Postgr
         Assert.True(driver.Capabilities.BulkCopy);
         Assert.Null(driver.Capabilities.MaxRowsPerStatement);
         Assert.Equal("postgresql", driver.Capabilities.DatabaseSystem);
+        Assert.Equal(TimeSpan.FromDays(2_191_500), driver.Capabilities.MaxDuration); // 6,000 years of 365.25 days (#204)
     }
 
     [Fact]

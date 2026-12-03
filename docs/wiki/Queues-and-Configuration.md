@@ -78,6 +78,7 @@ To do this in code, call `Configure` **after** `AddQueue`, because `AddQueue` re
 | `MigrateOnStartup` | `false` | Whether to [update the schema](Schema-Migrations#when-the-app-starts) when the host starts |
 
 - **These are the settings for hosted apps.** If you create a client yourself, `KopiClientOptions` has the same ones, except `MigrateOnStartup`.
+- **The retentions and `RescueStuckJobsAfter` have a limit that depends on the database:** 24,855 days (about 68 years) on SQL Server, and 2,191,500 days (6,000 years) on PostgreSQL. A longer value stops a client that works jobs from starting.
 - **The poll interval and cooldown apply to every queue.** Settings for each queue are planned in [#185](https://github.com/sujanto-gaws/KopiQueue/issues/185).
 - **Schema and table prefix** are driver options. See the page for [your database](Home#start-here).
 - **Use the same leader settings on every client**, such as retention and scheduling. The current leader's settings apply, and any client that works jobs can become the leader.

@@ -574,6 +574,7 @@ public sealed class KopiClientOptions
     /// How long the leader keeps a queue's row after no client has worked the queue. The row holds the
     /// queue's pause state and metadata; its jobs are never deleted with it. Clients mark the queues they work every
     /// minute, so it must be at least 5 minutes. Default: 24 hours; <c>null</c> keeps queue rows forever.
+    /// At most the database's limit: 24,855 days on SQL Server, 2,191,500 days on PostgreSQL.
     /// </summary>
     public TimeSpan? QueueRetention { get; init; } = TimeSpan.FromHours(24);
 
@@ -592,6 +593,7 @@ public sealed class KopiClientOptions
     /// running somewhere, so this is also an upper bound on how long a job may run. Must be greater than
     /// <see cref="JobTimeout"/>. Default: <c>null</c>, which is <see cref="JobTimeout"/> plus 1 hour (1 hour when
     /// <see cref="JobTimeout"/> is infinite).
+    /// At most the database's limit: 24,855 days on SQL Server, 2,191,500 days on PostgreSQL.
     /// </summary>
     public TimeSpan? RescueStuckJobsAfter { get; init; }
 
@@ -599,18 +601,21 @@ public sealed class KopiClientOptions
     /// How long the leader keeps a completed job after it finished, before the job cleaner deletes it.
     /// A completed unique job holds its unique slot until then. Default: 24 hours; <c>null</c> keeps
     /// completed jobs forever.
+    /// At most the database's limit: 24,855 days on SQL Server, 2,191,500 days on PostgreSQL.
     /// </summary>
     public TimeSpan? CompletedJobRetention { get; init; } = TimeSpan.FromHours(24);
 
     /// <summary>
     /// How long the leader keeps a cancelled job after it was cancelled, before the job cleaner deletes it.
     /// Default: 24 hours; <c>null</c> keeps cancelled jobs forever.
+    /// At most the database's limit: 24,855 days on SQL Server, 2,191,500 days on PostgreSQL.
     /// </summary>
     public TimeSpan? CancelledJobRetention { get; init; } = TimeSpan.FromHours(24);
 
     /// <summary>
     /// How long the leader keeps a discarded job (one that ran out of attempts) after it was discarded, before the job
     /// cleaner deletes it. Default: 7 days; <c>null</c> keeps discarded jobs forever.
+    /// At most the database's limit: 24,855 days on SQL Server, 2,191,500 days on PostgreSQL.
     /// </summary>
     public TimeSpan? DiscardedJobRetention { get; init; } = TimeSpan.FromDays(7);
 

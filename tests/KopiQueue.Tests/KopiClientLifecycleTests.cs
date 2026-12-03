@@ -383,6 +383,91 @@ public sealed class KopiClientLifecycleTests
         }
     }
 
+    public static TheoryData<string> Durations() =>
+    [
+        nameof(KopiClientOptions.RescueStuckJobsAfter),
+        nameof(KopiClientOptions.QueueRetention),
+        nameof(KopiClientOptions.CompletedJobRetention),
+        nameof(KopiClientOptions.CancelledJobRetention),
+        nameof(KopiClientOptions.DiscardedJobRetention),
+    ];
+
+    /// <summary>The longest retention or rescue time the driver states (#204).</summary>
+    private static readonly TimeSpan DriverLimit = TimeSpan.FromDays(10);
+
+    [Theory]
+    [MemberData(nameof(Durations))]
+    public async Task A_client_starts_with_a_retention_or_rescue_time_at_the_drivers_limit(string setting)
+    {
+        var client = new KopiClient(Limited(DriverLimit), WithDuration(setting, DriverLimit));
+
+        await client.StartAsync(Ct);
+        Assert.True(client.IsWorking);
+        await client.StopAsync(Ct);
+    }
+
+    [Theory]
+    [MemberData(nameof(Durations))]
+    public async Task A_retention_or_rescue_time_over_the_drivers_limit_fails_start_with_its_own_error(string setting)
+    {
+        foreach (var tooLong in new[] { DriverLimit + TimeSpan.FromTicks(1), TimeSpan.MaxValue })
+        {
+            var driver = Limited(DriverLimit);
+            var client = new KopiClient(driver, WithDuration(setting, tooLong));
+
+            var error = await Assert.ThrowsAsync<KopiQueueConfigurationException>(() => client.StartAsync(Ct));
+
+            Assert.Equal($"KopiClientOptions.{setting} must be at most 10 days with this database.", error.Message);
+            Assert.Equal(0, driver.Fetches);
+            Assert.False(client.IsWorking);
+        }
+    }
+
+    [Fact]
+    public async Task Each_retention_or_rescue_time_over_the_limit_has_its_own_error()
+    {
+        var tooLong = DriverLimit + TimeSpan.FromDays(1);
+        var options = new KopiClientOptions
+        {
+            Queues = TwoQueues(),
+            Workers = Workers(),
+            ArgsSerializer = Json,
+            RescueStuckJobsAfter = tooLong,
+            QueueRetention = tooLong,
+            CompletedJobRetention = tooLong,
+            CancelledJobRetention = tooLong,
+            DiscardedJobRetention = tooLong,
+        };
+
+        var error = await Assert.ThrowsAsync<KopiQueueConfigurationException>(() => new KopiClient(Limited(DriverLimit), options).StartAsync(Ct));
+
+        Assert.Equal(5, error.Message.Split(Environment.NewLine).Length);
+    }
+
+    [Theory]
+    [MemberData(nameof(Durations))]
+    public async Task A_driver_without_a_limit_takes_any_retention_or_rescue_time(string setting)
+    {
+        var client = new KopiClient(new IdleDriver(), WithDuration(setting, TimeSpan.MaxValue));
+
+        await client.StartAsync(Ct);
+        await client.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// The limit needs the driver, so only a client that starts working jobs checks it. The checks without the driver, which
+    /// a hosted app also runs before it has one, don't (#204).
+    /// </summary>
+    [Fact]
+    public void Only_starting_to_work_checks_the_drivers_limit()
+    {
+        var options = new KopiClientOptions { CompletedJobRetention = TimeSpan.MaxValue, RescueStuckJobsAfter = TimeSpan.MaxValue };
+
+        _ = new KopiClient(Limited(DriverLimit), options);
+
+        Assert.Empty(KopiClient.ConfigurationErrors(options));
+    }
+
     [Fact]
     public async Task Poll_only_never_asks_the_driver_for_a_listener()
     {
@@ -422,6 +507,26 @@ public sealed class KopiClientLifecycleTests
             LeaderTtl = setting == nameof(KopiClientOptions.ElectInterval)
                 ? TimeSpan.FromDays(74)
                 : Time(nameof(KopiClientOptions.LeaderTtl), defaults.LeaderTtl),
+        };
+    }
+
+    private static IdleDriver Limited(TimeSpan limit) =>
+        new() { Capabilities = new() { ListenNotify = false, BulkCopy = false, MaxDuration = limit } };
+
+    /// <summary>A client that works jobs, with one retention or rescue time set.</summary>
+    private static KopiClientOptions WithDuration(string setting, TimeSpan value)
+    {
+        TimeSpan? Duration(string name) => name == setting ? value : null;
+        return new KopiClientOptions
+        {
+            Queues = TwoQueues(),
+            Workers = Workers(),
+            ArgsSerializer = Json,
+            RescueStuckJobsAfter = Duration(nameof(KopiClientOptions.RescueStuckJobsAfter)),
+            QueueRetention = Duration(nameof(KopiClientOptions.QueueRetention)),
+            CompletedJobRetention = Duration(nameof(KopiClientOptions.CompletedJobRetention)),
+            CancelledJobRetention = Duration(nameof(KopiClientOptions.CancelledJobRetention)),
+            DiscardedJobRetention = Duration(nameof(KopiClientOptions.DiscardedJobRetention)),
         };
     }
 

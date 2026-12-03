@@ -146,6 +146,18 @@ public sealed partial class SqlServerDriverUnitTests
         Assert.Null(driver.CreateListener());
     }
 
+    /// <summary>The longest whole number of days whose seconds fit the <c>int</c> that <c>DATEADD</c> takes (#204).</summary>
+    [Fact]
+    public void The_longest_duration_is_the_whole_days_that_fit_in_an_int_of_seconds()
+    {
+        IKopiDriver driver = new SqlServerDriver("Server=unused");
+        var longest = driver.Capabilities.MaxDuration!.Value;
+
+        Assert.Equal(TimeSpan.FromDays(24_855), longest);
+        Assert.True(longest.TotalSeconds <= int.MaxValue);
+        Assert.True(longest.TotalSeconds + TimeSpan.FromDays(1).TotalSeconds > int.MaxValue);
+    }
+
     [Fact]
     public void A_transaction_of_another_database_client_is_rejected()
     {
