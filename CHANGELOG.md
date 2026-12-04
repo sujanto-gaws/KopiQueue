@@ -9,6 +9,10 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 - An [API reference](https://sujanto-gaws.github.io/KopiQueue/) that covers every public type and member in the latest release (NFR-API-03). The user guide links to it.
 - Queues can have their own poll interval and fetch cooldown (FR-QUE-06): `FetchPollInterval` and `FetchCooldown` on `QueueOptions`, and on `QueueSettings` for configuration. A queue without its own uses the client's. Polling for pauses and cancels always uses the client's `FetchPollInterval`.
 
+### Changed
+
+- **SQL Server:** storing job results, the scheduler, the job cleaner, unique inserts and the queue refresh no longer create a table in tempdb on every run. Under concurrent load, sessions waited on tempdb's system pages for each other, and on other applications that use tempdb. Admin `JobDeleteManyAsync` still uses one. ([#219](https://github.com/sujanto-gaws/KopiQueue/issues/219))
+
 ### Fixed
 
 - `FetchPollInterval` and `FetchCooldown` can be at most 49 days, and a longer value is now a configuration error. Before, a poll interval longer than .NET timers allow (about 49.7 days) made a client that works jobs log warnings without pausing, and it stopped polling for jobs, pauses and cancels.

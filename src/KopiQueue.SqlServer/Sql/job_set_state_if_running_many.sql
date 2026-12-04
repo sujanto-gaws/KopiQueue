@@ -7,14 +7,12 @@
 -- cancel_attempted_at key in its metadata) and that would run again is cancelled instead, finalised now (design §5.8).
 -- Metadata is merged at the top level, as jsonb || does: the new keys, then the old keys the update does not replace.
 -- OPENJSON's key column has a binary collation, so keys compare case-sensitively, as in PostgreSQL.
--- Returns the changed rows (OUTPUT), then the given jobs that exist but did not change; the driver sorts them by id.
+-- Returns the changed rows (OUTPUT). The driver reads the given jobs that exist but did not change with
+-- job_get_by_id_many.sql, only when some did not: usually every job changes (plan task 5.9). It doesn't keep the changed
+-- ids in a table variable to find the others here, since a table variable is a tempdb object created on every run (#219).
 -- FORCESEEK matters most on a small table, where a scan is cheaper: its locks would make fetches skip other jobs
 -- (READPAST), and it would wait for jobs that other transactions hold.
--- Usually every job changes, and then the second query does not run: it would read each job again (plan task 5.9).
 SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
-
--- A heap: a key would cost two reads for each changed job, and the table is read only when some job did not change.
-DECLARE @changed TABLE (id bigint NOT NULL);
 
 UPDATE j
 SET attempt = CASE WHEN j.state = 'running' AND c.cancel = 0 AND u.attempt IS NOT NULL THEN u.attempt ELSE j.attempt END,
@@ -47,7 +45,6 @@ SET attempt = CASE WHEN j.state = 'running' AND c.cancel = 0 AND u.attempt IS NO
         WHEN j.state = 'running' THEN u.state
         ELSE j.state
     END
-OUTPUT inserted.id INTO @changed (id)
 OUTPUT
     inserted.id, inserted.kind, inserted.queue, inserted.state, inserted.priority, inserted.args, inserted.metadata,
     inserted.tags, inserted.attempt, inserted.max_attempts, inserted.attempted_at, inserted.attempted_by,
@@ -71,11 +68,3 @@ CROSS APPLY (
     END AS cancel
 ) AS c
 WHERE j.state = 'running' OR u.metadata IS NOT NULL;
-
-IF @@ROWCOUNT < (SELECT COUNT(*) FROM OPENJSON(@batch))
-SELECT
-    j.id, j.kind, j.queue, j.state, j.priority, j.args, j.metadata, j.tags, j.attempt, j.max_attempts,
-    j.attempted_at, j.attempted_by, j.errors, j.created_at, j.scheduled_at, j.finalized_at
-FROM {{schema}}{{prefix}}job AS j
-WHERE j.id IN (SELECT b.id FROM OPENJSON(@batch) WITH (id bigint '$.i') AS b)
-  AND j.id NOT IN (SELECT c.id FROM @changed AS c);

@@ -9,19 +9,23 @@
 -- keeps the reads on the unique index, so they never wait on unrelated rows.
 -- Ids follow the ORDER BY, so inserted jobs keep their input order. Returns the job columns, then whether the row was
 -- skipped, then its unique key, to match rows to the input: the inserted rows, then the holders.
+-- One read of the unique index splits the batch into the jobs to insert and the holders' ids, both kept as JSON arrays
+-- rather than table variables, which are tempdb objects created on every run (#219). So a job is either inserted or
+-- answered by its holder, even if a holder leaves its slot meanwhile, and the insert needs no join to skip held keys.
 SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
 
 DECLARE @now datetime2(6) = SYSUTCDATETIME();
-DECLARE @holders TABLE (unique_key varbinary(32) PRIMARY KEY, id bigint NOT NULL);
-
-INSERT INTO @holders (unique_key, id)
-SELECT j.unique_key, j.id
-FROM OPENJSON(@jobs) WITH (uk char(64) '$.uk') AS i
-JOIN {{schema}}{{prefix}}job AS j WITH (READCOMMITTEDLOCK, FORCESEEK ({{prefix}}job_unique_idx (unique_key, unique_slot)))
+-- @insert: the batch's job objects that no job holds the key of; @holder_ids: the holders' ids. Null when empty.
+DECLARE @insert nvarchar(max);
+DECLARE @holder_ids nvarchar(max);
+SELECT
+    @insert = N'[' + STRING_AGG(CASE WHEN j.id IS NULL THEN i.job END, N',') + N']',
+    @holder_ids = N'[' + STRING_AGG(CASE WHEN j.id IS NOT NULL THEN CAST(j.id AS nvarchar(max)) END, N',') + N']'
+FROM OPENJSON(@jobs) WITH (job nvarchar(max) '$' AS JSON, uk char(64) '$.uk') AS i
+LEFT JOIN {{schema}}{{prefix}}job AS j WITH (READCOMMITTEDLOCK, FORCESEEK ({{prefix}}job_unique_idx (unique_key, unique_slot)))
     ON j.unique_key = CONVERT(varbinary(32), i.uk, 2)
    AND j.unique_slot = 0
-WHERE i.uk IS NOT NULL
-  AND j.unique_key IS NOT NULL; -- the unique index's filter, which FORCESEEK needs stated
+   AND j.unique_key IS NOT NULL; -- the unique index's filter, which FORCESEEK needs stated
 
 INSERT INTO {{schema}}{{prefix}}job (
     args, created_at, kind, max_attempts, metadata, priority, queue, scheduled_at, state, tags, unique_key, unique_states
@@ -34,7 +38,7 @@ OUTPUT
 SELECT
     i.args, @now, i.kind, i.max_attempts, i.metadata, i.priority, i.queue, ISNULL(i.scheduled_at, @now), i.state, i.tags,
     CONVERT(varbinary(32), i.uk, 2), i.us
-FROM OPENJSON(@jobs) WITH (
+FROM OPENJSON(@insert) WITH (
     ordinal      int           '$.o',
     args         nvarchar(max) '$.a',
     kind         nvarchar(max) '$.k',
@@ -48,13 +52,12 @@ FROM OPENJSON(@jobs) WITH (
     uk           char(64)      '$.uk',
     us           tinyint       '$.us'
 ) AS i
-WHERE i.uk IS NULL
-   OR NOT EXISTS (SELECT 1 FROM @holders AS h WHERE h.unique_key = CONVERT(varbinary(32), i.uk, 2))
 ORDER BY i.ordinal;
 
-SELECT
-    j.id, j.kind, j.queue, j.state, j.priority, j.args, j.metadata, j.tags, j.attempt, j.max_attempts,
-    j.attempted_at, j.attempted_by, j.errors, j.created_at, j.scheduled_at, j.finalized_at,
-    CAST(1 AS bit), j.unique_key
-FROM @holders AS h
-JOIN {{schema}}{{prefix}}job AS j WITH (READCOMMITTEDLOCK) ON j.id = h.id;
+IF @holder_ids IS NOT NULL
+    SELECT
+        j.id, j.kind, j.queue, j.state, j.priority, j.args, j.metadata, j.tags, j.attempt, j.max_attempts,
+        j.attempted_at, j.attempted_by, j.errors, j.created_at, j.scheduled_at, j.finalized_at,
+        CAST(1 AS bit), j.unique_key
+    FROM OPENJSON(@holder_ids) WITH (id bigint '$') AS h
+    INNER LOOP JOIN {{schema}}{{prefix}}job AS j WITH (READCOMMITTEDLOCK, FORCESEEK ({{prefix}}job_pk (id))) ON j.id = h.id;

@@ -33,6 +33,7 @@ internal sealed class SqlServerStatements
         JobUniqueLock = Load("job_unique_lock.sql");
         JobInsertUnique = JobUniqueLock + "\n" + Load("job_insert_unique.sql");
         JobGetById = Load("job_get_by_id.sql");
+        JobGetByIdMany = Load("job_get_by_id_many.sql");
         JobGetAvailable = Load("job_get_available.sql");
         JobStart = Load("job_start.sql");
         JobSetStateIfRunningMany = Load("job_set_state_if_running_many.sql");
@@ -84,6 +85,9 @@ internal sealed class SqlServerStatements
     public string JobInsertUnique { get; }
 
     public string JobGetById { get; }
+
+    /// <summary>Reads the jobs of a list of ids (<c>job_get_by_id_many.sql</c>), for the outcomes that changed nothing.</summary>
+    public string JobGetByIdMany { get; }
 
     public string JobGetAvailable { get; }
 
@@ -396,6 +400,23 @@ internal sealed class SqlServerExecutor(
             ReadJob,
             cancellationToken).ConfigureAwait(false);
 
+        // The statement returns the jobs it changed. The others that exist are read as they are, which is rare: a job that
+        // was rescued, cancelled or deleted while it ran. The statement can't find them itself without a table variable,
+        // a tempdb object created on every run (#219).
+        var unchanged = jobs.Select(j => j.Id).Distinct().Except(rows.Select(r => r.Id)).ToList();
+        if (unchanged.Count > 0)
+        {
+            rows.AddRange(await ChunkedAsync(
+                unchanged.Count,
+                (start, count) => [new SqlParameter("@ids", SqlDbType.NVarChar, -1)
+                {
+                    Value = SqlServerValues.JsonArray(w => unchanged.Skip(start).Take(count).ToList().ForEach(w.WriteNumberValue)),
+                }],
+                statements.JobGetByIdMany,
+                ReadJob,
+                cancellationToken).ConfigureAwait(false));
+        }
+
         // A job given twice comes back once, as from the PostgreSQL driver's join.
         rows.Sort((a, b) => a.Id.CompareTo(b.Id));
         return [.. rows.DistinctBy(row => row.Id)];
@@ -669,9 +690,11 @@ internal sealed class SqlServerExecutor(
             throw new ArgumentException("The queue names must be distinct.", nameof(names));
         }
 
+        // Every client sends the names in the same order, so concurrent refreshes lock the same queues in the same order.
+        var sorted = names.Order(StringComparer.Ordinal).ToList();
         var rows = await ChunkedAsync(
             names.Count,
-            (start, count) => [new SqlParameter("@names", SqlDbType.NVarChar, -1) { Value = SqlServerValues.WriteStrings(names.Skip(start).Take(count)) }],
+            (start, count) => [new SqlParameter("@names", SqlDbType.NVarChar, -1) { Value = SqlServerValues.WriteStrings(sorted.Skip(start).Take(count)) }],
             statements.QueueCreateOrSetUpdatedAtMany,
             ReadQueue,
             cancellationToken).ConfigureAwait(false);
