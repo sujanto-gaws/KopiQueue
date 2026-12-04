@@ -41,7 +41,7 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
     /// </summary>
     private static readonly string[] LockingStatements =
     [
-        "INSERT INTO @due (id,", // schedule: locks the due jobs
+        "j.id AS i, j.scheduled_at AS s,", // schedule: locks the due jobs
         "UPDATE j SET state = CASE WHEN c.id IS NULL", // schedule
         "WITH locked AS (", // fetch
         "UPDATE j SET attempt = CASE", // save
@@ -49,7 +49,7 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
         ".kopi_job SET state = CASE WHEN state = 'running'", // cancel
         ".kopi_job SET state = 'available'", // retry
         ".kopi_job OUTPUT deleted.id", // delete
-        "JOIN @expired AS e", // the job cleaner
+        ") AS expired JOIN", // the job cleaner
     ];
 
     /// <summary>Part of delete-many's delete, which locks the jobs it deletes. Its first step finds them and may scan.</summary>

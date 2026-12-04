@@ -40,6 +40,27 @@ public sealed partial class SqlServerDriverUnitTests
     }
 
     [Fact]
+    public void No_statement_declares_a_table_variable_or_a_temporary_table()
+    {
+        // Design §8.1 rule 6 (#219): the driver's batches aren't stored procedures, so SQL Server doesn't cache their
+        // temporary objects. Each run would create and drop one in tempdb, and concurrent runs contend on its system pages.
+        // Delete-many, an admin call, is the exception.
+        var assembly = typeof(SqlServerDriver).Assembly;
+        var statements = assembly.GetManifestResourceNames()
+            .Where(n => n.StartsWith("kopi-sql/", StringComparison.Ordinal) && n != "kopi-sql/job_delete_many.sql")
+            .ToList();
+
+        Assert.NotEmpty(statements);
+        Assert.All(statements, name =>
+        {
+            using var reader = new StreamReader(assembly.GetManifestResourceStream(name)!);
+            var code = LineComment().Replace(reader.ReadToEnd(), string.Empty);
+            Assert.False(TableVariable().IsMatch(code), $"{name} declares a table variable: {TableVariable().Match(code).Value}");
+            Assert.False(TemporaryTable().IsMatch(code), $"{name} uses a temporary table: {TemporaryTable().Match(code).Value}");
+        });
+    }
+
+    [Fact]
     public void Every_name_the_main_line_creates_carries_the_prefix()
     {
         // Constraint names are scoped to the schema, so an unprefixed one would stop two prefixes sharing a schema.
@@ -313,6 +334,15 @@ public sealed partial class SqlServerDriverUnitTests
         Assert.Equal(DBNull.Value, SqlServerValues.Time("@t", null).Value);
         Assert.Equal(SqlDbType.DateTime2, SqlServerValues.Time("@t", null).SqlDbType);
     }
+
+    [GeneratedRegex(@"--[^\n]*", RegexOptions.CultureInvariant)]
+    private static partial Regex LineComment();
+
+    [GeneratedRegex(@"DECLARE\s+@\w+\s+(?:AS\s+)?TABLE\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex TableVariable();
+
+    [GeneratedRegex(@"#\w+", RegexOptions.CultureInvariant)]
+    private static partial Regex TemporaryTable();
 
     // CONSTRAINT <name> and CREATE [UNIQUE] INDEX <name>: every name the script gives an object of its own.
     [GeneratedRegex(@"(?:CONSTRAINT|INDEX)\s+(?<name>[^\s(]+)", RegexOptions.CultureInvariant)]

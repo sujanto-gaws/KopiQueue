@@ -179,6 +179,28 @@ public sealed class SqlServerJobStatementTests(SqlServerFixture db) : IClassFixt
         Assert.All(rows, r => Assert.Equal(JobState.Completed, r.State));
     }
 
+    [Fact]
+    public async Task Outcomes_return_the_jobs_they_did_not_change_as_they_are_once_each()
+    {
+        // The statement returns the jobs it changed; the executor reads the others that exist (#219).
+        var (driver, _) = await MigratedAsync();
+        await driver.Executor().JobInsertManyAsync([Job("k", "unchanged"), Job("k", "unchanged")], Ct);
+        var running = await driver.Executor().JobGetAvailableAsync(new JobGetAvailableParams { Queue = "unchanged", Max = 2, ClientId = "c" }, Ct);
+        var at = DateTimeOffset.UtcNow;
+        await driver.Executor().JobSetStateIfRunningManyAsync([new JobSetStateParams { Id = running[0].Id, State = JobState.Completed, FinalizedAt = at }], Ct);
+
+        var rows = await driver.Executor().JobSetStateIfRunningManyAsync(
+            [
+                new JobSetStateParams { Id = running[0].Id, State = JobState.Discarded, FinalizedAt = at },
+                new JobSetStateParams { Id = running[1].Id, State = JobState.Completed, FinalizedAt = at },
+                new JobSetStateParams { Id = running[1].Id, State = JobState.Completed, FinalizedAt = at },
+                new JobSetStateParams { Id = long.MaxValue, State = JobState.Completed, FinalizedAt = at },
+            ], Ct);
+
+        Assert.Equal([running[0].Id, running[1].Id], rows.Select(r => r.Id));
+        Assert.All(rows, r => Assert.Equal(JobState.Completed, r.State));
+    }
+
     private async Task<(SqlServerDriver Driver, string Schema)> MigratedAsync()
     {
         db.SkipIfUnavailable();
