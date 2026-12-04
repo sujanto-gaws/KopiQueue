@@ -12,6 +12,8 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 ### Changed
 
 - **SQL Server:** storing job results, the scheduler, the job cleaner, unique inserts and the queue refresh no longer create a table in tempdb on every run. Under concurrent load, sessions waited on tempdb's system pages for each other, and on other applications that use tempdb. Admin `JobDeleteManyAsync` still uses one. ([#219](https://github.com/sujanto-gaws/KopiQueue/issues/219))
+- **SQL Server:** schema version 2 spreads the two job indexes that every fetch and every completion adds to over 8 shards. Before, all of them wrote to the last pages of these indexes, so under concurrent load sessions waited on each other there, and fetching and completing didn't get faster with more sessions. On the development laptop, throughput at 32 and 64 producers rose from about 3,000–4,700 jobs/s to about 5,100–7,700. ([#223](https://github.com/sujanto-gaws/KopiQueue/issues/223))
+  - **When upgrading:** run the SQL Server migration to version 2 (`kopi migrate up`, or `AddKopiQueueSchema(version: 2, fromVersion: 1)` in EF Core). It rebuilds two indexes, which reads every running and finished job and blocks writes to the job table meanwhile. Clients of earlier versions can still fetch, complete and insert against version 2, but their rescuer and job cleaner fail, so upgrade every client. To go back to an earlier version, migrate down to version 1 first.
 
 ### Fixed
 

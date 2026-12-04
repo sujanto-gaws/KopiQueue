@@ -415,6 +415,8 @@ CREATE TABLE kopi_job (
              WHEN 'discarded' THEN 8   WHEN 'pending'   THEN 16 WHEN 'retryable' THEN 32
              WHEN 'running'   THEN 64  WHEN 'scheduled' THEN 128 END) <> 0
       THEN 0 ELSE id END AS bigint) PERSISTED NOT NULL,
+  -- Version 2 (#223): the block of 64 IDs, modulo 8, that leads the running and finalised indexes' keys
+  shard AS CAST((id / 64) % 8 AS tinyint),
 
   CONSTRAINT kopi_job_state_valid CHECK (state IN
     ('available','cancelled','completed','discarded','pending','retryable','running','scheduled')),
@@ -434,10 +436,10 @@ CREATE TABLE kopi_job (
 CREATE INDEX kopi_job_fetch_idx     ON kopi_job (queue, priority, scheduled_at, id) WHERE state = 'available';
 -- Scheduler
 CREATE INDEX kopi_job_schedule_idx  ON kopi_job (scheduled_at) INCLUDE (queue) WHERE state IN ('scheduled','retryable');
--- Rescuer
-CREATE INDEX kopi_job_running_idx   ON kopi_job (attempted_at) WHERE state = 'running';
--- Cleaner
-CREATE INDEX kopi_job_finalized_idx ON kopi_job (state, finalized_at) WHERE finalized_at IS NOT NULL;
+-- Rescuer, in 8 shards (version 2)
+CREATE INDEX kopi_job_running_idx   ON kopi_job (shard, attempted_at) WHERE state = 'running';
+-- Cleaner, in 8 shards (version 2)
+CREATE INDEX kopi_job_finalized_idx ON kopi_job (state, shard, finalized_at) WHERE finalized_at IS NOT NULL;
 CREATE INDEX kopi_job_kind_idx      ON kopi_job (kind);
 -- Uniqueness: rows outside their unique states get unique_slot = id. Filtered to jobs with a key, so a state change of
 -- any other job leaves the index alone (plan task 5.9: about 6 logical reads a job saved on every fetch and complete)
@@ -466,11 +468,13 @@ CREATE TABLE kopi_migration (
 );
 ```
 
-The DDL above is a summary. The authoritative definition is `src/KopiQueue.SqlServer/Migrations/main/001_initial_schema.up.sql` (plan task 5.1), whose columns, indexes and constraints `SqlServerMainLineTests` checks against a real SQL Server.
+The DDL above is a summary of the main line at version 2. The authoritative definitions are `src/KopiQueue.SqlServer/Migrations/main/001_initial_schema.up.sql` (plan task 5.1) and `002_job_index_shards.up.sql` (#223), whose columns, indexes and constraints `SqlServerMainLineTests` checks against a real SQL Server.
 
 SQL Server notes:
 
-- **Migration line.** The `main` line starts at version 1. It creates all four tables, and the migration table has the `(line, version)` shape from the start: SQL Server needs none of PostgreSQL's eight River versions. Until `0.5.0-beta` ships, M5 tasks may still change version 1; after that, a change needs a new version.
+- **Migration line.** The `main` line starts at version 1. It creates all four tables, and the migration table has the `(line, version)` shape from the start: SQL Server needs none of PostgreSQL's eight River versions. Until `0.5.0-beta` ships, M5 tasks may still change version 1; after that, a change needs a new version. Version 2 (#223) shards the running and finalised indexes.
+- **Shards of the running and finalised indexes (version 2, #223).** Every fetch adds its jobs to the running index, keyed by `attempted_at`, and every completion adds them to the finalised index, keyed by `finalized_at`. Both times are "now", so all of them wrote to the last pages of these two indexes, and under concurrent load sessions queued on those pages' latches (`PAGELATCH_EX`). Throughput then stayed flat however many sessions fetched: about 3,000–4,700 jobs/s at 8, 32 and 64 producers on the development laptop. Version 2 leads both keys with `shard`, a computed, non-persisted column: the block of 64 IDs, modulo 8. A fetch takes jobs inserted together, mostly with consecutive IDs, so it writes to one or two of the 8 ends, not to all of them, as `id % 8` would make it. The rescuer and the job cleaner seek each shard and merge the results, oldest first as before. Measurements: [`benchmarks/sqlserver-job-latches.md`](benchmarks/sqlserver-job-latches.md).
+  - **Upgrading.** Rebuilding the two indexes reads every running and finalised job and blocks writes to the job table meanwhile. Earlier versions' statements name the old keys in `FORCESEEK` hints, which SQL Server refuses to compile against the new ones (error 362). So once version 2 is applied, a client of an earlier KopiQueue version still fetches, completes and inserts, but its rescuer and job cleaner fail. Upgrade every client, or migrate down to version 1 before going back to an earlier version.
 - **Schema and prefix.** The schema defaults to `dbo`. It can't be left unset, as PostgreSQL's can to use the `search_path`. The prefix defaults to `kopi_`. Both are validated before they are substituted (NFR-SEC-01), and the schema is quoted with `QUOTENAME` rules.
 - **Named constraints.** Every constraint is named after the prefix, defaults included. SQL Server scopes constraint names to the schema, so names without the prefix would stop two prefixes sharing a schema.
 - **Binary collation.** `state`, `kind`, `queue`, the leader columns and the migration line use `Latin1_General_100_BIN2`. They then compare case-sensitively and ordinally, as on PostgreSQL, whatever the database's default collation is (usually case-insensitive). A parameter compares under the column's collation, so seeks still use the indexes.
@@ -1545,8 +1549,8 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
   - The scheduler continues each statement after the last due position (`scheduled_at`, `id`), so a job it leaves alone is not read again.
   - The cleaners and delete-many repeat until a statement handles fewer rows than it was asked to.
 - **Scheduler** (`job_schedule.sql`). It locks the due rows (`UPDLOCK, READPAST, ROWLOCK, FORCESEEK` on the schedule index) and keeps them in a JSON variable (rule 6), then updates them, so it always runs in a transaction. A job that would claim its unique key on promotion first takes that key's applock, in key order like an insert, so an insert of the same key cannot slip in between the holder check and the update.
-- **Find first, then delete** (`job_delete_finalized.sql`, `job_delete_many.sql`). A locking read of a sorted range locks every row the sort reads, not just the first N, so these find their rows without locks (`READPAST`) and delete them with the conditions checked again. The job cleaner takes each state's oldest rows from the `(state, finalized_at)` index, so it reads no more rows than it could delete. It finds and deletes them in one statement, with the found ids in a derived table (rule 6); delete-many, an admin call, still uses a table variable.
-- **Rescuer** (`job_list_stuck.sql`, `job_rescue_many.sql`). Listing reads the running index with `READPAST`. A rescue changes a job only while it is still running with the `attempted_at` the rescuer saw, as on PostgreSQL.
+- **Find first, then delete** (`job_delete_finalized.sql`, `job_delete_many.sql`). A locking read of a sorted range locks every row the sort reads, not just the first N, so these find their rows without locks (`READPAST`) and delete them with the conditions checked again. The job cleaner takes the oldest rows of each state in each shard of the `(state, shard, finalized_at)` index (version 2), then the oldest of those, so it reads at most 8 times as many rows as it could delete, and only when more are due than it deletes in one statement. It finds and deletes them in one statement, with the found ids in a derived table (rule 6); delete-many, an admin call, still uses a table variable.
+- **Rescuer** (`job_list_stuck.sql`, `job_rescue_many.sql`). Listing reads the IDs of each shard's oldest from the running index with `READPAST`, then the oldest of those from the table, checked again. A rescue changes a job only while it is still running with the `attempted_at` the rescuer saw, as on PostgreSQL.
 - **Queues.** `queue_create_or_set_updated_at_many.sql` updates existing rows with a nested loop over the names, which the driver sends in ordinal order, so clients lock shared queues in the same order. It then inserts missing names under `UPDLOCK, HOLDLOCK`, so two clients creating the same queue take turns. Pause, resume and metadata updates change the row only; clients see them at their next poll of their queues (FR-QUE-04).
 - **Admin lists and deletes** filter with JSON arrays read by `OPENJSON`, and use `OPTION (RECOMPILE)` so each plan drops the filters it doesn't use. Under locking READ COMMITTED a list waits for rows a writer holds, as any read on SQL Server does; with RCSI it doesn't.
 - **`MetadataContains`.** SQL Server has no `jsonb @>`, but the filter is known before the query runs. `SqlServerJsonContainment` compiles it into nested `EXISTS (SELECT 1 FROM OPENJSON(...))` predicates, one per key and array element, with every key and value a parameter.
