@@ -1,11 +1,11 @@
 using KopiQueue.Benchmarks;
 
-// kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency]
+// kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency,tempdb]
 // Creates a throwaway database on the server in KOPI_BENCH_MSSQL (falling back to KOPI_TEST_MSSQL), measures, and
 // drops it. The report is Markdown on standard output.
 if (args.Length == 0 || args[0] != "sqlserver")
 {
-    await Console.Error.WriteLineAsync("usage: kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency]");
+    await Console.Error.WriteLineAsync("usage: kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency,tempdb]");
     return 2;
 }
 

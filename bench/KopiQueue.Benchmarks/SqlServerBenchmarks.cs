@@ -59,6 +59,11 @@ internal sealed class SqlServerBenchmarks(BenchDatabase db, BenchSettings settin
             await PickupLatencyAsync(TimeSpan.FromMilliseconds(100), settings.Quick ? 10 : 100);
             await PickupLatencyAsync(TimeSpan.FromSeconds(1), settings.Quick ? 5 : 60);
         }
+
+        if (settings.Runs("tempdb"))
+        {
+            await new SqlServerTempdbLoad(db, settings).RunAsync();
+        }
     }
 
     /// <summary>An empty poll, then fetching and completing batches of 25 from a busy queue.</summary>
