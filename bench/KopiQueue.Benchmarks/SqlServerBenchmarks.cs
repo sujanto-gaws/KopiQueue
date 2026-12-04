@@ -238,7 +238,7 @@ internal sealed class SqlServerBenchmarks(BenchDatabase db, BenchSettings settin
     }
 
     /// <summary>Per-execution server cost of each statement; with <paramref name="perRow"/>, the step's jobs, also reads per job.</summary>
-    private static void Statements(IReadOnlyList<(string Statement, StatementCost Cost)> statements, int? perRow = null, int top = 4)
+    internal static void Statements(IReadOnlyList<(string Statement, StatementCost Cost)> statements, int? perRow = null, int top = 4)
     {
         Report.Table(
             ["Statement", "Executions", "Logical reads / execution", "Reads / job", "CPU µs / execution", "Plan operators"],
