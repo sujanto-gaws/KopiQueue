@@ -188,7 +188,7 @@ internal sealed class SqlServerTempdbLoad(BenchDatabase db, BenchSettings settin
         await using var connection = await db.OpenAsync();
         await using var command = new SqlCommand(
             """
-            SELECT resource_description
+            SELECT LEFT(resource_description, CHARINDEX(N' ', resource_description + N' ') - 1) -- 2025 adds the latch's details
             FROM sys.dm_os_waiting_tasks
             WHERE wait_type LIKE N'PAGELATCH%'
             """,

@@ -16,7 +16,7 @@ needs `CREATE DATABASE` and `VIEW SERVER STATE`, for the plan-cache statistics. 
 
 Options:
 
-- `--only fetch,insert,e2e,dq6,dq7,latency`: run only those steps.
+- `--only fetch,insert,e2e,dq6,dq7,latency,tempdb`: run only those steps.
 - `--quick`: a tenth of the rows and repetitions, for a smoke run.
 - `--rcsi off`: READ_COMMITTED_SNAPSHOT off. It is on by default, as on Azure SQL Database.
 - `--keep`: keep the database, to look at it afterwards. Drop it yourself.
@@ -31,6 +31,7 @@ The steps:
 | `dq6` | Design question 6: the driver's OPENJSON insert against the same insert fed by a table-valued parameter |
 | `dq7` | Design question 7: `state` as `varchar(16)` or `tinyint`, on two tables that differ only in that column |
 | `latency` | Pickup latency of a client polling every 100 ms and every 1 s, for jobs another connection inserts |
+| `tempdb` | 8, 32 and 64 sessions fetching and completing jobs at once, beside the scheduler, the job cleaner, unique inserts and queue refreshes: each call's time, the temporary tables the server created, and the sessions waiting on page latches in tempdb and in the database (#219). Needs `VIEW SERVER STATE` |
 
 Server costs come from the plan cache (`sys.dm_exec_query_stats`), as deltas over each step: logical reads and CPU per
 execution, reads per job, and the plan's operators. During the end-to-end runs, statements recompile as the table
