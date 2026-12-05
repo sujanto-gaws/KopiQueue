@@ -7,7 +7,7 @@ KopiQueue needs its tables before your app starts. There are four ways to create
 | [Code](#in-code) | Your own deployment tools |
 | [When the app starts](#when-the-app-starts) | Development and small apps |
 
-The latest schema version is **8 on PostgreSQL** and **1 on SQL Server**. If you use your own schema, such as `queue`, create it first. KopiQueue only creates what goes inside it.
+The latest schema version is **8 on PostgreSQL** and **2 on SQL Server**. If you use your own schema, such as `queue`, create it first. KopiQueue only creates what goes inside it.
 
 > **Migrating down to version 0 permanently deletes KopiQueue's tables and every job in them.** Other down migrations can lose data too, so make a backup first.
 
@@ -63,7 +63,7 @@ public partial class AddKopiQueue : Migration
 }
 ```
 
-- **For SQL Server**, use `version: 1`.
+- **For SQL Server**, use `version: 2`.
 - **If you use your own schema**, call `migrationBuilder.EnsureSchema("queue")` first, and pass `schema: "queue"` to both KopiQueue methods.
 - **`Down` deletes every job** here, because it goes back to version 0.
 - **To upgrade later**, add another migration that starts from the current version, with `version` and `fromVersion`. Undo it with `version` and `toVersion`.

@@ -100,6 +100,36 @@ public sealed class SqlServerMaintenanceTests(SqlServerFixture db) : IClassFixtu
         Assert.Equal(ids[..1_500], deleted);
     }
 
+    /// <summary>
+    /// The running and finalised indexes lead with a shard of the ID (version 2, #223): the rescuer's candidates and the
+    /// cleaner's deletions are still the oldest across every shard. 512 consecutive IDs fill the 8 shards, 64 each, and
+    /// their times are shuffled so that the oldest are in every shard.
+    /// </summary>
+    [Fact]
+    public async Task The_rescuer_and_the_cleaner_take_the_oldest_jobs_across_every_shard()
+    {
+        var (driver, schema) = await MigratedAsync();
+        var table = $"[{schema}].kopi_job";
+        await driver.Executor().JobInsertManyAsync([.. Enumerable.Range(0, 512).Select(_ => Job(JobState.Available, Past))], Ct);
+        Assert.Equal(8, await db.ScalarAsync($"SELECT COUNT(DISTINCT shard) FROM {table}"));
+        await db.ExecuteAsync($"""
+            UPDATE {table}
+            SET state = CASE WHEN id % 2 = 0 THEN 'running' ELSE 'completed' END,
+                attempted_at = DATEADD(second, -1000 - (id * 37) % 512, SYSUTCDATETIME()),
+                finalized_at = CASE WHEN id % 2 = 0 THEN NULL ELSE DATEADD(second, -1000 - (id * 37) % 512, SYSUTCDATETIME()) END
+            """);
+        var oldestRunning = await db.StringsAsync($"SELECT TOP (10) CAST(id AS nvarchar(20)) FROM {table} WITH (INDEX (1)) WHERE state = 'running' ORDER BY attempted_at, id");
+        var oldestCompleted = await db.StringsAsync($"SELECT TOP (10) CAST(id AS nvarchar(20)) FROM {table} WITH (INDEX (1)) WHERE state = 'completed' ORDER BY finalized_at, id");
+
+        var stuck = await driver.Executor().JobListStuckAsync(new JobListStuckParams { StuckAfter = TimeSpan.FromSeconds(1), Max = 10 }, Ct);
+        var deleted = await driver.Executor().JobDeleteFinalizedAsync(
+            new JobDeleteFinalizedParams { CompletedRetention = TimeSpan.FromSeconds(1), Max = 10 }, Ct);
+
+        Assert.Equal(oldestRunning, stuck.Jobs.Select(j => j.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.Equal(oldestCompleted.Order(), deleted.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)).Order());
+        Assert.True(oldestRunning.Concat(oldestCompleted).Select(id => (long.Parse(id, System.Globalization.CultureInfo.InvariantCulture) / 64) % 8).Distinct().Count() > 1);
+    }
+
     [Fact]
     public async Task A_delete_many_call_deletes_more_jobs_than_one_statement_touches()
     {

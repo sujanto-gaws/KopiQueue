@@ -17,21 +17,23 @@ public sealed class SqlServerMigratorApiTests(SqlServerFixture db) : IClassFixtu
         var migrator = new SqlServerDriver(db.ConnectionString, new SqlServerDriverOptions { Schema = schema }).CreateMigrator();
 
         var before = await migrator.ValidateAsync(Ct);
-        Assert.Equal((0, 1, false), (before.CurrentVersion, before.LatestVersion, before.IsCurrent));
-        Assert.Equal([1], before.PendingVersions);
+        Assert.Equal((0, 2, false), (before.CurrentVersion, before.LatestVersion, before.IsCurrent));
+        Assert.Equal([1, 2], before.PendingVersions);
 
         var started = DateTimeOffset.UtcNow.AddMinutes(-1);
         var result = await migrator.MigrateAsync(MigrationDirection.Up, cancellationToken: Ct);
-        Assert.Equal((0, 1), (result.VersionBefore, result.VersionAfter));
-        Assert.Equal("initial schema", result.Steps[0].Name);
+        Assert.Equal((0, 2), (result.VersionBefore, result.VersionAfter));
+        Assert.Equal(["initial schema", "job index shards"], result.Steps.Select(s => s.Name));
         Assert.Contains($"CREATE TABLE [{schema}].kopi_job (", result.Steps[0].Sql, StringComparison.Ordinal);
 
         Assert.True((await migrator.ValidateAsync(Ct)).IsCurrent);
         var versions = await migrator.GetVersionsAsync(Ct);
-        var version = Assert.Single(versions);
-        Assert.Equal((1, "initial schema"), (version.Version, version.Name));
-        Assert.InRange(version.AppliedAt!.Value, started, DateTimeOffset.UtcNow.AddMinutes(1));
-        Assert.Equal(TimeSpan.Zero, version.AppliedAt.Value.Offset);
+        Assert.Equal([(1, "initial schema"), (2, "job index shards")], versions.Select(v => (v.Version, v.Name)));
+        Assert.All(versions, version =>
+        {
+            Assert.InRange(version.AppliedAt!.Value, started, DateTimeOffset.UtcNow.AddMinutes(1));
+            Assert.Equal(TimeSpan.Zero, version.AppliedAt.Value.Offset);
+        });
     }
 
     [Fact]
@@ -43,12 +45,12 @@ public sealed class SqlServerMigratorApiTests(SqlServerFixture db) : IClassFixtu
         await migrator.MigrateAsync(MigrationDirection.Up, cancellationToken: Ct);
 
         var planned = await migrator.MigrateAsync(MigrationDirection.Down, new MigrateOptions { TargetVersion = 0, DryRun = true }, Ct);
-        Assert.Equal([1], planned.Steps.Select(s => s.Version));
-        Assert.Contains($"DROP TABLE [{schema}].kopi_job;", planned.Steps[0].Sql, StringComparison.Ordinal);
+        Assert.Equal([2, 1], planned.Steps.Select(s => s.Version));
+        Assert.Contains($"DROP TABLE [{schema}].kopi_job;", planned.Steps[1].Sql, StringComparison.Ordinal);
         Assert.True((await migrator.ValidateAsync(Ct)).IsCurrent);
 
         var down = await migrator.MigrateAsync(MigrationDirection.Down, new MigrateOptions { TargetVersion = 0 }, Ct);
-        Assert.Equal((1, 0), (down.VersionBefore, down.VersionAfter));
+        Assert.Equal((2, 0), (down.VersionBefore, down.VersionAfter));
         Assert.Equal(0, await db.ObjectCountAsync(schema));
     }
 
@@ -59,14 +61,14 @@ public sealed class SqlServerMigratorApiTests(SqlServerFixture db) : IClassFixtu
         var schema = await db.CreateSchemaAsync();
         var migrator = new SqlServerDriver(db.ConnectionString, new SqlServerDriverOptions { Schema = schema }).CreateMigrator();
         await migrator.MigrateAsync(MigrationDirection.Up, cancellationToken: Ct);
-        await db.ExecuteAsync($"INSERT INTO [{schema}].kopi_migration (line, version) VALUES (N'main', 2)");
+        await db.ExecuteAsync($"INSERT INTO [{schema}].kopi_migration (line, version) VALUES (N'main', 3)");
 
         var status = await migrator.ValidateAsync(Ct);
         var versions = await migrator.GetVersionsAsync(Ct);
         var up = await migrator.MigrateAsync(MigrationDirection.Up, cancellationToken: Ct);
 
-        Assert.Equal((2, false, true), (status.CurrentVersion, status.IsCurrent, status.IsDatabaseNewer));
-        Assert.Equal((2, false, true), (versions[^1].Version, versions[^1].IsKnown, versions[^1].IsApplied));
+        Assert.Equal((3, false, true), (status.CurrentVersion, status.IsCurrent, status.IsDatabaseNewer));
+        Assert.Equal((3, false, true), (versions[^1].Version, versions[^1].IsKnown, versions[^1].IsApplied));
         Assert.Empty(up.Steps);
     }
 
