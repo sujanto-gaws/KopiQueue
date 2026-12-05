@@ -56,6 +56,7 @@ internal sealed class SqlServerTempdbLoad(BenchDatabase db, BenchSettings settin
         var executor = db.Driver.GetExecutor();
         var times = Operations.ToDictionary(o => o, _ => new ConcurrentBag<double>());
         var completed = 0L;
+        var cleaned = 0L;
 
         // Start with the backlog waiting, whatever the run before left.
         var waiting = await db.ScalarAsync<int>(
@@ -78,6 +79,7 @@ internal sealed class SqlServerTempdbLoad(BenchDatabase db, BenchSettings settin
 
         using var stop = new CancellationTokenSource();
         var before = await ServerAsync();
+        var finishedBefore = await FinishedAsync();
         var waitsBefore = await WaitsAsync();
         var statementsBefore = await db.SnapshotAsync();
         var serverCpuBefore = await ServerCpuAsync();
@@ -89,8 +91,8 @@ internal sealed class SqlServerTempdbLoad(BenchDatabase db, BenchSettings settin
             .Select(_ => LoopAsync(() => CycleAsync(executor, times, () => Interlocked.Add(ref completed, Batch)), stop.Token))
             .Append(LoopAsync(() => InsertAsync(executor, times), stop.Token))
             .Append(LoopAsync(() => Timed(times["schedule"], () => executor.JobScheduleAsync(new JobScheduleParams { Max = 1_000 }, CancellationToken.None)), stop.Token))
-            .Append(LoopAsync(() => Timed(times["clean"], () => executor.JobDeleteFinalizedAsync(
-                new JobDeleteFinalizedParams { CompletedRetention = TimeSpan.FromTicks(10), Max = 1_000 }, CancellationToken.None)), stop.Token))
+            .Append(LoopAsync(() => Timed(times["clean"], async () => Interlocked.Add(ref cleaned, (await executor.JobDeleteFinalizedAsync(
+                new JobDeleteFinalizedParams { CompletedRetention = TimeSpan.FromTicks(10), Max = 1_000 }, CancellationToken.None)).Count)), stop.Token))
             .Append(LoopAsync(() => Timed(times["unique insert"], () => executor.JobInsertManyAsync(
                 [.. Enumerable.Range(0, UniqueBatch).Select(_ => Unique())], CancellationToken.None)), stop.Token))
             .Append(LoopAsync(async () =>
@@ -105,6 +107,7 @@ internal sealed class SqlServerTempdbLoad(BenchDatabase db, BenchSettings settin
         watch.Stop();
         await sampler;
         var after = await ServerAsync();
+        var finishedAfter = await FinishedAsync();
         var waitsAfter = await WaitsAsync();
         var statements = (await db.SnapshotAsync()).Since(statementsBefore);
         var serverCpu = await ServerCpuAsync() - serverCpuBefore;
@@ -122,6 +125,8 @@ internal sealed class SqlServerTempdbLoad(BenchDatabase db, BenchSettings settin
 
         Report.Line($"### {producers} producers\n");
         Report.Line($"{Report.N(completed / watch.Elapsed.TotalSeconds)} jobs/s fetched and completed. " +
+                    $"The cleaner deleted {Report.N(cleaned / watch.Elapsed.TotalSeconds)} jobs/s; finished jobs in the table: " +
+                    $"{Report.N(finishedBefore)} at the start, {Report.N(finishedAfter)} at the end. " +
                     $"Temporary tables created: {Report.N(after.TempTables - before.TempTables)}. " +
                     $"Page-latch waits (server-wide): {Report.N(after.LatchWaits - before.LatchWaits)}, {Report.N(after.LatchWaitMs - before.LatchWaitMs)} ms. " +
                     $"Sessions seen waiting on a page latch, sampled every 20 ms: {Report.N(tempdb.Sum(s => s.Value))} on tempdb{Most(tempdb)}, " +
@@ -325,6 +330,9 @@ internal sealed class SqlServerTempdbLoad(BenchDatabase db, BenchSettings settin
 
         return waits;
     }
+
+    /// <summary>The finished jobs in the table, which the cleaner deletes.</summary>
+    private Task<int> FinishedAsync() => db.ScalarAsync<int>($"SELECT COUNT(*) FROM {BenchDatabase.Job} WHERE finalized_at IS NOT NULL");
 
     /// <summary>The CPU time SQL Server's schedulers have used so far.</summary>
     private async Task<TimeSpan> ServerCpuAsync() => TimeSpan.FromMilliseconds(await db.ScalarAsync<long>(

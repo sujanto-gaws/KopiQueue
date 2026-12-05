@@ -31,7 +31,7 @@ The steps:
 | `dq6` | Design question 6: the driver's OPENJSON insert against the same insert fed by a table-valued parameter |
 | `dq7` | Design question 7: `state` as `varchar(16)` or `tinyint`, on two tables that differ only in that column |
 | `latency` | Pickup latency of a client polling every 100 ms and every 1 s, for jobs another connection inserts |
-| `tempdb` | 8, 32 and 64 sessions fetching and completing jobs at once, from a backlog of 100,000, beside the scheduler, the job cleaner, unique inserts and queue refreshes: each call's time, the temporary tables the server created, the sessions waiting on page latches in tempdb and in the database, by index (#219, #223), the server's longest waits and its CPU, and the statements that read the most. Needs `VIEW SERVER STATE` and SQL Server 2019 or later |
+| `tempdb` | 8, 32 and 64 sessions fetching and completing jobs at once, from a backlog of 100,000, beside the scheduler, the job cleaner, unique inserts and queue refreshes: each call's time, the temporary tables the server created, the sessions waiting on page latches in tempdb and in the database, by index (#219, #223), how many jobs the cleaner deleted and how many finished jobs it left, the server's longest waits and its CPU, and the statements that read the most. Needs `VIEW SERVER STATE` and SQL Server 2019 or later |
 
 Server costs come from the plan cache (`sys.dm_exec_query_stats`), as deltas over each step: logical reads and CPU per
 execution, reads per job, and the plan's operators. During the end-to-end runs, statements recompile as the table
