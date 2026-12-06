@@ -26,16 +26,20 @@ public abstract class PeriodicTests<TFixture>(TFixture db)
         var a = await StartedAsync(driver, "node-a");
         var b = await StartedAsync(driver, "node-b");
         var stopped = false;
+        var beforeSwitch = new HashSet<long>();
         try
         {
             var leader = await schema.WaitForLeaderAsync(l => l is not null, TimeSpan.FromSeconds(20), Ct);
             await WaitForAsync(schema, 2);
             var (first, second, next) = leader == "node-a" ? (a, b, "node-b") : (b, a, "node-a");
 
-            var switchedAt = await schema.NowAsync(Ct);
+            // The jobs after the switch are told apart by id, not by created_at: SQL Server 2025's clock can stand still
+            // for tens of milliseconds under load (#158), so a job inserted before the switch can have the same created_at
+            // as a clock reading taken after it, and would be counted on both sides (#225).
+            beforeSwitch.UnionWith((await PeriodicJobsAsync(schema)).Select(j => j.Id));
             await first.StopAsync(Ct); // resigns; the other client takes over
             Assert.Equal(next, await schema.WaitForLeaderAsync(l => l == next, TimeSpan.FromSeconds(20), Ct));
-            await WaitForAsync(schema, 2, after: switchedAt);
+            await WaitForAsync(schema, 2, except: beforeSwitch);
             await second.StopAsync(Ct);
             stopped = true;
         }
@@ -49,16 +53,22 @@ public abstract class PeriodicTests<TFixture>(TFixture db)
         }
 
         var elapsed = DateTimeOffset.UtcNow - started;
-        var jobs = (await schema.JobsAsync(Ct)).Where(j => j.Kind == "every_second").ToList();
-        var keys = new HashSet<string>();
+        var jobs = await PeriodicJobsAsync(schema);
+        var keys = new List<string>();
         foreach (var job in jobs)
         {
             keys.Add(Convert.ToHexString((await schema.UniqueAsync(job.Id, Ct)).Key ?? []));
         }
 
-        Assert.Equal(jobs.Count, keys.Count); // no tick twice (FR-PER-04)
+        var timeline = string.Join(
+            Environment.NewLine,
+            jobs.Select((j, i) => $"  id {j.Id}, created {j.CreatedAt:HH:mm:ss.ffffff}, key {keys[i]}, {(beforeSwitch.Contains(j.Id) ? "before" : "after")} the switch"));
+        var maxJobs = (int)Math.Ceiling(elapsed.TotalSeconds) + 1;
+        Assert.True(keys.Distinct().Count() == jobs.Count, $"A tick was inserted twice (FR-PER-04):{Environment.NewLine}{timeline}");
         Assert.All(jobs, j => Assert.True(IsPeriodic(j)));
-        Assert.InRange(jobs.Count, 4, (int)Math.Ceiling(elapsed.TotalSeconds) + 1); // never more jobs than ticks
+        Assert.True(
+            jobs.Count >= 4 && jobs.Count <= maxJobs, // never more jobs than ticks
+            $"{jobs.Count} jobs in {elapsed.TotalSeconds:0.00} s, not between 4 and {maxJobs}:{Environment.NewLine}{timeline}");
     }
 
     [Fact]
@@ -112,9 +122,13 @@ public abstract class PeriodicTests<TFixture>(TFixture db)
         return client;
     }
 
-    /// <summary>Waits until at least <paramref name="jobs"/> periodic jobs exist, created after <paramref name="after"/> if given.</summary>
-    private static Task WaitForAsync(IntegrationSchema schema, int jobs, DateTimeOffset? after = null) => schema.WaitForCountAsync(
-        j => j.Kind == "every_second" && (after is null || j.CreatedAt >= after), jobs, TimeSpan.FromSeconds(20), Ct);
+    /// <summary>Waits until at least <paramref name="jobs"/> periodic jobs exist, other than those in <paramref name="except"/> if given.</summary>
+    private static Task WaitForAsync(IntegrationSchema schema, int jobs, HashSet<long>? except = null) => schema.WaitForCountAsync(
+        j => j.Kind == "every_second" && (except is null || !except.Contains(j.Id)), jobs, TimeSpan.FromSeconds(20), Ct);
+
+    /// <summary>The periodic jobs, in id order.</summary>
+    private static async Task<List<JobRow>> PeriodicJobsAsync(IntegrationSchema schema) =>
+        [.. (await schema.JobsAsync(Ct)).Where(j => j.Kind == "every_second").OrderBy(j => j.Id)];
 
     private static bool IsPeriodic(JobRow job)
     {
