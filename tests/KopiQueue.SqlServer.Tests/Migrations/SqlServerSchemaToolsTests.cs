@@ -64,10 +64,10 @@ public sealed class SqlServerSchemaToolsTests(SqlServerFixture db) : IClassFixtu
 
         await RunAsync(schema, 1, "pending", "validate");
         await RunAsync(schema, 0, "Nothing was changed.", "migrate", "up", "--dry-run");
-        await RunAsync(schema, 0, "from version 0 to 1.", "migrate", "up");
+        await RunAsync(schema, 0, "from version 0 to 2.", "migrate", "up");
         await RunAsync(schema, 0, "initial schema", "migrate", "list");
-        await RunAsync(schema, 0, "is current at version 1", "validate");
-        await RunAsync(schema, 0, "from version 1 to 0.", "migrate", "down", "--target", "0");
+        await RunAsync(schema, 0, "is current at version 2", "validate");
+        await RunAsync(schema, 0, "from version 2 to 0.", "migrate", "down", "--target", "0");
     }
 
     private KopiMigrator Migrator(string schema) =>
@@ -139,10 +139,10 @@ public sealed class SqlServerSchemaToolsTests(SqlServerFixture db) : IClassFixtu
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.EnsureSchema("ef_new");
-            migrationBuilder.AddKopiQueueSchema(version: 1, schema: "ef_new");
+            migrationBuilder.AddKopiQueueSchema(version: 2, schema: "ef_new");
         }
 
         protected override void Down(MigrationBuilder migrationBuilder) =>
-            migrationBuilder.RemoveKopiQueueSchema(version: 1, schema: "ef_new");
+            migrationBuilder.RemoveKopiQueueSchema(version: 2, schema: "ef_new");
     }
 }

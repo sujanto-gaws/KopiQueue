@@ -19,9 +19,9 @@ public sealed class SqlServerMainLineTests(SqlServerFixture db) : IClassFixture<
         var runner = new MigrationRunner(driver);
 
         var up = await runner.RunAsync(Up(), Ct);
-        Assert.Equal((0, 1), (up.VersionBefore, up.VersionAfter));
+        Assert.Equal((0, 2), (up.VersionBefore, up.VersionAfter));
         Assert.Equal(["kopi_job", "kopi_leader", "kopi_migration", "kopi_queue"], await db.TablesAsync(schema));
-        Assert.Equal([1L], await db.RecordedAsync(driver));
+        Assert.Equal([1L, 2L], await db.RecordedAsync(driver));
 
         await runner.RunAsync(new(SqlServerMigrationDriver.MainLine, "main", MigrationDirection.Down, TargetVersion: 0), Ct);
         Assert.Equal(0, await db.ObjectCountAsync(schema));
@@ -73,6 +73,7 @@ public sealed class SqlServerMainLineTests(SqlServerFixture db) : IClassFixture<
             "unique_key varbinary(32) NULL",
             "unique_states tinyint NULL",
             "unique_slot bigint NOT NULL COMPUTED",
+            "shard tinyint NULL COMPUTED",
         ], columns);
     }
 
@@ -100,14 +101,65 @@ public sealed class SqlServerMainLineTests(SqlServerFixture db) : IClassFixture<
         Assert.Equal(
         [
             "kopi_job_fetch_idx (queue, priority, scheduled_at, id) FILTERED",
-            "kopi_job_finalized_idx (state, finalized_at) FILTERED",
+            "kopi_job_finalized_idx (state, shard, finalized_at) FILTERED",
             "kopi_job_kind_idx (kind)",
             "kopi_job_pk UNIQUE (id)",
-            "kopi_job_running_idx (attempted_at) FILTERED",
+            "kopi_job_running_idx (shard, attempted_at) FILTERED",
             "kopi_job_schedule_idx (scheduled_at) INCLUDE (queue) FILTERED",
             "kopi_job_unique_idx UNIQUE (unique_key, unique_slot) FILTERED",
         ], indexes);
     }
+
+    [Fact]
+    public async Task Version_2_down_puts_back_version_1s_indexes_and_keeps_the_jobs()
+    {
+        db.SkipIfUnavailable();
+        var schema = await db.CreateSchemaAsync();
+        var runner = new MigrationRunner(db.MigrationDriver(schema));
+        await runner.RunAsync(Up() with { TargetVersion = 1 }, Ct);
+        var version1 = await IndexesAndColumnsAsync(schema);
+        await db.ExecuteAsync(
+            $"INSERT INTO [{schema}].kopi_job (args, kind, state, attempted_at, finalized_at) VALUES " +
+            "(N'{}', N'k', 'running', SYSUTCDATETIME(), NULL), (N'{}', N'k', 'completed', SYSUTCDATETIME(), SYSUTCDATETIME())");
+
+        await runner.RunAsync(Up(), Ct);
+        Assert.NotEqual(version1, await IndexesAndColumnsAsync(schema));
+        await runner.RunAsync(new(SqlServerMigrationDriver.MainLine, "main", MigrationDirection.Down, TargetVersion: 1), Ct);
+
+        Assert.Equal(version1, await IndexesAndColumnsAsync(schema));
+        Assert.Equal(2, await db.ScalarAsync($"SELECT COUNT(*) FROM [{schema}].kopi_job"));
+    }
+
+    /// <summary>The (shard, …) keys spread consecutive IDs over the 8 shards in blocks of 64 (design §4.4, #223).</summary>
+    [Fact]
+    public async Task The_shard_is_the_block_of_64_ids_modulo_8()
+    {
+        db.SkipIfUnavailable();
+        var schema = await MigratedSchemaAsync();
+        var table = $"[{schema}].kopi_job";
+
+        await db.ExecuteAsync($"SET IDENTITY_INSERT {table} ON; " +
+            $"INSERT INTO {table} (id, args, kind) VALUES (1, N'{{}}', N'k'), (63, N'{{}}', N'k'), (64, N'{{}}', N'k'), " +
+            $"(511, N'{{}}', N'k'), (512, N'{{}}', N'k'), (9000000064, N'{{}}', N'k'); SET IDENTITY_INSERT {table} OFF;");
+
+        Assert.Equal(
+            ["1:0", "63:0", "64:1", "511:7", "512:0", "9000000064:1"],
+            await db.StringsAsync($"SELECT CONCAT(id, ':', shard) FROM {table} ORDER BY id"));
+    }
+
+    private Task<List<string>> IndexesAndColumnsAsync(string schema) => db.StringsAsync(
+        """
+        SELECT x.line FROM (
+          SELECT CONCAT('index|', i.name, '|', i.filter_definition, '|',
+                        (SELECT STRING_AGG(c.name, ',') WITHIN GROUP (ORDER BY ic.key_ordinal)
+                         FROM sys.index_columns ic JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                         WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0)) AS line
+          FROM sys.indexes i WHERE i.object_id = OBJECT_ID(@table)
+          UNION ALL
+          SELECT CONCAT('column|', c.name) FROM sys.columns c WHERE c.object_id = OBJECT_ID(@table)
+        ) x ORDER BY x.line
+        """,
+        new SqlParameter("@table", $"[{schema}].kopi_job"));
 
     [Fact]
     public async Task A_job_inserted_with_only_args_and_kind_gets_the_defaults()

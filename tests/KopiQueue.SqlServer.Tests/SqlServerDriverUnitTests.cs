@@ -13,13 +13,14 @@ namespace KopiQueue.SqlServer.Tests;
 public sealed partial class SqlServerDriverUnitTests
 {
     [Fact]
-    public void The_main_line_is_embedded_with_one_transactional_version()
+    public void The_main_line_is_embedded_with_transactional_versions()
     {
-        var migration = Assert.Single(SqlServerMigrationDriver.MainLine);
+        var migrations = SqlServerMigrationDriver.MainLine;
 
-        Assert.Equal(("main", 1, "initial schema"), (migration.Line, migration.Version, migration.Name));
-        Assert.True(migration.Up.InTransaction);
-        Assert.True(migration.Down.InTransaction);
+        Assert.Equal(
+            [("main", 1, "initial schema"), ("main", 2, "job index shards")],
+            migrations.Select(m => (m.Line, m.Version, m.Name)));
+        Assert.All(migrations, m => Assert.True(m.Up.InTransaction && m.Down.InTransaction, $"version {m.Version}"));
     }
 
     [Fact]
@@ -154,7 +155,7 @@ public sealed partial class SqlServerDriverUnitTests
         var migrator = driver.CreateMigrator();
 
         Assert.Equal(("dbo", "kopi_"), (driver.Schema, driver.TablePrefix));
-        Assert.Equal(("main", 1), (migrator.Line, migrator.LatestVersion));
+        Assert.Equal(("main", 2), (migrator.Line, migrator.LatestVersion));
     }
 
     [Fact]
