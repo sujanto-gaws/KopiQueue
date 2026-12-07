@@ -178,12 +178,14 @@ public sealed class SqlServerMaintenanceTests(SqlServerFixture db) : IClassFixtu
     {
         // Each round, 12 clients create 5 new queues each, and the names interleave, so every client's inserts fall in
         // the same gaps of the primary key. Each insert's check locks the next existing key, which the others' inserts
-        // keep changing, so without the queue table lock calls were chosen as deadlock victims (#229).
+        // keep changing, so without the queue table lock calls were chosen as deadlock victims (#229). In CI, 20 rounds
+        // caught that in 4 runs of 6, with 4 to 7 of 240 calls failing, so this runs 50.
         const int clients = 12;
+        const int rounds = 50;
         var (driver, _) = await MigratedAsync();
         var failures = new List<string>();
 
-        for (var round = 0; round < 20; round++)
+        for (var round = 0; round < rounds; round++)
         {
             var calls = Enumerable.Range(0, clients).Select(c => Task.Run(async () =>
             {
@@ -200,8 +202,8 @@ public sealed class SqlServerMaintenanceTests(SqlServerFixture db) : IClassFixtu
             failures.AddRange((await Task.WhenAll(calls)).OfType<string>());
         }
 
-        Assert.True(failures.Count == 0, $"{failures.Count} of {20 * clients} calls failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures.Take(10))}");
-        Assert.Equal(20 * clients * 5, (await driver.Executor().QueueListAsync(new QueueListQuery { Max = 10_000 }, Ct)).Count);
+        Assert.True(failures.Count == 0, $"{failures.Count} of {rounds * clients} calls failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures.Take(10))}");
+        Assert.Equal(rounds * clients * 5, (await driver.Executor().QueueListAsync(new QueueListQuery { Max = 10_000 }, Ct)).Count);
     }
 
     [Fact]
