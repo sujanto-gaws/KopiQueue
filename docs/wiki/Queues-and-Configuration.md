@@ -79,7 +79,8 @@ To do this in code, call `Configure` **after** `AddQueue`, because `AddQueue` re
 
 - **These are the settings for hosted apps.** If you create a client yourself, `KopiClientOptions` has the same ones, except `MigrateOnStartup`.
 - **The retentions and `RescueStuckJobsAfter` have a limit that depends on the database:** 24,855 days (about 68 years) on SQL Server, and 2,191,500 days (6,000 years) on PostgreSQL. A longer value stops a client that works jobs from starting.
-- **The poll interval and cooldown apply to every queue.** Settings for each queue are planned in [#185](https://github.com/sujanto-gaws/KopiQueue/issues/185).
+- **The poll interval and cooldown are the client's,** unless a queue [has its own](#fetch-settings-for-one-queue).
+- **One queue on one client starts at most `FetchBatchMax` jobs per `FetchCooldown`:** 10,000 a second with the defaults, and only if `MaxWorkers` is at least `FetchBatchMax`. For more, raise `FetchBatchMax` and `MaxWorkers` together, or shorten the queue's `FetchCooldown`, or run more clients. In the [PostgreSQL benchmarks](https://github.com/sujanto-gaws/KopiQueue/blob/main/docs/benchmarks/postgres-m7.md#throughput-nfr-perf-03), one client worked about 9,900 no-op jobs a second with the defaults, and about 19,000 with `FetchCooldown` at 50 ms and 2,000 workers.
 - **Schema and table prefix** are driver options. See the page for [your database](Home#start-here).
 - **Use the same leader settings on every client**, such as retention and scheduling. The current leader's settings apply, and any client that works jobs can become the leader.
 
