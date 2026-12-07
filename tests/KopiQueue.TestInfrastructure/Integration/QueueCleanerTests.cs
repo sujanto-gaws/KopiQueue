@@ -70,16 +70,15 @@ public abstract class QueueCleanerTests<TFixture>(TFixture db)
         await schema.InsertQueueAsync("abandoned", TimeSpan.FromDays(2), paused: false, Ct);
         await schema.InsertQueueAsync("recent", TimeSpan.FromHours(1), paused: false, Ct);
 
-        // Winning leadership and the queue cleaner's first batch each have a limit, and a failure prints what the client
-        // logged, so it says which of the two was late and why (#226).
-        var log = new EventLog();
-        var client = await StartedAsync(driver, TimeSpan.FromDays(1), log);
+        var client = await StartedAsync(driver, TimeSpan.FromDays(1));
         try
         {
-            await WaitUntilAsync(
-                async () => await schema.LeaderAsync(Ct) == ClientId, TimeSpan.FromSeconds(20), "The client isn't leader", log);
-            await WaitUntilAsync(
-                async () => !(await schema.QueuesAsync(Ct)).Contains("abandoned"), TimeSpan.FromSeconds(10), "The abandoned queue is still there", log);
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while ((await schema.QueuesAsync(Ct)).Contains("abandoned"))
+            {
+                Assert.True(DateTime.UtcNow < deadline, "The abandoned queue is still there after 10 s.");
+                await Task.Delay(50, Ct);
+            }
 
             Assert.Contains("recent", await schema.QueuesAsync(Ct));
         }
@@ -110,33 +109,17 @@ public abstract class QueueCleanerTests<TFixture>(TFixture db)
         }
     }
 
-    private const string ClientId = "cleaner-client";
-
-    private static async Task<KopiClient> StartedAsync(IKopiDriver driver, TimeSpan? queueRetention, EventLog? log = null)
+    private static async Task<KopiClient> StartedAsync(IKopiDriver driver, TimeSpan? queueRetention)
     {
         var client = new KopiClient(driver, new KopiClientOptions
         {
             Queues = new Dictionary<string, QueueOptions> { ["cleaner_work"] = new() { MaxWorkers = 1 } },
             Workers = new WorkerRegistry().Add(new CleanerWorker()),
-            ClientId = ClientId,
+            ClientId = "cleaner-client",
             QueueRetention = queueRetention,
-            LoggerFactory = log,
         });
         await client.StartAsync(Ct);
         return client;
-    }
-
-    /// <summary>Polls <paramref name="done"/> until it holds, failing after <paramref name="limit"/> with the client's log.</summary>
-    private static async Task WaitUntilAsync(Func<Task<bool>> done, TimeSpan limit, string failure, EventLog log)
-    {
-        var deadline = DateTime.UtcNow + limit;
-        while (!await done())
-        {
-            Assert.True(
-                DateTime.UtcNow < deadline,
-                $"{failure} after {limit.TotalSeconds:0} s, at {DateTime.UtcNow:HH:mm:ss.fff}. The client logged:{Environment.NewLine}{log}");
-            await Task.Delay(50, Ct);
-        }
     }
 
     [JobKind("cleaner_job")]
