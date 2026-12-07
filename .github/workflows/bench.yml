@@ -1,6 +1,6 @@
 name: bench
 
-# The macro benchmarks (bench/KopiQueue.Benchmarks): weekly, on demand, and on pull requests that change them (plan §6,
+# The macro benchmarks (bench/KopiQueue.Benchmarks), on SQL Server and PostgreSQL: weekly, on demand, and on pull requests that change them (plan §6,
 # "Benchmarks"). Each report goes to the job summary and to an artifact. Numbers from shared runners are noisy: compare
 # them with each other, not with a developer machine.
 on:
@@ -54,5 +54,40 @@ jobs:
         if: always()
         with:
           name: bench-sqlserver-${{ matrix.mssql }}
+          path: report.md
+          if-no-files-found: ignore
+
+  postgres:
+    # PostgreSQL 17, the version of NFR-PERF's reference environment (requirements §7.1), on a shared runner.
+    name: bench postgres 17
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: kopi
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      KOPI_BENCH_PG: Host=localhost;Port=5432;Username=postgres;Password=kopi;Database=postgres
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - run: dotnet build bench/KopiQueue.Benchmarks -c $CONFIGURATION
+      - name: Run
+        run: |
+          dotnet run --project bench/KopiQueue.Benchmarks -c $CONFIGURATION --no-build -- postgres > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-postgres-17
           path: report.md
           if-no-files-found: ignore

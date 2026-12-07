@@ -4,6 +4,27 @@ Macro benchmarks against a real database: what a job costs the server, and how f
 are the measurements behind the performance requirements (NFR-PERF-*) and the reports in `docs/benchmarks/`.
 BenchmarkDotNet micro benchmarks (allocation per job, NFR-PERF-05) will join them later (plan task 7.1).
 
+## PostgreSQL
+
+```sh
+export KOPI_BENCH_PG="Host=localhost;Username=postgres;Password=...;Database=kopi_test"  # or KOPI_TEST_PG
+dotnet run --project bench/KopiQueue.Benchmarks -c Release -- postgres > report.md
+```
+
+It creates a schema named `kopi_bench_<UTC time>` in that database, migrates it, measures, and drops it. It creates no
+database, so it can share the test database. A full run takes about five minutes.
+
+Options: `--only insert,e2e,latency,idle`, `--quick` and `--keep`, as for SQL Server (`--keep` keeps the schema).
+
+| Step | What it measures |
+|------|------------------|
+| `insert` | NFR-PERF-01: `InsertAsync` in an open transaction, against hand-written inserts of the same row with and without `pg_notify`, the driver's statement alone, and `InsertAsync` on a pool with `Max Auto Prepare`; and the round trips per call, counted from Npgsql's command activities. NFR-PERF-02: `InsertManyFastAsync` (binary `COPY`) in calls of 1,000 and 10,000 jobs with args of about 60 bytes, then by layer: the client, the driver alone, a hand-written `COPY`, and that `COPY` into copies of the job table without its GIN indexes and without any index |
+| `e2e` | NFR-PERF-03: one client working 100,000 pre-inserted no-op jobs with the default fetch settings, then with each of the two settings that cap one queue's rate (`FetchBatchMax`, `FetchCooldown`) raised; then three clients, each with its own pool, as three processes would have |
+| `latency` | NFR-PERF-04: pickup latency on an idle queue through LISTEN/NOTIFY, and polling only every 100 ms and every 1 s, for jobs another client inserts |
+| `idle` | NFR-PERF-06: every statement a started client sends with nothing to do, with 1 and with 5 queues, for a minute |
+
+The PostgreSQL steps measure from the client. They don't read `pg_stat_statements`, which a server may not have.
+
 ## SQL Server
 
 ```sh

@@ -34,6 +34,12 @@ If you set `NotificationMode` to `PollOnly`, new jobs usually wait for the next 
 
 [Scheduled jobs and retries](Inserting-Jobs#options) also depend on `SchedulerInterval`.
 
+## Performance
+
+- **Let Npgsql prepare statements** if your app inserts jobs one at a time. Add `Max Auto Prepare=20` to the data source's connection string, so PostgreSQL plans KopiQueue's statements once per connection rather than on every call. In the [benchmarks](https://github.com/sujanto-gaws/KopiQueue/blob/main/docs/benchmarks/postgres-m7.md#single-insert-nfr-perf-01), an `InsertAsync` in a transaction took 0.4–0.5 ms instead of 0.6–0.9 ms. Behind [PgBouncer in transaction mode](#pgbouncer), this needs PgBouncer 1.21 or later with `max_prepared_statements` set.
+- **Insert many jobs with `InsertManyFastAsync`**, which uses binary `COPY`. Most of its time goes on updating the job table's indexes, which River's schema defines, so its speed depends mostly on the server.
+- **How many jobs a queue starts** is limited by its fetch settings. See [Settings](Queues-and-Configuration#settings).
+
 ## Isolation
 
 **Read Committed, PostgreSQL's default, is the simplest choice for your transactions.** At Repeatable Read or Serializable, PostgreSQL can fail a statement with a serialization error (`40001`). That can include inserting a unique job. As with any transaction at those levels, be ready to run the whole transaction again.
