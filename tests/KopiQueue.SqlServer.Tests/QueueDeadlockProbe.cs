@@ -22,6 +22,7 @@ public sealed class QueueDeadlockProbe(SqlServerFixture db) : IClassFixture<SqlS
     public async Task Concurrent_queue_writes_do_not_deadlock()
     {
         db.SkipIfUnavailable();
+        await db.ExecuteAsync("ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON");
         var schema = await db.CreateSchemaAsync();
         var cs = new SqlConnectionStringBuilder(db.ConnectionString) { MaxPoolSize = 4 * Clients }.ConnectionString;
         var driver = new SqlServerDriver(cs, new SqlServerDriverOptions { Schema = schema });
@@ -48,7 +49,9 @@ public sealed class QueueDeadlockProbe(SqlServerFixture db) : IClassFixture<SqlS
 
         for (var round = 0; round < Rounds; round++)
         {
-            // The snapshot-session test's case: clients creating the same new queues at once, then refreshing them.
+            // The snapshot-session test's case: clients creating the same new queues at once on pooled sessions left in
+            // SNAPSHOT, then refreshing them.
+            await LeaveSnapshotAsync(driver.Connections.ConnectionString, Clients);
             string[] names = [.. Enumerable.Range(0, 10).Select(i => $"r{round:D2}_q{i}")];
             await Together(Clients, "create the same queues", () => executor.QueueCreateOrSetUpdatedAtManyAsync(names, Ct));
             await Together(Clients, "refresh the same queues", () => executor.QueueCreateOrSetUpdatedAtManyAsync(names, Ct));
@@ -71,5 +74,29 @@ public sealed class QueueDeadlockProbe(SqlServerFixture db) : IClassFixture<SqlS
             failures.IsEmpty,
             $"{failures.Count} of {calls.Values.Sum()} calls failed ({string.Join(", ", calls.Select(c => $"{c.Key}: {c.Value}"))}):"
             + Environment.NewLine + string.Join(Environment.NewLine, failures.Take(20)));
+    }
+
+    /// <summary>Opens <paramref name="sessions"/> pooled sessions at once and leaves each in SNAPSHOT, as the snapshot-session tests do.</summary>
+    private static async Task LeaveSnapshotAsync(string connectionString, int sessions)
+    {
+        var connections = new List<SqlConnection>();
+        try
+        {
+            for (var i = 0; i < sessions; i++)
+            {
+                var connection = new SqlConnection(connectionString);
+                connections.Add(connection);
+                await connection.OpenAsync(Ct);
+                await using var cmd = new SqlCommand("SET TRANSACTION ISOLATION LEVEL SNAPSHOT", connection);
+                await cmd.ExecuteNonQueryAsync(Ct);
+            }
+        }
+        finally
+        {
+            foreach (var connection in connections)
+            {
+                await connection.DisposeAsync();
+            }
+        }
     }
 }
