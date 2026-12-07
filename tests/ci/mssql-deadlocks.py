@@ -47,7 +47,8 @@ def summarise(when, graph):
 
 def main(path):
     text = open(path, encoding="utf-8", errors="replace").read()
-    parts = re.split(r"^@@DEADLOCK (\S+)\s*$", text, flags=re.MULTILINE)
+    events = re.search(r"^@@EVENTS (\d+)\s*$", text, flags=re.MULTILINE)
+    parts = re.split(r"^@@DEADLOCK (\S+)\s*$", text[events.end():] if events else text, flags=re.MULTILINE)
     graphs = list(zip(parts[1::2], parts[2::2]))
     shown, msdb_only, unreadable = [], 0, 0
     for when, body in graphs:
@@ -63,7 +64,8 @@ def main(path):
             shown.append(lines)
 
     print(f"### SQL Server deadlocks: {len(shown)} in the tests' databases"
-          f" ({msdb_only} in msdb only, {unreadable} unreadable)")
+          f" ({msdb_only} in msdb only, {unreadable} unreadable),"
+          f" of {events.group(1) if events else 'an unknown number of'} system_health events read")
     if shown:
         print("```")
         for lines in shown:
