@@ -690,20 +690,14 @@ internal sealed class SqlServerExecutor(
             throw new ArgumentException("The queue names must be distinct.", nameof(names));
         }
 
-        // Refreshes of one queue table take turns on a lock the statement takes, owned by the transaction (#229), so the
-        // statement always runs in one. The names go in ordinal order, so the rows are updated in the same order.
+        // Every client sends the names in the same order, so concurrent refreshes lock the same queues in the same order.
         var sorted = names.Order(StringComparer.Ordinal).ToList();
         var rows = await ChunkedAsync(
             names.Count,
-            (start, count) =>
-            [
-                new SqlParameter("@names", SqlDbType.NVarChar, -1) { Value = SqlServerValues.WriteStrings(sorted.Skip(start).Take(count)) },
-                Scope(),
-            ],
+            (start, count) => [new SqlParameter("@names", SqlDbType.NVarChar, -1) { Value = SqlServerValues.WriteStrings(sorted.Skip(start).Take(count)) }],
             statements.QueueCreateOrSetUpdatedAtMany,
             ReadQueue,
-            cancellationToken,
-            needsTransaction: true).ConfigureAwait(false);
+            cancellationToken).ConfigureAwait(false);
         rows.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
         return rows;
     }
@@ -1052,7 +1046,7 @@ internal sealed class SqlServerExecutor(
     /// <summary>The <c>@jobs</c> parameter of the insert statements.</summary>
     private static SqlParameter Jobs(string json) => new("@jobs", SqlDbType.NVarChar, -1) { Value = json };
 
-    /// <summary>The <c>@scope</c> parameter of the unique-key locks and the queue table lock.</summary>
+    /// <summary>The <c>@scope</c> parameter of the unique-key locks.</summary>
     private SqlParameter Scope() => new("@scope", SqlDbType.NVarChar, 128) { Value = statements.UniqueLockScope };
 
     /// <summary>

@@ -1,22 +1,12 @@
 -- Creates the queues a client works, or marks them worked now (FR-QUE-02, design §5.7): clients run it when they start
 -- and then every minute, so the queue cleaner keeps their queues. @names is a JSON array of distinct queue names, which
--- the driver sends in ordinal order; @scope is the schema and table prefix. A transaction must be open.
--- Refreshes of one queue table take turns (#229): each first takes an exclusive sp_getapplock on 'kopi_queues:<@scope>',
--- owned by the transaction. Without it, concurrent refreshes deadlocked: the insert's UPDLOCK, HOLDLOCK check takes a
--- range lock on the next existing key after each missing name, and that key changes as other refreshes insert, so two
--- refreshes could take the same two range locks in opposite orders, however the names were sorted. Clients refresh when
--- they start and then once a minute, so they rarely wait. Pause, resume, metadata updates and the queue cleaner don't
--- take the lock: each locks one row, or skips locked rows, so it can't close a cycle with a refresh.
--- The names are read from @names in each statement rather than kept in a table variable, a tempdb object created on
--- every run (#219). Returns the rows with their pause state, in name order.
+-- the driver sends in ordinal order.
+-- Existing rows are updated in the array's order (a nested loop over the names) and new rows inserted in name order, so
+-- clients refreshing the same queues lock them in the same order. Two clients creating the same queue take turns on the
+-- insert's UPDLOCK, HOLDLOCK range lock, so the second finds the first's row instead of failing. The names are read from
+-- @names in each statement rather than kept in a table variable, a tempdb object created on every run (#219).
+-- Returns the rows with their pause state, in name order.
 SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
-
-DECLARE @queue_lock_resource nvarchar(255) = N'kopi_queues:' + @scope;
-DECLARE @queue_lock_result int;
-EXEC @queue_lock_result = sys.sp_getapplock
-    @Resource = @queue_lock_resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = -1;
-IF @queue_lock_result < 0
-    THROW 50002, N'KopiQueue could not take the queue table lock: sp_getapplock failed, for example as a deadlock victim.', 1;
 
 DECLARE @now datetime2(6) = SYSUTCDATETIME();
 
