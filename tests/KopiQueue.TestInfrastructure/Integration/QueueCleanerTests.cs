@@ -48,6 +48,28 @@ public abstract class QueueCleanerTests<TFixture>(TFixture db)
         Assert.Equal(["held"], await driver.GetExecutor().QueueDeleteExpiredAsync(oneDay, Ct));
     }
 
+    [Theory]
+    [InlineData("a_new_queue")] // sorts just before the stale queue
+    [InlineData("cleaner_work")] // sorts after it, as in The_leader_deletes_stale_queues_as_soon_as_it_wins
+    public async Task A_client_creating_its_queue_does_not_hide_a_stale_queue_from_the_cleaner(string created)
+    {
+        // A client creates its queues as it starts, often while the new leader's queue cleaner runs its first batch. The
+        // cleaner skips rows another transaction holds and tries again a minute later, so a refresh must hold no row but
+        // its own (#226).
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        var driver = schema.Driver;
+        await schema.InsertQueueAsync("abandoned", TimeSpan.FromDays(2), paused: false, Ct);
+        await schema.InsertQueueAsync("recent", TimeSpan.FromHours(1), paused: false, Ct);
+        var oneDay = new QueueDeleteExpiredParams { Retention = TimeSpan.FromDays(1), Max = 10 };
+
+        await using (var caller = await schema.BeginTransactionAsync(Ct))
+        {
+            await driver.GetExecutor(caller.Transaction).QueueCreateOrSetUpdatedAtManyAsync([created], Ct);
+
+            Assert.Equal(["abandoned"], await driver.GetExecutor().QueueDeleteExpiredAsync(oneDay, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        }
+    }
+
     [Fact]
     public async Task Deleting_a_queue_leaves_its_jobs_alone()
     {
