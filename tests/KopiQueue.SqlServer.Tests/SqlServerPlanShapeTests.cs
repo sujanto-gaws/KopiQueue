@@ -53,7 +53,7 @@ public sealed class SqlServerPlanShapeTests(SqlServerFixture db) : IClassFixture
     ];
 
     /// <summary>Part of delete-many's delete, which locks the jobs it deletes. Its first step finds them and may scan.</summary>
-    private const string DeleteManyDelete = "JOIN @matched AS m";
+    private const string DeleteManyDelete = "FROM OPENJSON(@matched)";
 
     /// <summary>Starts one job by ID, for the worker test harness. Only the small-table test runs it.</summary>
     private const string StartStatement = ".kopi_job SET state = 'running', attempt = attempt + 1";
