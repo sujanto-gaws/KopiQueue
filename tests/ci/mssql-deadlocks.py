@@ -1,4 +1,4 @@
-"""Summarises the deadlock graphs mssql-deadlocks.sh read from SQL Server's system_health session (#229).
+"""Summarises the deadlock graphs mssql-deadlocks.sh read from the kopi_deadlocks event session (#229).
 
 For each deadlock: when, the victim, each process's statement, isolation level and the lock it waited for, and each
 locked resource with its owners and waiters. Deadlocks only between msdb's own sessions (its policy reader deadlocks
@@ -47,8 +47,8 @@ def summarise(when, graph):
 
 def main(path):
     text = open(path, encoding="utf-8", errors="replace").read()
-    events = re.search(r"^@@EVENTS (\d+)\s*$", text, flags=re.MULTILINE)
-    parts = re.split(r"^@@DEADLOCK (\S+)\s*$", text[events.end():] if events else text, flags=re.MULTILINE)
+    session = re.search(r"^@@SESSION (.*?)\s*$", text, flags=re.MULTILINE)
+    parts = re.split(r"^@@DEADLOCK (\S+)\s*$", text[session.end():] if session else text, flags=re.MULTILINE)
     graphs = list(zip(parts[1::2], parts[2::2]))
     shown, msdb_only, unreadable = [], 0, 0
     for when, body in graphs:
@@ -64,8 +64,8 @@ def main(path):
             shown.append(lines)
 
     print(f"### SQL Server deadlocks: {len(shown)} in the tests' databases"
-          f" ({msdb_only} in msdb only, {unreadable} unreadable),"
-          f" of {events.group(1) if events else 'an unknown number of'} system_health events read")
+          f" ({msdb_only} in msdb only, {unreadable} unreadable); the deadlock session"
+          f" {session.group(1) if session else 'could not be read'}")
     if shown:
         print("```")
         for lines in shown:

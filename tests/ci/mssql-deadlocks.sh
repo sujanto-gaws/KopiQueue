@@ -1,13 +1,18 @@
 #!/bin/sh
-# Reports the deadlocks SQL Server recorded during a CI job (#229). The system_health session, on by default, records
-# every deadlock's graph (xml_deadlock_report) in its file target. This reads them inside the service container, with
-# the sqlcmd the image ships, writes them all to a file and prints a summary of each.
+# Records the deadlocks SQL Server has during a CI job and reports them (#229), with the sqlcmd the service container's
+# image ships.
 #
-# Usage: mssql-deadlocks.sh <container id> <output file>
+#   mssql-deadlocks.sh start <container id>
+#     Before the tests: starts the kopi_deadlocks event session (mssql-deadlocks-start.sql), waiting up to a minute for
+#     the server to accept connections.
+#   mssql-deadlocks.sh report <container id> <output file>
+#     After the tests: stops the session, writes every graph it recorded to the file, and prints a summary of each.
+#
+# A diagnostic must not fail the job: when something goes wrong, this says so and exits 0.
 set -eu
 
-container="$1"
-out="$2"
+mode="$1"
+container="$2"
 here="$(dirname "$0")"
 
 sqlcmd=""
@@ -18,7 +23,7 @@ for candidate in /opt/mssql-tools18/bin/sqlcmd /opt/mssql-tools/bin/sqlcmd; do
   fi
 done
 if [ -z "$sqlcmd" ]; then
-  echo "No sqlcmd in the SQL Server container; deadlocks not read."
+  echo "No sqlcmd in the SQL Server container; deadlocks not recorded."
   exit 0
 fi
 
@@ -26,15 +31,36 @@ fi
 trust=""
 case "$sqlcmd" in *tools18*) trust="-C" ;; esac
 
-mkdir -p "$(dirname "$out")"
-docker cp "$here/mssql-deadlocks.sql" "$container:/tmp/mssql-deadlocks.sql"
-# -y 0: no limit on the width of nvarchar(max) up to 1 MB, which one graph never reaches. It rules out -h -1, so the
-# output starts with a column header, which the summary skips: it reads only what follows each marker.
-# A diagnostic must not fail the job, so a failed read is reported and the script ends there.
-if ! docker exec "$container" sh -c "\"$sqlcmd\" $trust -S localhost -U sa -P \"\$MSSQL_SA_PASSWORD\" -b -y 0 -i /tmp/mssql-deadlocks.sql" > "$out"; then
-  echo "Could not read the deadlocks:"
-  cat "$out"
-  exit 0
-fi
+# Runs a script from this folder in the container. -y 0: no limit on the width of nvarchar(max) up to 1 MB, which one
+# graph never reaches. It rules out -h -1, so the output starts with a column header, which the summary skips.
+run() {
+  docker cp "$here/$1" "$container:/tmp/$1"
+  docker exec "$container" sh -c "\"$sqlcmd\" $trust -S localhost -U sa -P \"\$MSSQL_SA_PASSWORD\" -b -y 0 -i /tmp/$1"
+}
 
-python3 -I "$here/mssql-deadlocks.py" "$out" || echo "Could not summarise the deadlocks; they are in $out."
+case "$mode" in
+  start)
+    for _ in $(seq 1 30); do
+      if run mssql-deadlocks-start.sql > /dev/null 2>&1; then
+        echo "Recording SQL Server deadlocks."
+        exit 0
+      fi
+      sleep 2
+    done
+    echo "Could not start recording deadlocks:"
+    run mssql-deadlocks-start.sql || true
+    ;;
+  report)
+    out="$3"
+    mkdir -p "$(dirname "$out")"
+    if ! run mssql-deadlocks.sql > "$out"; then
+      echo "Could not read the deadlocks:"
+      cat "$out"
+      exit 0
+    fi
+    python3 -I "$here/mssql-deadlocks.py" "$out" || echo "Could not summarise the deadlocks; they are in $out."
+    ;;
+  *)
+    echo "Unknown mode: $mode"
+    ;;
+esac

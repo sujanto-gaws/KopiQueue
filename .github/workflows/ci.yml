@@ -138,13 +138,15 @@ jobs:
           global-json-file: global.json
           dotnet-version: 10.0.x
       - run: dotnet build tests/KopiQueue.SqlServer.Tests -c $CONFIGURATION
+      - name: record SQL Server deadlocks (#229)
+        run: sh tests/ci/mssql-deadlocks.sh start ${{ job.services.mssql.id }}
       - run: >-
           dotnet test --project tests/KopiQueue.SqlServer.Tests -c $CONFIGURATION --no-build
           --results-directory "$GITHUB_WORKSPACE/TestResults"
           --report-trx --coverage --coverage-output-format cobertura
       - name: report SQL Server deadlocks (#229)
         if: always()
-        run: sh tests/ci/mssql-deadlocks.sh ${{ job.services.mssql.id }} "$GITHUB_WORKSPACE/TestResults/deadlocks.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: sh tests/ci/mssql-deadlocks.sh report ${{ job.services.mssql.id }} "$GITHUB_WORKSPACE/TestResults/deadlocks.txt" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
