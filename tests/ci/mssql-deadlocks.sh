@@ -28,9 +28,10 @@ case "$sqlcmd" in *tools18*) trust="-C" ;; esac
 
 mkdir -p "$(dirname "$out")"
 docker cp "$here/mssql-deadlocks.sql" "$container:/tmp/mssql-deadlocks.sql"
-# -y 0: no limit on the width of nvarchar(max) up to 1 MB, which one graph never reaches; -h -1: no column header.
+# -y 0: no limit on the width of nvarchar(max) up to 1 MB, which one graph never reaches. It rules out -h -1, so the
+# output starts with a column header, which the summary skips: it reads only what follows each marker.
 # A diagnostic must not fail the job, so a failed read is reported and the script ends there.
-if ! docker exec "$container" sh -c "\"$sqlcmd\" $trust -S localhost -U sa -P \"\$MSSQL_SA_PASSWORD\" -b -h -1 -y 0 -i /tmp/mssql-deadlocks.sql" > "$out"; then
+if ! docker exec "$container" sh -c "\"$sqlcmd\" $trust -S localhost -U sa -P \"\$MSSQL_SA_PASSWORD\" -b -y 0 -i /tmp/mssql-deadlocks.sql" > "$out"; then
   echo "Could not read the deadlocks:"
   cat "$out"
   exit 0
