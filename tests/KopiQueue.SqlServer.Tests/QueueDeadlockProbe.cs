@@ -13,8 +13,8 @@ namespace KopiQueue.SqlServer.Tests;
 /// </summary>
 public sealed class QueueDeadlockProbe(SqlServerFixture db) : IClassFixture<SqlServerFixture>
 {
-    private const int Rounds = 60;
-    private const int Clients = 8;
+    private const int Rounds = 200;
+    private const int Clients = 12;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -52,22 +52,27 @@ public sealed class QueueDeadlockProbe(SqlServerFixture db) : IClassFixture<SqlS
             // The snapshot-session test's case: clients creating the same new queues at once on pooled sessions left in
             // SNAPSHOT, then refreshing them.
             await LeaveSnapshotAsync(driver.Connections.ConnectionString, Clients);
-            string[] names = [.. Enumerable.Range(0, 10).Select(i => $"r{round:D2}_q{i}")];
+            string[] names = [.. Enumerable.Range(0, 10).Select(i => $"r{round:D3}_q{i}")];
             await Together(Clients, "create the same queues", () => executor.QueueCreateOrSetUpdatedAtManyAsync(names, Ct));
             await Together(Clients, "refresh the same queues", () => executor.QueueCreateOrSetUpdatedAtManyAsync(names, Ct));
+
+            // Clients creating different new queues whose names interleave, so they fall in the same gaps of the index.
+            await Task.WhenAll(Enumerable.Range(0, Clients).Select(c => Task.Run(() => TryAsync(
+                "create interleaved queues",
+                () => executor.QueueCreateOrSetUpdatedAtManyAsync([.. Enumerable.Range(0, 5).Select(i => $"r{round:D3}_i{i}_{c:D2}")], Ct)), Ct)));
 
             // #226's case: the queue cleaner deleting a stale queue while a client creates its own queue, which sorts
             // between the stale queue and a recent one.
             await db.ExecuteAsync(
                 $"""
                 INSERT INTO [{schema}].kopi_queue (name, created_at, updated_at)
-                VALUES (N'c{round:D2}_abandoned', DATEADD(day, -2, SYSUTCDATETIME()), DATEADD(day, -2, SYSUTCDATETIME())),
-                       (N'c{round:D2}_recent', SYSUTCDATETIME(), SYSUTCDATETIME())
+                VALUES (N'c{round:D3}_abandoned', DATEADD(day, -2, SYSUTCDATETIME()), DATEADD(day, -2, SYSUTCDATETIME())),
+                       (N'c{round:D3}_recent', SYSUTCDATETIME(), SYSUTCDATETIME())
                 """);
             await Task.WhenAll(
                 Together(2, "delete expired queues", () => executor.QueueDeleteExpiredAsync(
                     new QueueDeleteExpiredParams { Retention = TimeSpan.FromDays(1), Max = 1_000 }, Ct)),
-                Together(2, "create a queue beside the cleaner", () => executor.QueueCreateOrSetUpdatedAtManyAsync([$"c{round:D2}_cleaner_work"], Ct)));
+                Together(2, "create a queue beside the cleaner", () => executor.QueueCreateOrSetUpdatedAtManyAsync([$"c{round:D3}_cleaner_work"], Ct)));
         }
 
         Assert.True(
