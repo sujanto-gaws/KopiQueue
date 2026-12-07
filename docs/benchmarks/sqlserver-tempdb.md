@@ -6,7 +6,7 @@
 
 Seven of the driver's SQL Server statements declared table variables. The driver sends parameterised batches, not stored procedures, and SQL Server caches temporary objects only for stored procedures, triggers and functions. So each run created a table in tempdb and dropped it again. This applied even when the `DECLARE` sat in an `IF` branch that didn't run: on SQL Server 2019 and 2025, 100 runs of such a batch created 100 temporary tables. Concurrent creations contend on tempdb's system pages. While investigating #195, a watchdog saw the scheduler waiting on `PAGELATCH_EX` on tempdb page 2:1:116.
 
-Every statement that runs routinely now does without one:
+None does now:
 
 | Statement | Table variables | Now |
 |---|---|---|
@@ -16,8 +16,9 @@ Every statement that runs routinely now does without one:
 | Queue refresh (`queue_create_or_set_updated_at_many.sql`) | `@names_table` | Reads `@names` with `OPENJSON` in each statement. The executor sends the names in ordinal order, so clients still lock shared queues in the same order |
 | Unique-key locks (`job_unique_lock.sql`) | `@unique_keys` | The sorted keys are kept in one string (`STRING_AGG`) |
 | Unique insert (`job_insert_unique.sql`) | `@holders` | One read of the unique index splits the batch into the jobs to insert and the holders' ids, both kept as JSON arrays |
+| Delete-many, an admin call (`job_delete_many.sql`) | `@matched` | The found ids are kept in an `nvarchar(max)` variable (`FOR JSON`) and joined back with `OPENJSON` (#232) |
 
-Delete-many (`job_delete_many.sql`, `@matched`), an admin call, still uses one. A unit test checks that no other statement declares a table variable or uses a temporary table.
+A unit test checks that no statement declares a table variable or uses a temporary table. Delete-many changed last, and the load below doesn't run it; it was measured on its own (see Other checks).
 
 ## Setup
 
@@ -69,6 +70,14 @@ Under this load, most latch waits were never in tempdb. Before the change, the b
 ## Other checks
 
 - **Unique insert with every key held.** Re-inserting 1,000 unique jobs whose keys were all held, on 2019, median of 10 calls: 75–91 ms before, 60–66 ms after. Inserting 1,000 new unique jobs: 119–141 ms before, 117–129 ms after. A first version that skipped held keys with `NOT IN (SELECT … FROM OPENJSON(@holders))` took 815 ms with every key held: the plan parsed the holders' JSON again for each job. It was replaced before the measurements above.
+- **Delete-many** (#232). The statement before and after, alternating, in CI's SQL Server 2019 (15.0.4510.2), 2022 (16.0.4315.2) and 2025 (17.0.5065.9) jobs. Each run deleted the jobs of one kind from a table of about 7,000 and was rolled back. 35 runs of each per size, in each of the job's two test runs (.NET 10 and 11), measured on a server busy with the rest of the suite:
+
+  | | tempdb user-object pages per run | Median, 10 jobs | Median, 1,000 jobs |
+  |---|---|---|---|
+  | Before | 8, every run: the table variable | 22–72 ms | 81–176 ms |
+  | After | **0** | 22–85 ms | 76–175 ms |
+
+  The times are the same within the noise of a shared server; the p95s overlap too. Both versions also allocate tempdb *internal* pages at 1,000 jobs (24–32 per run before, 24 after): work space for the statement, not a table created and dropped.
 - **Plans.** `SqlServerPlanShapeTests` passes on 2019 and 2025: every new statement seeks the job table at 10 and 1,000 rows, on a large table and on a small one, and no lock escalates.
 
 ## Not done

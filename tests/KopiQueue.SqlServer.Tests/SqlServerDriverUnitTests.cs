@@ -45,10 +45,9 @@ public sealed partial class SqlServerDriverUnitTests
     {
         // Design §8.1 rule 6 (#219): the driver's batches aren't stored procedures, so SQL Server doesn't cache their
         // temporary objects. Each run would create and drop one in tempdb, and concurrent runs contend on its system pages.
-        // Delete-many, an admin call, is the exception.
         var assembly = typeof(SqlServerDriver).Assembly;
         var statements = assembly.GetManifestResourceNames()
-            .Where(n => n.StartsWith("kopi-sql/", StringComparison.Ordinal) && n != "kopi-sql/job_delete_many.sql")
+            .Where(n => n.StartsWith("kopi-sql/", StringComparison.Ordinal))
             .ToList();
 
         Assert.NotEmpty(statements);
