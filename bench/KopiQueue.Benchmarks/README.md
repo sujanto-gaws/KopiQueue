@@ -12,7 +12,7 @@ dotnet run --project bench/KopiQueue.Benchmarks -c Release -- postgres > report.
 ```
 
 It creates a schema named `kopi_bench_<UTC time>` in that database, migrates it, measures, and drops it. It creates no
-database, so it can share the test database. A full run takes about eight minutes.
+database, so it can share the test database. A full run takes about six minutes on a GitHub runner.
 
 Options: `--only insert,e2e,latency,idle`, `--quick` and `--keep`, as for SQL Server (`--keep` keeps the schema).
 
