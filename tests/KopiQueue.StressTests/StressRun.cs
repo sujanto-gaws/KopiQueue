@@ -246,7 +246,7 @@ internal sealed class StressRun(StressSettings settings)
 
             var progress = AddProgress();
             await Console.Error.WriteLineAsync(FormattableString.Invariant(
-                $"{progress.Elapsed:hh\\:mm\\:ss} {_checks.JobsChecked:N0} jobs checked, {progress.Violated} invariants violated so far; {progress.NodesKilled:N0} nodes killed, {progress.Restarts:N0} restarts"));
+                $"{progress.Elapsed:hh\\:mm\\:ss} {_checks.JobsChecked:N0} jobs checked; invariants violated so far: {progress.Violated}; {progress.NodesKilled:N0} nodes killed, {progress.Restarts:N0} restarts"));
             if (settings.ReportPath is { } path)
             {
                 var report = new StringBuilder();
@@ -260,7 +260,7 @@ internal sealed class StressRun(StressSettings settings)
     {
         var steady = EveryNode().Where(n => n.Slot < settings.Steady).Select(n => n.Memory).Where(m => m.Count > 0).Select(m => (MemorySample?)m[^1]).LastOrDefault();
         var progress = new Progress(
-            _watch.Elapsed, _checks.JobsChecked, _checks.Results().Count(c => !c.Passed), Interlocked.Read(ref Tracking.NodesKilled),
+            _watch.Elapsed, _checks.JobsChecked, _checks.Results().Where(c => !c.Passed).Select(c => c.Number.ToString(CultureInfo.InvariantCulture)).DefaultIfEmpty("none").Aggregate((a, b) => $"{a}, {b}"), Interlocked.Read(ref Tracking.NodesKilled),
             Interlocked.Read(ref Tracking.SessionsKilled), Tracking.Outages.Count, Volatile.Read(ref _backlog), steady);
         _progress.Add(progress);
         return progress;
@@ -901,6 +901,6 @@ internal sealed class NoteList
 }
 
 /// <summary>The run at one of its checks: totals so far, and the latest memory of a steady node.</summary>
-/// <param name="Violated">How many invariants were violated so far.</param>
+/// <param name="Violated">The invariants violated so far, such as <c>1, 7</c>, or <c>none</c>.</param>
 internal sealed record Progress(
-    TimeSpan Elapsed, long JobsChecked, int Violated, long NodesKilled, long SessionsKilled, int Restarts, long Backlog, MemorySample? Steady);
+    TimeSpan Elapsed, long JobsChecked, string Violated, long NodesKilled, long SessionsKilled, int Restarts, long Backlog, MemorySample? Steady);

@@ -70,7 +70,7 @@ jobs:
           [ "$code" -eq 1 ]
           grep -m1 '^| 1 | .*| \*\*Violated\*\* |' check-the-checks.md
           grep -m1 '^| 7 | .*| \*\*Violated\*\* |' check-the-checks.md
-          grep -m1 ' [1-9] invariants violated so far' check-the-checks.log
+          grep -m1 'invariants violated so far: 1[,;]' check-the-checks.log
       - name: Report
         if: always()
         run: if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
@@ -115,7 +115,7 @@ jobs:
           [ "$code" -eq 1 ]
           grep -m1 '^| 1 | .*| \*\*Violated\*\* |' check-the-checks.md
           grep -m1 '^| 7 | .*| \*\*Violated\*\* |' check-the-checks.md
-          grep -m1 ' [1-9] invariants violated so far' check-the-checks.log
+          grep -m1 'invariants violated so far: 1[,;]' check-the-checks.log
       - name: Report
         if: always()
         run: if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
