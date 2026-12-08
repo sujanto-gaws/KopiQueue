@@ -26,6 +26,9 @@ internal sealed partial class SqlCommandCounter : IObserver<DiagnosticListener>,
     /// <summary>Called with the statement's label as each command is sent, for timing it.</summary>
     public Action<string>? CommandStarted { get; init; }
 
+    /// <summary>Called with each command as it is sent, to look at its text and parameters.</summary>
+    public Action<SqlCommand>? CommandSent { get; init; }
+
     public SqlCommandCounter() => _allListeners = DiagnosticListener.AllListeners.Subscribe(this);
 
     public void Start() => Volatile.Write(ref _statements, new ConcurrentDictionary<string, int>());
@@ -60,9 +63,10 @@ internal sealed partial class SqlCommandCounter : IObserver<DiagnosticListener>,
     {
         if (value.Key == CommandBefore)
         {
-            if (CommandStarted is { } started && Command(value.Value) is { } sent)
+            if ((CommandStarted is not null || CommandSent is not null) && Command(value.Value) is { } sent)
             {
-                started(Label(sent.CommandText));
+                CommandStarted?.Invoke(Label(sent.CommandText));
+                CommandSent?.Invoke(sent);
             }
         }
         else if (Volatile.Read(ref _statements) is { } statements && Command(value.Value) is { } command)

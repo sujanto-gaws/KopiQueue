@@ -70,6 +70,11 @@ internal sealed class SqlServerBenchmarks(BenchDatabase db, BenchSettings settin
         {
             await new SqlServerTempdbLoad(db, settings).RunAsync();
         }
+
+        if (settings.Runs("insertcost"))
+        {
+            await new SqlServerInsertCost(db, settings).RunAsync(); // last: it changes the job table, then puts it back
+        }
     }
 
     /// <summary>An empty poll, then fetching and completing batches of 25 from a busy queue.</summary>
