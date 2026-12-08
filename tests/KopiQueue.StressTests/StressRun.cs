@@ -8,8 +8,9 @@ using System.Text;
 namespace KopiQueue.StressTests;
 
 /// <summary>
-/// One run: nodes working the queues, inserters adding jobs, faults injected at random, then a drain and the checks
-/// (<see cref="Invariants"/>). Returns 0 if every invariant held, 1 otherwise.
+/// One run: nodes working the queues, inserters adding jobs, faults injected at random, the checks every
+/// <see cref="StressSettings.CheckEvery"/>, then a drain and the last checks (<see cref="Invariants"/>). Returns 0 if every
+/// invariant held, 1 otherwise.
 /// </summary>
 internal sealed class StressRun(StressSettings settings)
 {
@@ -20,13 +21,15 @@ internal sealed class StressRun(StressSettings settings)
 
     private readonly Random _faults = new(settings.Seed);
     private readonly List<NodeProcess> _everyNode = [];
+    private readonly List<Progress> _progress = [];
+    private readonly Stopwatch _watch = new();
+    private Invariants _checks = null!;
     private readonly ConcurrentBag<Task> _restarts = [];
     private readonly Lock _slotsLock = new();
     private NodeProcess?[] _slots = [];
     private int[] _incarnations = [];
     private StressDatabase _db = null!;
     private long _backlog;
-    private long _sequence;
 
     /// <summary>Completed while the server is up; a restart replaces it with one completed when the server answers again.</summary>
     private TaskCompletionSource _serverUp = Up();
@@ -37,6 +40,14 @@ internal sealed class StressRun(StressSettings settings)
     /// <summary>What the inserters did and the faults injected; the checks read it too.</summary>
     public Tracking Tracking { get; } = new();
 
+    private IReadOnlyList<NodeProcess> EveryNode()
+    {
+        lock (_slotsLock)
+        {
+            return [.. _everyNode];
+        }
+    }
+
     public async Task<int> RunAsync()
     {
         var report = new StringBuilder();
@@ -45,10 +56,11 @@ internal sealed class StressRun(StressSettings settings)
             var version = await _db.ServerVersionAsync();
             _slots = new NodeProcess?[settings.Nodes];
             _incarnations = new int[settings.Nodes];
+            _checks = new Invariants(_db.Admin, Tracking, EveryNode);
             try
             {
                 await Task.WhenAll(Enumerable.Range(0, settings.Nodes).Select(StartSlotAsync));
-                var watch = Stopwatch.StartNew();
+                _watch.Start();
                 using (var stop = new CancellationTokenSource(settings.Duration))
                 {
                     await Task.WhenAll([
@@ -56,13 +68,17 @@ internal sealed class StressRun(StressSettings settings)
                         FaultLoopAsync(stop.Token),
                         MonitorLoopAsync(stop.Token),
                         RestartLoopAsync(stop.Token),
+                        CheckLoopAsync(version, stop.Token),
                     ]);
                 }
 
                 var drained = await DrainAsync();
                 var stopped = await StopNodesAsync();
-                var checks = await new Invariants(_db.Admin, Tracking, _everyNode).CheckAsync();
-                Report.Write(report, settings, version, _db, Tracking, _everyNode, checks, watch.Elapsed, drained, stopped);
+                await _checks.CheckpointAsync(final: true);
+                Volatile.Write(ref _backlog, await Sql.CountAsync(_db.Admin, _db.Admin.UnfinishedSql));
+                AddProgress();
+                var checks = _checks.Results();
+                Report.Write(report, new ReportInput(settings, version, _db, Tracking, EveryNode(), checks, _progress, _watch.Elapsed, Final: true, drained, stopped));
                 Emit(report);
                 return checks.All(c => c.Passed) && drained is not null && stopped ? 0 : 1;
             }
@@ -98,7 +114,7 @@ internal sealed class StressRun(StressSettings settings)
                 clientId = FormattableString.Invariant($"node{slot}-{++_incarnations[slot]}");
             }
 
-            var node = NodeProcess.Start(settings.Driver, _db.KillableConnectionString(clientId), _db.Schema, clientId, settings.CheckTheChecks);
+            var node = NodeProcess.Start(slot, settings.Driver, _db.KillableConnectionString(clientId), _db.Schema, clientId, settings.Retention, settings.CheckTheChecks);
             lock (_slotsLock)
             {
                 _everyNode.Add(node);
@@ -197,6 +213,59 @@ internal sealed class StressRun(StressSettings settings)
         }
     }
 
+    // ---- Checks ----
+
+    /// <summary>
+    /// Checks the jobs finished so far every <see cref="StressSettings.CheckEvery"/>, lets go of the node processes that
+    /// have exited, notes the run's progress and writes the report so far. A check that fails is tried again 30 s later.
+    /// </summary>
+    private async Task CheckLoopAsync(string version, CancellationToken stop)
+    {
+        var wait = settings.CheckEvery;
+        while (await DelayAsync(wait, stop))
+        {
+            await ServerUpAsync();
+            try
+            {
+                await _checks.CheckpointAsync(final: false, CancellationToken.None); // a check begun is finished
+                wait = settings.CheckEvery;
+            }
+#pragma warning disable CA1031 // A check that fails, as during a restart, is counted, and tried again.
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                Tracking.CheckErrors.Add($"{e.GetType().Name}: {e.Message}");
+                wait = TimeSpan.FromSeconds(30);
+                continue;
+            }
+
+            foreach (var node in EveryNode().Where(n => n.HasExited))
+            {
+                node.Release();
+            }
+
+            var progress = AddProgress();
+            await Console.Error.WriteLineAsync(FormattableString.Invariant(
+                $"{progress.Elapsed:hh\\:mm\\:ss} {_checks.JobsChecked:N0} jobs checked; invariants violated so far: {progress.Violated}; {progress.NodesKilled:N0} nodes killed, {progress.Restarts:N0} restarts"));
+            if (settings.ReportPath is { } path)
+            {
+                var report = new StringBuilder();
+                Report.Write(report, new ReportInput(settings, version, _db, Tracking, EveryNode(), _checks.Results(), _progress, _watch.Elapsed, Final: false, null, false));
+                await File.WriteAllTextAsync(path, report.ToString(), CancellationToken.None);
+            }
+        }
+    }
+
+    private Progress AddProgress()
+    {
+        var steady = EveryNode().Where(n => n.Slot < settings.Steady).Select(n => n.Memory).Where(m => m.Count > 0).Select(m => (MemorySample?)m[^1]).LastOrDefault();
+        var progress = new Progress(
+            _watch.Elapsed, _checks.JobsChecked, _checks.Results().Where(c => !c.Passed).Select(c => c.Number.ToString(CultureInfo.InvariantCulture)).DefaultIfEmpty("none").Aggregate((a, b) => $"{a}, {b}"), Interlocked.Read(ref Tracking.NodesKilled),
+            Interlocked.Read(ref Tracking.SessionsKilled), Tracking.Outages.Count, Volatile.Read(ref _backlog), steady);
+        _progress.Add(progress);
+        return progress;
+    }
+
     // ---- Faults ----
 
     private async Task FaultLoopAsync(CancellationToken stop)
@@ -261,12 +330,13 @@ internal sealed class StressRun(StressSettings settings)
         lock (_slotsLock)
         {
             var live = Enumerable.Range(0, _slots.Length).Where(s => _slots[s] is { HasExited: false }).ToList();
-            if (live.Count < 2)
+            var killable = live.Where(s => s >= settings.Steady).ToList(); // steady nodes are never killed
+            if (live.Count < 2 || killable.Count == 0)
             {
                 return; // keep a survivor
             }
 
-            slot = live.FirstOrDefault(s => _slots[s]!.ClientId == leader, live[_faults.Next(live.Count)]);
+            slot = killable.FirstOrDefault(s => _slots[s]!.ClientId == leader, killable[_faults.Next(killable.Count)]);
             node = _slots[slot]!;
             _slots[slot] = null;
         }
@@ -318,9 +388,32 @@ internal sealed class StressRun(StressSettings settings)
     /// <summary>The server is down, or came back less than 15 s ago: the other faults wait, so the outage is seen alone.</summary>
     private bool Quiet => !ServerUpAsync().IsCompleted || RunLog.Now() < Interlocked.Read(ref _quietUntil);
 
+    /// <summary>The restarts, used in turn: <c>--docker</c>'s stop and kill, or the <c>--restart</c> commands.</summary>
+    private IReadOnlyList<(string Command, Func<Task<(int Code, string Output)>> Run)> Restarts() => settings.Docker is { } container
+        ?
+        [
+            ($"docker stop {container}, 3 s, docker start {container}", () => DockerRestartAsync("stop", container)),
+            ($"docker kill {container}, 3 s, docker start {container}", () => DockerRestartAsync("kill", container)),
+        ]
+        : [.. settings.Restarts.Select(c => (c, (Func<Task<(int, string)>>)(() => RunCommandAsync(c, TimeSpan.FromMinutes(3)))))];
+
+    private static async Task<(int Code, string Output)> DockerRestartAsync(string verb, string container)
+    {
+        var (code, output) = await RunAsync("docker", [verb, container], TimeSpan.FromMinutes(2));
+        if (code != 0)
+        {
+            return (code, $"docker {verb}: {output}");
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(3)); // down long enough for the nodes' health checks to see it
+        (code, output) = await RunAsync("docker", ["start", container], TimeSpan.FromMinutes(2));
+        return (code, code == 0 ? output : $"docker start: {output}");
+    }
+
     private async Task RestartLoopAsync(CancellationToken stop)
     {
-        if (settings.Restarts.Count == 0)
+        var restarts = Restarts();
+        if (restarts.Count == 0)
         {
             return;
         }
@@ -334,12 +427,13 @@ internal sealed class StressRun(StressSettings settings)
             }
 
             // Not cancelled by the end of the run: a restart begun is seen through.
-            await RestartServerAsync(i + 1, settings.Restarts[i % settings.Restarts.Count]);
+            var (command, run) = restarts[i % restarts.Count];
+            await RestartServerAsync(i + 1, command, run);
         }
     }
 
-    /// <summary>Runs a restart command, then waits until the run's database answers again: an outage, as the runner sees it.</summary>
-    private async Task RestartServerAsync(int number, string command)
+    /// <summary>Runs a restart, then waits until the run's database answers again: an outage, as the runner sees it.</summary>
+    private async Task RestartServerAsync(int number, string command, Func<Task<(int Code, string Output)>> restart)
     {
         var up = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Volatile.Write(ref _serverUp, up);
@@ -347,7 +441,7 @@ internal sealed class StressRun(StressSettings settings)
         Tracking.Outages.Enqueue(outage);
         try
         {
-            var (code, output) = await RunCommandAsync(command, TimeSpan.FromMinutes(3));
+            var (code, output) = await restart();
             if (code != 0)
             {
                 outage.Error = $"the command exited with code {code}: {output}";
@@ -382,11 +476,18 @@ internal sealed class StressRun(StressSettings settings)
         }
     }
 
-    private static async Task<(int Code, string Output)> RunCommandAsync(string command, TimeSpan timeout)
+    private static Task<(int Code, string Output)> RunCommandAsync(string command, TimeSpan timeout) => OperatingSystem.IsWindows()
+        ? RunAsync("cmd.exe", ["/c", command], timeout)
+        : RunAsync("/bin/sh", ["-c", command], timeout);
+
+    private static async Task<(int Code, string Output)> RunAsync(string fileName, IReadOnlyList<string> arguments, TimeSpan timeout)
     {
-        var info = OperatingSystem.IsWindows()
-            ? new ProcessStartInfo("cmd.exe") { ArgumentList = { "/c", command } }
-            : new ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", command } };
+        var info = new ProcessStartInfo(fileName);
+        foreach (var argument in arguments)
+        {
+            info.ArgumentList.Add(argument);
+        }
+
         info.RedirectStandardOutput = true;
         info.RedirectStandardError = true;
         info.UseShellExecute = false;
@@ -573,7 +674,7 @@ internal sealed class StressRun(StressSettings settings)
 
     private (WorkArgs Args, InsertOptions Options) NewJob(Random random)
     {
-        var n = Interlocked.Increment(ref _sequence);
+        var n = Tracking.NextNumber();
         var sleep = random.NextDouble() < 0.05 ? random.Next(500, 1_500) : random.Next(0, 100);
         var kind = random.NextDouble();
         var args = new WorkArgs(n, sleep, FailUntil: 0, Snooze: false, Hang: false, SelfCancel: false);
@@ -661,14 +762,10 @@ internal sealed class Tracking
     public const string Fast = "fast";
     public const string InTransaction = "transaction";
 
-    private readonly ConcurrentDictionary<long, byte> _attempted = new();
-    private readonly ConcurrentDictionary<long, byte> _committed = new();
-    private readonly ConcurrentDictionary<long, byte> _rolledBack = new();
-    private readonly ConcurrentDictionary<long, byte> _ambiguous = new();
-    private readonly ConcurrentDictionary<long, byte> _cancelRequested = new();
     private readonly ConcurrentDictionary<string, long> _insertedByPath = new(StringComparer.Ordinal);
     private readonly (long Id, long N)[] _remembered = new (long, long)[1_000];
     private long _rememberedCount;
+    private long _lastNumber;
 
     public long StartFailures;
     public long NodesKilled;
@@ -687,21 +784,32 @@ internal sealed class Tracking
 
     public NoteList SampleErrors { get; } = new();
 
+    /// <summary>The checks during the run that failed, to be tried again.</summary>
+    public NoteList CheckErrors { get; } = new();
+
     public NoteList UniqueViolations { get; } = new();
 
     public ConcurrentQueue<Outage> Outages { get; } = new();
 
     public IReadOnlyDictionary<string, long> InsertedByPath => _insertedByPath;
 
+    /// <summary>What the runner knows about each job number.</summary>
+    public NumberFlags Numbers { get; } = new();
+
+    /// <summary>The highest job number given out.</summary>
+    public long LastNumber => Interlocked.Read(ref _lastNumber);
+
+    public long NextNumber() => Interlocked.Increment(ref _lastNumber);
+
     public static void Increment(ref long counter) => Interlocked.Increment(ref counter);
 
-    public void Attempted(long n) => _attempted.TryAdd(n, 0);
+    public void Attempted(long n) => Numbers.Set(n, NumberFlag.Attempted);
 
     public void Committed(IReadOnlyList<long> numbers, string path)
     {
         foreach (var n in numbers)
         {
-            _committed.TryAdd(n, 0);
+            Numbers.Set(n, NumberFlag.Committed);
         }
 
         _insertedByPath.AddOrUpdate(path, numbers.Count, (_, c) => c + numbers.Count);
@@ -711,7 +819,7 @@ internal sealed class Tracking
     {
         foreach (var n in numbers)
         {
-            _rolledBack.TryAdd(n, 0);
+            Numbers.Set(n, NumberFlag.RolledBack);
         }
     }
 
@@ -719,29 +827,19 @@ internal sealed class Tracking
     {
         foreach (var n in numbers)
         {
-            _ambiguous.TryAdd(n, 0);
+            Numbers.Set(n, NumberFlag.Ambiguous);
         }
     }
 
-    public bool IsAmbiguous(long n) => _ambiguous.ContainsKey(n);
+    public bool IsAmbiguous(long n) => Numbers.Has(n, NumberFlag.Ambiguous);
 
-    public void CancelRequested(long n) => _cancelRequested.TryAdd(n, 0);
+    public void CancelRequested(long n) => Numbers.Set(n, NumberFlag.CancelRequested);
 
-    public bool WasCancelRequested(long n) => _cancelRequested.ContainsKey(n);
+    public long CommittedCount => Numbers.Count(NumberFlag.Committed);
 
-    public ICollection<long> CommittedNumbers => _committed.Keys;
+    public long AmbiguousCount => Numbers.Count(NumberFlag.Ambiguous);
 
-    public bool WasCommitted(long n) => _committed.ContainsKey(n);
-
-    public bool WasRolledBack(long n) => _rolledBack.ContainsKey(n);
-
-    public bool WasAttempted(long n) => _attempted.ContainsKey(n);
-
-    public long AttemptedCount => _attempted.Count;
-
-    public long AmbiguousCount => _ambiguous.Count;
-
-    public long RolledBackCount => _rolledBack.Count;
+    public long RolledBackCount => Numbers.Count(NumberFlag.RolledBack);
 
     public void Remember(long id, long n)
     {
@@ -801,3 +899,8 @@ internal sealed class NoteList
         }
     }
 }
+
+/// <summary>The run at one of its checks: totals so far, and the latest memory of a steady node.</summary>
+/// <param name="Violated">The invariants violated so far, such as <c>1, 7</c>, or <c>none</c>.</param>
+internal sealed record Progress(
+    TimeSpan Elapsed, long JobsChecked, string Violated, long NodesKilled, long SessionsKilled, int Restarts, long Backlog, MemorySample? Steady);

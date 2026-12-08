@@ -11,15 +11,22 @@ internal sealed class NodeProcess : IDisposable
     private readonly List<(long At, bool Leader)> _leadership = [];
     private readonly List<(long At, string Status)> _health = [];
     private readonly List<(long At, string Text)> _elector = [];
+    private readonly List<MemorySample> _memory = [];
     private readonly Queue<string> _errors = new();
     private int _errorCount;
     private int _lostRunEnds;
+    private volatile bool _released;
+    private int _exitCode;
 
-    private NodeProcess(string clientId, Process process)
+    private NodeProcess(int slot, string clientId, Process process)
     {
+        Slot = slot;
         ClientId = clientId;
         _process = process;
     }
+
+    /// <summary>The runner's slot it fills.</summary>
+    public int Slot { get; }
 
     public string ClientId { get; }
 
@@ -29,7 +36,7 @@ internal sealed class NodeProcess : IDisposable
     /// <summary>The runner asked it to stop.</summary>
     public bool Stopping { get; private set; }
 
-    public bool HasExited => _process.HasExited;
+    public bool HasExited => _released || _process.HasExited;
 
     /// <summary>When it exited, in Unix milliseconds, as the runner noticed it.</summary>
     public long? ExitedAt { get; private set; }
@@ -86,15 +93,27 @@ internal sealed class NodeProcess : IDisposable
         }
     }
 
+    /// <summary>The node's memory, as it printed it every minute.</summary>
+    public IReadOnlyList<MemorySample> Memory
+    {
+        get
+        {
+            lock (_memory)
+            {
+                return [.. _memory];
+            }
+        }
+    }
+
     /// <summary>When it printed <c>ready</c>, in Unix milliseconds of the runner's clock.</summary>
     public long? ReadyAt { get; private set; }
 
     /// <summary>It exited without being killed or asked to stop: a crash, which NFR-REL-04 rules out.</summary>
-    public bool Crashed => _process.HasExited && KilledAt is null && !Stopping;
+    public bool Crashed => HasExited && KilledAt is null && !Stopping;
 
-    public int ExitCode => _process.ExitCode;
+    public int ExitCode => _released ? _exitCode : _process.ExitCode;
 
-    public static NodeProcess Start(StressDriver driver, string connectionString, string schema, string clientId, bool sabotage)
+    public static NodeProcess Start(int slot, StressDriver driver, string connectionString, string schema, string clientId, TimeSpan retention, bool sabotage)
     {
         var info = new ProcessStartInfo
         {
@@ -115,12 +134,13 @@ internal sealed class NodeProcess : IDisposable
         }
 
         info.Environment["KOPI_STRESS_NODE_CS"] = connectionString;
+        info.Environment["KOPI_STRESS_RETENTION"] = retention.TotalSeconds.ToString(CultureInfo.InvariantCulture);
         if (sabotage)
         {
             info.Environment["KOPI_STRESS_SABOTAGE"] = "1";
         }
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
-        var node = new NodeProcess(clientId, process);
+        var node = new NodeProcess(slot, clientId, process);
         process.OutputDataReceived += (_, e) => node.OnOutput(e.Data);
         process.ErrorDataReceived += (_, e) => node.OnError(e.Data);
         process.Exited += (_, _) =>
@@ -178,8 +198,40 @@ internal sealed class NodeProcess : IDisposable
         }
     }
 
+    /// <summary>
+    /// Lets go of an exited process's handle and output streams, keeping what it printed, and all but its last few errors
+    /// unless it crashed: a soak starts thousands of nodes.
+    /// </summary>
+    public void Release()
+    {
+        if (_released || !_process.HasExited)
+        {
+            return;
+        }
+
+        _process.WaitForExit(); // the rest of its output
+        _exitCode = _process.ExitCode;
+        _released = true;
+        _process.Dispose();
+        if (!Crashed)
+        {
+            lock (_errors)
+            {
+                while (_errors.Count > 3)
+                {
+                    _errors.Dequeue();
+                }
+            }
+        }
+    }
+
     public void Dispose()
     {
+        if (_released)
+        {
+            return;
+        }
+
         if (!_process.HasExited)
         {
             Kill();
@@ -205,6 +257,14 @@ internal sealed class NodeProcess : IDisposable
             lock (_elector)
             {
                 _elector.Add((long.Parse(failedAt, CultureInfo.InvariantCulture), text.Length > 200 ? text[..200] : text));
+            }
+        }
+        else if (line.StartsWith("mem ", StringComparison.Ordinal) && line.Split(' ') is [_, var measuredAt, var workingSet, var heap])
+        {
+            lock (_memory)
+            {
+                _memory.Add(new MemorySample(
+                    long.Parse(measuredAt, CultureInfo.InvariantCulture), long.Parse(workingSet, CultureInfo.InvariantCulture), long.Parse(heap, CultureInfo.InvariantCulture)));
             }
         }
         else if (line.StartsWith("health ", StringComparison.Ordinal) && line.Split(' ') is [_, var status, var changedAt])
@@ -246,3 +306,6 @@ internal sealed class NodeProcess : IDisposable
         }
     }
 }
+
+/// <summary>A node's memory at a moment: its working set, and its managed heap as of the last garbage collection, in bytes.</summary>
+internal readonly record struct MemorySample(long At, long WorkingSet, long Heap);

@@ -4,20 +4,36 @@ using System.Text;
 
 namespace KopiQueue.StressTests;
 
+/// <summary>What a report shows.</summary>
+/// <param name="Final">The run has ended; otherwise this is the report so far, which a long run rewrites at each check.</param>
+internal sealed record ReportInput(
+    StressSettings Settings, string Version, StressDatabase Db, Tracking Tracking, IReadOnlyList<NodeProcess> Nodes, IReadOnlyList<Check> Checks,
+    IReadOnlyList<Progress> Progress, TimeSpan Elapsed, bool Final, TimeSpan? Drained, bool Stopped);
+
 /// <summary>The run's Markdown report.</summary>
 internal static class Report
 {
-    public static void Write(
-        StringBuilder report, StressSettings settings, string version, StressDatabase db, Tracking tracking, IReadOnlyList<NodeProcess> nodes,
-        IReadOnlyList<Check> checks, TimeSpan elapsed, TimeSpan? drained, bool stopped)
+    /// <summary>Above this many restarts, the report sums them up by command, and lists only those that failed.</summary>
+    private const int ListedRestarts = 30;
+
+    public static void Write(StringBuilder report, ReportInput input)
     {
+        var (settings, version, db, tracking, nodes, checks) = (input.Settings, input.Version, input.Db, input.Tracking, input.Nodes, input.Checks);
+        var (elapsed, drained, stopped) = (input.Elapsed, input.Drained, input.Stopped);
         var passed = checks.All(c => c.Passed) && drained is not null && stopped;
-        Line(report, $"# KopiQueue stress run: {(settings.Driver == StressDriver.Postgres ? "PostgreSQL" : "SQL Server")} — {(passed ? "passed" : "**FAILED**")}");
+        var result = !input.Final ? $"in progress, {(int)elapsed.TotalHours}:{elapsed:mm\\:ss} in{(checks.All(c => c.Passed) ? "" : ", **violations found**")}"
+            : passed ? "passed" : "**FAILED**";
+        Line(report, $"# KopiQueue stress run: {(settings.Driver == StressDriver.Postgres ? "PostgreSQL" : "SQL Server")} — {result}");
         Line(report, "");
         Line(report, $"- **Server:** {version}{(settings.Driver == StressDriver.SqlServer ? $"; READ_COMMITTED_SNAPSHOT {(settings.ReadCommittedSnapshot ? "on" : "off")}" : "")}");
-        Line(report, $"- **Run:** {settings.Duration} of load and faults, {settings.Nodes} nodes, about {settings.Rate:N0} jobs/s, a fault every {settings.FaultEvery.TotalSeconds:N1} s on average, seed {settings.Seed}, run {db.RunId}");
+        Line(report, $"- **Run:** {Hours(settings.Duration)} of load and faults, {settings.Nodes} nodes{(settings.Steady > 0 ? $" ({settings.Steady} never killed)" : "")}, about {settings.Rate:N0} jobs/s, a fault every {settings.FaultEvery.TotalSeconds:N1} s on average, seed {settings.Seed}, run {db.RunId}");
+        Line(report, $"- **Checks:** every {Hours(settings.CheckEvery)}; finished jobs kept {Hours(settings.Retention)}, then deleted by the job cleaner");
         Line(report, $"- **Machine:** {Environment.ProcessorCount} logical processors, {RuntimeInformation.OSDescription}, .NET {Environment.Version}");
-        Line(report, $"- **Took:** {elapsed:hh\\:mm\\:ss} in all; the drain {(drained is { } d ? $"{d.TotalSeconds:N0} s" : "**timed out**")}; every node stopped by itself at the end: {(stopped ? "yes" : "**no**")}");
+        if (input.Final)
+        {
+            Line(report, $"- **Took:** {Hours(elapsed)} in all; the drain {(drained is { } d ? $"{d.TotalSeconds:N0} s" : "**timed out**")}; every node stopped by itself at the end: {(stopped ? "yes" : "**no**")}");
+        }
+
         Line(report, "");
 
         Line(report, "## Invariants");
@@ -39,6 +55,7 @@ internal static class Report
             }
         }
 
+        WriteProgress(report, input.Progress, settings.Steady > 0);
         Line(report, "");
         Line(report, "## Workload");
         Line(report, "");
@@ -68,19 +85,11 @@ internal static class Report
         Line(report, $"| Node starts that failed, and were retried | {tracking.StartFailures:N0} |");
         Line(report, $"| Faults that failed to run | {tracking.FaultErrors.Count:N0} |");
         Line(report, $"| The runner's samples that failed, after retries | {tracking.SampleErrors.Count:N0} |");
+        Line(report, $"| The runner's checks that failed, and were tried again | {tracking.CheckErrors.Count:N0} |");
         Notes(report, "Faults that failed", tracking.FaultErrors);
         Notes(report, "Samples that failed", tracking.SampleErrors);
-        if (!tracking.Outages.IsEmpty)
-        {
-            Line(report, "");
-            Line(report, "| Restart | Command | Down at | Back after |");
-            Line(report, "|---|---|---|---|");
-            foreach (var outage in tracking.Outages)
-            {
-                var back = outage.UpAt is { } up ? $"{(up - outage.DownAt) / 1000.0:N1} s" : $"**failed:** {outage.Error}";
-                Line(report, $"| {outage.Number} | `{outage.Command}` | {DateTimeOffset.FromUnixTimeMilliseconds(outage.DownAt):HH:mm:ss} | {back} |");
-            }
-        }
+        Notes(report, "Checks that failed", tracking.CheckErrors);
+        WriteRestarts(report, [.. tracking.Outages]);
 
         Line(report, "");
         Line(report, $"- **Errors the nodes logged:** {nodes.Sum(n => n.ErrorCount):N0}, across {nodes.Count:N0} node processes. Runs whose end couldn't be recorded: {nodes.Sum(n => n.LostRunEnds):N0}.");
@@ -99,6 +108,75 @@ internal static class Report
             Line(report, "</details>");
         }
     }
+
+    /// <summary>
+    /// The run's progress at each check, or for a long run at the first check of each hour, and the last: the jobs
+    /// checked since the row before, and the rest as totals.
+    /// </summary>
+    private static void WriteProgress(StringBuilder report, IReadOnlyList<Progress> progress, bool steady)
+    {
+        if (progress.Count < 2)
+        {
+            return;
+        }
+
+        var rows = progress.Count <= 24
+            ? progress
+            : [.. progress.GroupBy(p => (int)p.Elapsed.TotalHours).Select(g => g.First()).Append(progress[^1]).Distinct()];
+        Line(report, "");
+        Line(report, "## Progress");
+        Line(report, "");
+        Line(report, $"| At | Jobs checked | Invariants violated | Nodes killed | Sessions killed | Restarts | Unfinished jobs |{(steady ? " A steady node's heap, working set |" : "")}");
+        Line(report, $"|---|---|---|---|---|---|---|{(steady ? "---|" : "")}");
+        var before = 0L;
+        foreach (var row in rows)
+        {
+            var memory = row.Steady is { } m ? $" {m.Heap / (1024.0 * 1024):N0} MB, {m.WorkingSet / (1024.0 * 1024):N0} MB |" : " — |";
+            Line(report, $"| {Hours(row.Elapsed)} | {row.JobsChecked - before:N0} | {row.Violated} | {row.NodesKilled:N0} | {row.SessionsKilled:N0} | {row.Restarts:N0} | {row.Backlog:N0} |{(steady ? memory : "")}");
+            before = row.JobsChecked;
+        }
+    }
+
+    /// <summary>Each restart, or for many, a summary by command and the ones that failed.</summary>
+    private static void WriteRestarts(StringBuilder report, IReadOnlyList<Outage> outages)
+    {
+        if (outages.Count == 0)
+        {
+            return;
+        }
+
+        Line(report, "");
+        if (outages.Count > ListedRestarts)
+        {
+            Line(report, "| Restarts | How many | Down for (least, median, most) | Failed |");
+            Line(report, "|---|---|---|---|");
+            foreach (var group in outages.GroupBy(o => o.Command))
+            {
+                var down = group.Where(o => o.UpAt is not null).Select(o => (o.UpAt!.Value - o.DownAt) / 1000.0).Order().ToList();
+                var range = down.Count == 0 ? "—" : $"{down[0]:N1} s, {down[down.Count / 2]:N1} s, {down[^1]:N1} s";
+                Line(report, $"| `{group.Key}` | {group.Count():N0} | {range} | {group.Count(o => o.UpAt is null):N0} |");
+            }
+
+            outages = [.. outages.Where(o => o.UpAt is null)];
+            if (outages.Count == 0)
+            {
+                return;
+            }
+
+            Line(report, "");
+        }
+
+        Line(report, "| Restart | Command | Down at | Back after |");
+        Line(report, "|---|---|---|---|");
+        foreach (var outage in outages)
+        {
+            var back = outage.UpAt is { } up ? $"{(up - outage.DownAt) / 1000.0:N1} s" : $"**failed:** {outage.Error}";
+            Line(report, $"| {outage.Number} | `{outage.Command}` | {DateTimeOffset.FromUnixTimeMilliseconds(outage.DownAt):HH:mm:ss} | {back} |");
+        }
+    }
+
+    /// <summary>A time such as <c>72:00:00</c>: hours, minutes and seconds.</summary>
+    private static string Hours(TimeSpan time) => FormattableString.Invariant($"{(int)time.TotalHours}:{time:mm\\:ss}");
 
     private static void Notes(StringBuilder report, string title, NoteList notes)
     {

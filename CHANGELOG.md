@@ -6,7 +6,7 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 
 ### Added
 
-- A stress and chaos suite for both databases (NFR-REL-05). Several client processes work a mixed workload. Their processes and database sessions are killed at random, and a run fails if a job runs on two clients at once, is lost, or ends in the wrong state; if two clients lead at once; if a unique key is held twice; or if a client crashes. CI runs it nightly on PostgreSQL and on SQL Server, with READ_COMMITTED_SNAPSHOT off and on. ([#66](https://github.com/sujanto-gaws/KopiQueue/issues/66))
+- A stress and chaos suite for both databases (NFR-REL-05). Several client processes work a mixed workload. Their processes and database sessions are killed at random, and a run fails if a job runs on two clients at once, is lost, or ends in the wrong state; if two clients lead at once; if a unique key is held twice; or if a client crashes. CI runs it nightly on PostgreSQL and on SQL Server, with READ_COMMITTED_SNAPSHOT off and on. It checks jobs as they finish, so it can run for days: `soak.sh` runs the 72-hour soak on a machine with Docker, and checks that a long-running client doesn't leak memory. ([#66](https://github.com/sujanto-gaws/KopiQueue/issues/66))
 - Performance notes in the docs, from the M7 benchmarks (NFR-PERF-01..07; [#65](https://github.com/sujanto-gaws/KopiQueue/issues/65)):
   - **PostgreSQL:** preparing statements for single inserts, what limits bulk inserts, and the most jobs one queue starts a second on each client with its fetch settings.
   - **SQL Server:** what an idle client sends, how long a polled job waits, and how fast bulk inserts go.

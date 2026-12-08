@@ -9,7 +9,8 @@ namespace KopiQueue.StressTests;
 /// <c>node postgres|sqlserver &lt;client-id&gt; &lt;schema&gt;</c>, with the connection string in <c>KOPI_STRESS_NODE_CS</c>
 /// so its password never shows on a command line. It prints <c>ready</c> once started, <c>leader+ &lt;ms&gt;</c> and
 /// <c>leader- &lt;ms&gt;</c> as it gains and loses leadership (Unix milliseconds of its clock), and
-/// <c>health &lt;status&gt; &lt;ms&gt;</c> when its health changes. It stops cleanly when its standard input reads <c>stop</c>
+/// <c>health &lt;status&gt; &lt;ms&gt;</c> when its health changes, and <c>mem &lt;ms&gt; &lt;working set&gt; &lt;managed heap&gt;</c>
+/// in bytes every <see cref="MemoryEvery"/>. It keeps finished jobs for the seconds in <c>KOPI_STRESS_RETENTION</c>. It stops cleanly when its standard input reads <c>stop</c>
 /// or closes.
 /// </summary>
 internal static class Node
@@ -39,6 +40,9 @@ internal static class Node
 
     public static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(2);
 
+    /// <summary>How often the node prints its memory.</summary>
+    public static readonly TimeSpan MemoryEvery = TimeSpan.FromMinutes(1);
+
     public static async Task<int> RunAsync(IReadOnlyList<string> args)
     {
         if (args is not [var driverName, var clientId, var schema]
@@ -49,6 +53,8 @@ internal static class Node
         }
 
         var driver = driverName == "postgres" ? StressDriver.Postgres : StressDriver.SqlServer;
+        var retention = TimeSpan.FromSeconds(double.Parse(
+            Environment.GetEnvironmentVariable("KOPI_STRESS_RETENTION") ?? "7200", System.Globalization.CultureInfo.InvariantCulture));
         await using var dialect = Dialect.For(driver, connectionString, schema);
         var log = new RunLog(dialect, clientId);
         var client = new KopiClient(dialect.CreateDriver(), new KopiClientOptions
@@ -63,6 +69,11 @@ internal static class Node
             FetchPollInterval = TimeSpan.FromMilliseconds(250),
             SchedulerInterval = TimeSpan.FromSeconds(1),
             RetryPolicy = new FastRetryPolicy(),
+
+            // Short, so a long run's table stays small, and its job cleaner works; the runner checks each job first.
+            CompletedJobRetention = retention,
+            CancelledJobRetention = retention,
+            DiscardedJobRetention = retention,
             LoggerFactory = new NodeLog(),
         });
 
@@ -79,6 +90,7 @@ internal static class Node
         Console.WriteLine("ready");
         using var stopHealth = new CancellationTokenSource();
         var watching = WatchHealthAsync(health, stopHealth.Token);
+        var measuring = WatchMemoryAsync(stopHealth.Token);
 
         while (await Console.In.ReadLineAsync() is { } line && line != "stop")
         {
@@ -86,9 +98,27 @@ internal static class Node
 
         await stopHealth.CancelAsync();
         await watching;
+        await measuring;
         await client.StopAsync();
         await log.FlushAsync(TimeSpan.FromMinutes(1));
         return 0;
+    }
+
+    /// <summary>Prints the process's working set and its managed heap, as of the last garbage collection.</summary>
+    private static async Task WatchMemoryAsync(CancellationToken stop)
+    {
+        using var timer = new PeriodicTimer(MemoryEvery);
+        try
+        {
+            do
+            {
+                Console.WriteLine(FormattableString.Invariant($"mem {RunLog.Now()} {Environment.WorkingSet} {GC.GetGCMemoryInfo().HeapSizeBytes}"));
+            }
+            while (await timer.WaitForNextTickAsync(stop));
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     /// <summary>Runs the health checks every <see cref="HealthEvery"/>, and prints the overall status when it changes.</summary>

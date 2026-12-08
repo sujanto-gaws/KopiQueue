@@ -79,10 +79,43 @@ internal abstract class Dialect : IAsyncDisposable
     /// <summary>Unique keys held by more than one job (invariant 5).</summary>
     public abstract string DuplicateHoldersSql { get; }
 
-    /// <summary>Every job: id, state, kind, args, attempt, max attempts.</summary>
-    public abstract string JobsSql { get; }
+    /// <summary>The ids of the jobs that finished by <c>@to</c> (<see cref="Time"/>).</summary>
+    public string FinishedIdsSql => $"SELECT id FROM {Job} WHERE state IN {Finalized} AND finalized_at <= @to";
 
-    public string RunsSql => $"SELECT job_id, attempt, snoozes, client_id, started_ms, finished_ms, outcome FROM {Runs}";
+    /// <summary>The jobs with ids in <c>@ids</c> (<see cref="Ids"/>), as <see cref="JobColumns"/> lists them.</summary>
+    public string JobsByIdSql => $"SELECT {JobColumns} FROM {Job} WHERE id IN {IdList}";
+
+    /// <summary>The jobs not finished, as <see cref="JobColumns"/> lists them.</summary>
+    public string UnfinishedJobsSql => $"SELECT {JobColumns} FROM {Job} WHERE state NOT IN {Finalized}";
+
+    /// <summary>The runs of the jobs in <c>@ids</c>.</summary>
+    public string RunsOfSql => $"SELECT job_id, attempt, snoozes, client_id, started_ms, finished_ms, outcome FROM {Runs} WHERE job_id IN {IdList}";
+
+    /// <summary>Forgets the runs of the jobs in <c>@ids</c>, once they are checked.</summary>
+    public string DeleteRunsOfSql => $"DELETE FROM {Runs} WHERE job_id IN {IdList}";
+
+    /// <summary>
+    /// The jobs with runs that began before <c>@before</c> (Unix ms): id, how many runs, and 1 if the job is in the table.
+    /// After the checks forget a checked job's runs, the ones left are of jobs not finished yet, or recorded too late.
+    /// </summary>
+    public string RunsLeftSql => $"""
+        SELECT g.job_id, g.runs, CASE WHEN EXISTS (SELECT 1 FROM {Job} AS j WHERE j.id = g.job_id) THEN 1 ELSE 0 END
+        FROM (SELECT job_id, COUNT(*) AS runs FROM {Runs} WHERE started_ms < @before GROUP BY job_id) AS g
+        """;
+
+    public string JobCountSql => $"SELECT COUNT(*) FROM {Job}";
+
+    /// <summary>id, state, kind, args, attempt, max attempts, metadata, errors.</summary>
+    protected abstract string JobColumns { get; }
+
+    /// <summary>A list of ids from the parameter <c>@ids</c>, for <c>IN</c>.</summary>
+    protected abstract string IdList { get; }
+
+    /// <summary>The value of an <c>@ids</c> parameter.</summary>
+    public abstract object Ids(IReadOnlyCollection<long> ids);
+
+    /// <summary>The value of a time parameter, to compare with <c>finalized_at</c>.</summary>
+    public abstract object Time(DateTimeOffset time);
 
     /// <summary>The client whose lease is unexpired, if any: a resignation may leave an expired row.</summary>
     public abstract string LeaderSql { get; }
@@ -115,7 +148,8 @@ internal sealed class PostgresDialect(string connectionString, string schema) : 
     public override string CreateRunsSql => $"""
         CREATE TABLE {Runs} (
           run_key text PRIMARY KEY, job_id bigint NOT NULL, attempt int NOT NULL, snoozes int NOT NULL, client_id text NOT NULL,
-          started_ms bigint NOT NULL, finished_ms bigint, outcome text)
+          started_ms bigint NOT NULL, finished_ms bigint, outcome text);
+        CREATE INDEX ON {Runs} (job_id);
         """;
 
     public override string EndRunSql => $"""
@@ -134,7 +168,13 @@ internal sealed class PostgresDialect(string connectionString, string schema) : 
           GROUP BY unique_key HAVING COUNT(*) > 1) AS g
         """;
 
-    public override string JobsSql => $"SELECT id, state::text, kind, args::text, attempt, max_attempts, metadata::text, errors::text FROM {Job}";
+    protected override string JobColumns => "id, state::text, kind, args::text, attempt, max_attempts, metadata::text, errors::text";
+
+    protected override string IdList => "(SELECT unnest(@ids))";
+
+    public override object Ids(IReadOnlyCollection<long> ids) => ids.ToArray();
+
+    public override object Time(DateTimeOffset time) => time;
 
     public override string SessionsSql =>
         "SELECT pid::bigint, application_name FROM pg_stat_activity WHERE application_name LIKE @prefix AND pid <> pg_backend_pid()";
@@ -161,7 +201,8 @@ internal sealed class SqlServerDialect(string connectionString) : Dialect
     public override string CreateRunsSql => $"""
         CREATE TABLE {Runs} (
           run_key nvarchar(200) NOT NULL PRIMARY KEY, job_id bigint NOT NULL, attempt int NOT NULL, snoozes int NOT NULL,
-          client_id nvarchar(128) NOT NULL, started_ms bigint NOT NULL, finished_ms bigint NULL, outcome varchar(16) NULL)
+          client_id nvarchar(128) NOT NULL, started_ms bigint NOT NULL, finished_ms bigint NULL, outcome varchar(16) NULL);
+        CREATE INDEX stress_run_job_id ON {Runs} (job_id);
         """;
 
     public override string EndRunSql => $"""
@@ -182,7 +223,14 @@ internal sealed class SqlServerDialect(string connectionString) : Dialect
           GROUP BY unique_key HAVING COUNT(*) > 1) AS g
         """;
 
-    public override string JobsSql => $"SELECT id, state, kind, args, attempt, max_attempts, metadata, errors FROM {Job}";
+    protected override string JobColumns => "id, state, kind, args, attempt, max_attempts, metadata, errors";
+
+    protected override string IdList => "(SELECT id FROM OPENJSON(@ids) WITH (id bigint '$'))";
+
+    public override object Ids(IReadOnlyCollection<long> ids) => System.Text.Json.JsonSerializer.Serialize(ids);
+
+    /// <summary>KopiQueue's SQL Server tables keep UTC times in <c>datetime2</c>.</summary>
+    public override object Time(DateTimeOffset time) => time.UtcDateTime;
 
     public override string SessionsSql =>
         "SELECT CAST(session_id AS bigint), program_name FROM sys.dm_exec_sessions WHERE program_name LIKE @prefix AND session_id <> @@SPID";
@@ -207,6 +255,11 @@ internal static class Sql
             var parameter = command.CreateParameter();
             parameter.ParameterName = name;
             parameter.Value = value;
+            if (value is DateTime)
+            {
+                parameter.DbType = System.Data.DbType.DateTime2; // SQL Server only: datetime would round to 3 ms
+            }
+
             command.Parameters.Add(parameter);
         }
 
@@ -239,10 +292,10 @@ internal static class Sql
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture);
     }, cancellationToken);
 
-    public static async Task ExecAsync(Dialect dialect, string sql, CancellationToken cancellationToken = default)
+    public static async Task ExecAsync(Dialect dialect, string sql, CancellationToken cancellationToken = default, params (string Name, object Value)[] parameters)
     {
         await using var connection = await dialect.OpenAsync(cancellationToken);
-        await using var command = Command(connection, sql);
+        await using var command = Command(connection, sql, parameters);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

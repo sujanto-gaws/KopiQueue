@@ -11,7 +11,9 @@ internal enum StressDriver
 
 /// <summary>
 /// A run's settings, from the command line:
-/// <c>run postgres|sqlserver [--duration 20m] [--nodes 4] [--seed 1] [--rate 150] [--fault-every 4s] [--rcsi on|off] [--restart command]... [--restart-every 4m] [--report path] [--keep] [--check-the-checks]</c>.
+/// <c>run postgres|sqlserver [--duration 20m] [--nodes 4] [--steady 0] [--seed 1] [--rate 150] [--fault-every 4s] [--rcsi on|off]
+/// [--docker container | --restart command...] [--restart-every 4m] [--check-every 10m] [--retention 2h] [--report path] [--keep]
+/// [--check-the-checks]</c>.
 /// </summary>
 internal sealed record StressSettings
 {
@@ -22,6 +24,12 @@ internal sealed record StressSettings
 
     /// <summary>Working client processes at any time, apart from those killed and not yet restarted.</summary>
     public int Nodes { get; init; } = 4;
+
+    /// <summary>
+    /// Nodes that are never killed: the first <c>--steady</c> slots. They still go through killed sessions and restarts, so
+    /// on a long run their memory shows whether a client leaks (invariant 8).
+    /// </summary>
+    public int Steady { get; init; }
 
     /// <summary>Seeds the workload and the faults. The same seed gives the same choices, though not the same timing.</summary>
     public int Seed { get; init; } = Environment.TickCount;
@@ -42,8 +50,27 @@ internal sealed record StressSettings
     /// </summary>
     public IReadOnlyList<string> Restarts { get; init; } = [];
 
+    /// <summary>
+    /// A Docker container that runs the database server, to restart in place of <see cref="Restarts"/>: in turn
+    /// <c>docker stop</c> and <c>docker kill</c>, then <c>docker start</c> after 3 s. The runner runs <c>docker</c> itself,
+    /// without a shell, so this works the same on Windows.
+    /// </summary>
+    public string? Docker { get; init; }
+
     /// <summary>The time between restarts; each wait is 75–125% of it.</summary>
     public TimeSpan RestartEvery { get; init; } = TimeSpan.FromMinutes(4);
+
+    /// <summary>
+    /// How often the runner checks the jobs that have finished, and then forgets them. A long run so holds about this much
+    /// work at a time, in its memory and in the database, and a violation shows within this time of happening.
+    /// </summary>
+    public TimeSpan CheckEvery { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// How long the nodes keep a finished job before their job cleaner deletes it: every finished state alike. It must
+    /// leave time for the checks to see every job (see <see cref="Parse"/>).
+    /// </summary>
+    public TimeSpan Retention { get; init; } = TimeSpan.FromHours(2);
 
     /// <summary>
     /// Breaks a rule on purpose, to show the checks catch it: hanging jobs ignore their timeout and are rescued while they
@@ -81,12 +108,16 @@ internal sealed record StressSettings
             {
                 "--duration" => settings with { Duration = ParseTime(Value()) },
                 "--nodes" => settings with { Nodes = int.Parse(Value(), CultureInfo.InvariantCulture) },
+                "--steady" => settings with { Steady = int.Parse(Value(), CultureInfo.InvariantCulture) },
                 "--seed" => settings with { Seed = int.Parse(Value(), CultureInfo.InvariantCulture) },
                 "--rate" => settings with { Rate = double.Parse(Value(), CultureInfo.InvariantCulture) },
                 "--fault-every" => settings with { FaultEvery = ParseTime(Value()) },
                 "--rcsi" => settings with { ReadCommittedSnapshot = Value() == "on" },
                 "--restart" => settings with { Restarts = [.. settings.Restarts, Value()] },
                 "--restart-every" => settings with { RestartEvery = ParseTime(Value()) },
+                "--docker" => settings with { Docker = Value() },
+                "--check-every" => settings with { CheckEvery = ParseTime(Value()) },
+                "--retention" => settings with { Retention = ParseTime(Value()) },
                 "--report" => settings with { ReportPath = Value() },
                 "--check-the-checks" => settings with { CheckTheChecks = true },
                 "--keep" => settings with { Keep = true },
@@ -97,6 +128,29 @@ internal sealed record StressSettings
         if (settings.Nodes < 2)
         {
             throw new ArgumentException("--nodes must be at least 2: a kill needs a survivor.");
+        }
+
+        if (settings.Steady < 0 || settings.Steady >= settings.Nodes)
+        {
+            throw new ArgumentException("--steady must be at least 0 and less than --nodes, so some node can be killed.");
+        }
+
+        if (settings.Docker is not null && settings.Restarts.Count > 0)
+        {
+            throw new ArgumentException("Give --docker or --restart, not both.");
+        }
+
+        if (settings.CheckEvery < TimeSpan.FromSeconds(10))
+        {
+            throw new ArgumentException("--check-every must be at least 10s.");
+        }
+
+        // A job is checked within Invariants.Settle + --check-every of finishing, or a little later if a check fails or
+        // the server is down; the cleaner mustn't delete it first.
+        var leastRetention = (settings.CheckEvery * 2) + Invariants.Settle + TimeSpan.FromMinutes(5);
+        if (settings.Retention < leastRetention)
+        {
+            throw new ArgumentException($"--retention must be at least twice --check-every plus {(Invariants.Settle + TimeSpan.FromMinutes(5)).TotalMinutes:N0} minutes: {leastRetention.TotalMinutes:N0} minutes here.");
         }
 
         return settings;
