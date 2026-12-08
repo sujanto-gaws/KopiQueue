@@ -1,6 +1,7 @@
 -- Records the outcomes of finished attempts (design §5.3), as River's JobSetStateIfRunningMany (v0.51.2). Each
 -- parameter is an array with one element per job; a NULL element leaves that column as it is.
--- $1 id, $2 attempt, $3 error to append, $4 finalized_at, $5 metadata to merge, $6 scheduled_at, $7 state.
+-- $1 id, $2 attempt, $3 error to append, $4 finalized_at, $5 metadata to merge, $6 scheduled_at, $7 state, $8 the attempt
+-- that ran. An outcome whose job is on another attempt (rescued and fetched again meanwhile) changes nothing at all.
 -- Only a job that is still running changes, so a job that was rescued, cancelled or deleted meanwhile is not
 -- clobbered; metadata is merged either way, as River does. A job whose cancellation was asked for while it ran
 -- (metadata.cancel_attempted_at) and that would run again is cancelled instead (design §5.8).
@@ -8,8 +9,8 @@
 WITH job_input AS (
     SELECT *
     FROM unnest(
-        $1::bigint[], $2::integer[], $3::jsonb[], $4::timestamptz[], $5::jsonb[], $6::timestamptz[], $7::text[]
-    ) AS i (id, attempt, error, finalized_at, metadata_updates, scheduled_at, state)
+        $1::bigint[], $2::integer[], $3::jsonb[], $4::timestamptz[], $5::jsonb[], $6::timestamptz[], $7::text[], $8::integer[]
+    ) AS i (id, attempt, error, finalized_at, metadata_updates, scheduled_at, state, ran_attempt)
 ),
 updated AS (
     UPDATE {{schema}}{{prefix}}job AS j
@@ -57,6 +58,7 @@ updated AS (
     FROM job_input AS i
     WHERE j.id = i.id
       AND (j.state = 'running' OR i.metadata_updates IS NOT NULL)
+      AND (i.ran_attempt IS NULL OR j.attempt = i.ran_attempt)
     RETURNING j.*
 )
 SELECT

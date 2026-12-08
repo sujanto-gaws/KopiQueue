@@ -263,6 +263,11 @@ internal sealed class InMemoryDriver : IKopiDriver, IKopiExecutor
     /// <summary>The rules of <see cref="IKopiExecutor.JobSetStateIfRunningManyAsync"/> for one job.</summary>
     private JobRow SetState(JobRow job, JobSetStateParams change)
     {
+        if (change.RanAttempt is { } ran && job.Attempt != ran)
+        {
+            return job; // a later attempt has started
+        }
+
         var metadata = Metadata(job.MetadataJson);
         var cancelAttempted = metadata.ContainsKey("cancel_attempted_at");
         if (change.MetadataUpdates is { } updates)

@@ -1194,6 +1194,11 @@ internal sealed class SqlServerExecutor(
                 writer.WriteNumber("at", checked((short)attempt));
             }
 
+            if (job.RanAttempt is { } ran)
+            {
+                writer.WriteNumber("ra", checked((short)ran));
+            }
+
             if (job.Error is { } error)
             {
                 writer.WriteString("e", FormatError(error));
