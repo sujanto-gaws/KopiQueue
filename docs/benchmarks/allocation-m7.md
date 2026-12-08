@@ -2,7 +2,7 @@
 
 **Issue:** [#65](https://github.com/sujanto-gaws/KopiQueue/issues/65) · **Tool:** [`bench/KopiQueue.Benchmarks`](../../bench/KopiQueue.Benchmarks/README.md), command `alloc` · **Requirement:** NFR-PERF-05
 
-NFR-PERF-05 asks for a steady-state allocation of less than 2 KB per job executed, excluding user args, tracked with BenchmarkDotNet. This is the first measurement.
+NFR-PERF-05 asks for a steady-state allocation of less than 2 KB per job executed, excluding user args, tracked with BenchmarkDotNet. This report has the first measurement (part 3), which found it at the line, and the reduction that followed it ([after part 4](#after-part-4), [#236](https://github.com/sujanto-gaws/KopiQueue/pull/236)).
 
 ## Setup
 
@@ -52,7 +52,7 @@ From the samples, 100 workers and small args, grouped by cause. Each figure is a
 - **Cancellation and timeouts are the biggest part,** about 40%. They are where to look first.
 - **The worker's own `Task` doesn't appear.** A synchronous worker returns the cached `Task.CompletedTask`. So DQ-1's question, whether `ValueTask` workers would save an allocation that matters, still has the answer "no" (design §13).
 
-Reducing these is part 4 of task 7.1.
+Part 4 reduced these: see [after part 4](#after-part-4).
 
 ## With the real drivers
 
@@ -77,8 +77,49 @@ On CI, in the same run:
 
 NFR-PERF-05 is stated without the database client, which KopiQueue doesn't control. These figures are here so that a change to a driver shows up.
 
+## After part 4
+
+[#236](https://github.com/sujanto-gaws/KopiQueue/pull/236) changed what each job allocates:
+
+- **One linked token source, not two.** The worker's token comes from a single source linked to the hard stop and the external cancel. The timeout's timer cancels that source itself and records that it fired, so a timeout is still told apart from the other two. Before, the timeout had its own source, linked with the others into a third.
+- **No closure for the timer.** The timer gets its state as an argument, with a static callback.
+- **No task for an outcome known at once.** The executor's inner methods return `ValueTask<Outcome>`, so a worker that finishes synchronously costs no task.
+- **The completion is built once,** instead of being copied to add its timestamp.
+- **No closure for the job's task,** which takes the job as its state. It is unwrapped only when a stop waits for it.
+- **No dictionary per completed batch.** The completer finds each stored row by binary search, since the drivers return them in ID order. Rows in another order still go through a dictionary.
+
+The same runs as above. On CI the runner had an AMD EPYC 9V45 this time ([run 47995949358](https://github.com/sujanto-gaws/KopiQueue/actions/runs/47995949358)):
+
+| Bytes a job | CI, directly | CI, BenchmarkDotNet | Laptop, directly | Laptop, BenchmarkDotNet |
+|---|---|---|---|---|
+| 100 workers, small args | 1,401 (was 2,189) | 1,340 (was 2,182) | 1,311 (was 2,113) | 1,291 (was 2,071) |
+| 100 workers, 60-byte args | 1,540 (was 2,311) | 1,516 (was 2,312) | 1,434 (was 2,229) | 1,397 (was 2,181) |
+| 1,000 workers, small args | 1,449 (was 2,208) | 1,463 (was 2,204) | 1,260 (was 2,033) | 1,223 (was 2,012) |
+| 1,000 workers, 60-byte args | 1,581 (was 2,332) | 1,580 (was 2,360) | 1,391 (was 2,144) | 1,319 (was 2,139) |
+
+- **34–39% less:** 1.2–1.5 KB a job with small args, from 2.0–2.2.
+- **NFR-PERF-05 is met.** Without the args, which still take about 180 bytes in the samples, KopiQueue's own share is about 1.0–1.3 KB against less than 2 KB.
+- **What is left, from the samples, in bytes a job:**
+
+  | | CI | Laptop |
+  |---|---|---|
+  | Cancelling and timing out: two token sources, the timer, its state and their registrations | 640 | 540 |
+  | Recording the outcome | 270 | 270 |
+  | The args | 180 | 180 |
+  | Tasks | 110 | 90 |
+  | Tracking the job: its `Job<T>`, its work unit, its `RunningJob` and its entry in the running set | 210 | 180 |
+
+**With the real drivers,** in the same run, a job takes 690–800 bytes less:
+
+| | Bytes a job |
+|---|---|
+| PostgreSQL 17, one client, 1,000 workers, default fetch settings | 2,496 (was 3,283) |
+| PostgreSQL 17, with `FetchBatchMax` 2,000 or `FetchCooldown` 50 ms | 2,373–2,502 (was 3,130–3,253) |
+| PostgreSQL 17, three clients | 2,314 (was 3,118) |
+| SQL Server 2019, 2022 and 2025, one client, 200 workers | 4,636–4,669 (was 5,357–5,427) |
+| SQL Server 2019, 2022 and 2025, one client, 1,000 workers | 4,528–4,541 (was 5,236–5,252) |
+
 ## Not done here
 
 - **Allocation in the leader's maintenance.** It costs per second, not per job.
 - **Middleware, OpenTelemetry and event subscribers.** Each adds its own allocations when configured.
-- **Reducing it,** which is part 4 of task 7.1.
