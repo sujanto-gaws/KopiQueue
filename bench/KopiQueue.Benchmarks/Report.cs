@@ -42,6 +42,31 @@ internal static class Report
         Console.WriteLine();
     }
 
+    /// <summary>
+    /// The client machine's processor: on a shared runner the model varies from run to run, and with it every time in
+    /// the report.
+    /// </summary>
+    public static string Machine()
+    {
+        string? model = null;
+        try
+        {
+            if (File.Exists("/proc/cpuinfo"))
+            {
+                model = File.ReadLines("/proc/cpuinfo").FirstOrDefault(l => l.StartsWith("model name", StringComparison.Ordinal))?.Split(':', 2)[1].Trim();
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                model = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString", null) as string;
+            }
+        }
+        catch (IOException)
+        {
+        }
+
+        return $"{Environment.ProcessorCount} logical processors on the client{(model is null ? "" : $" ({model.Trim()})")}";
+    }
+
     public static string N(double value, int decimals = 0) => value.ToString("N" + decimals.ToString(Invariant), Invariant);
 
     /// <summary>p50, p95, p99 and max of times in milliseconds.</summary>

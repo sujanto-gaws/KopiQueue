@@ -91,7 +91,7 @@ internal sealed partial class PostgresBenchmarks : IAsyncDisposable
         Report.Line("");
         Report.Line($"- Server: {await ScalarAsync<string>("SELECT version()")}");
         Report.Line($"- synchronous_commit: {await ScalarAsync<string>("SHOW synchronous_commit")}; max_connections: {await ScalarAsync<string>("SHOW max_connections")}; shared_buffers: {await ScalarAsync<string>("SHOW shared_buffers")}");
-        Report.Line($"- {Environment.ProcessorCount} logical processors on the client; {(_settings.Quick ? "quick run (a tenth of the rows)" : "full run")}");
+        Report.Line($"- {Report.Machine()}; {(_settings.Quick ? "quick run (a tenth of the rows)" : "full run")}");
 
         var history = _settings.Scale(200_000);
         await ExecuteAsync($"""

@@ -17,7 +17,7 @@ internal sealed class SqlServerBenchmarks(BenchDatabase db, BenchSettings settin
         Report.Line($"# KopiQueue SQL Server benchmarks");
         Report.Line("");
         Report.Line($"- Server: {await db.ScalarAsync<string>("SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(50)) + N' ' + CAST(SERVERPROPERTY('Edition') AS nvarchar(100))")}");
-        Report.Line($"- READ_COMMITTED_SNAPSHOT: {(settings.Rcsi ? "on" : "off")}; {Environment.ProcessorCount} logical processors on the client; {(settings.Quick ? "quick run (a tenth of the rows)" : "full run")}");
+        Report.Line($"- READ_COMMITTED_SNAPSHOT: {(settings.Rcsi ? "on" : "off")}; {Report.Machine()}; {(settings.Quick ? "quick run (a tenth of the rows)" : "full run")}");
 
         var history = settings.Scale(200_000);
         var busy = settings.Scale(50_000);
@@ -175,6 +175,17 @@ internal sealed class SqlServerBenchmarks(BenchDatabase db, BenchSettings settin
 
         var worker = new NoOpWorker { RecordStarts = true };
         var committed = new ConcurrentDictionary<long, long>();
+        var fetches = new ConcurrentQueue<long>();
+        using var commands = new SqlCommandCounter
+        {
+            CommandStarted = statement =>
+            {
+                if (statement == "job_get_available.sql")
+                {
+                    fetches.Enqueue(Stopwatch.GetTimestamp());
+                }
+            },
+        };
         var executor = db.Driver.GetExecutor();
         var client = Client(queue, 10, worker, pollInterval);
         await client.StartAsync();
@@ -203,6 +214,31 @@ internal sealed class SqlServerBenchmarks(BenchDatabase db, BenchSettings settin
         // the steadier estimate of the centre (its standard error is the interval / √(12 n); the median's is larger).
         Report.Line($"{Report.Distribution(latencies)}; mean {Report.N(latencies.DefaultIfEmpty().Average(), 1)} ms; " +
                     $"target p50 ≤ {Report.N(pollInterval.TotalMilliseconds / 2 + 30)} ms (NFR-PERF-07)");
+
+        // With 60 samples a second apart, the median above has a standard error of about 65 ms, more than the target's
+        // 30 ms margin. So each pickup is split in two: the wait for the client's next fetch, which only the poll
+        // interval decides and averages half of it, and the time from that fetch to the work starting, which is what
+        // KopiQueue adds and varies little.
+        var fetchTimes = fetches.Order().ToArray();
+        var waits = new List<double>();
+        var afterFetch = new List<double>();
+        foreach (var (id, commit) in committed)
+        {
+            var next = Array.BinarySearch(fetchTimes, commit);
+            next = next < 0 ? ~next : next;
+            if (next < fetchTimes.Length && worker.Started.TryGetValue(id, out var started) && fetchTimes[next] <= started)
+            {
+                waits.Add(Stopwatch.GetElapsedTime(commit, fetchTimes[next]).TotalMilliseconds);
+                afterFetch.Add(Stopwatch.GetElapsedTime(fetchTimes[next], started).TotalMilliseconds);
+            }
+        }
+
+        Report.Line($"\n- Waiting for the next fetch: mean {Report.N(waits.DefaultIfEmpty().Average(), 1)} ms, against half the interval, {Report.N(pollInterval.TotalMilliseconds / 2)} ms; {Report.Distribution(waits)}");
+        Report.Line($"- From that fetch to the work starting: {Report.Distribution(afterFetch)}");
+        if (waits.Count < latencies.Length)
+        {
+            Report.Line($"- {latencies.Length - waits.Count} jobs were started by a fetch sent before their insert returned, and aren't in the split.");
+        }
     }
 
     /// <summary>

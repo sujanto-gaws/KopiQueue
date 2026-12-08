@@ -13,6 +13,7 @@ namespace KopiQueue.Benchmarks;
 /// </summary>
 internal sealed partial class SqlCommandCounter : IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>, IDisposable
 {
+    private const string CommandBefore = "Microsoft.Data.SqlClient.WriteCommandBefore";
     private const string CommandAfter = "Microsoft.Data.SqlClient.WriteCommandAfter";
     private const string CommandError = "Microsoft.Data.SqlClient.WriteCommandError";
 
@@ -21,6 +22,9 @@ internal sealed partial class SqlCommandCounter : IObserver<DiagnosticListener>,
     private readonly IDisposable _allListeners;
     private readonly List<IDisposable> _subscriptions = [];
     private ConcurrentDictionary<string, int>? _statements;
+
+    /// <summary>Called with the statement's label as each command is sent, for timing it.</summary>
+    public Action<string>? CommandStarted { get; init; }
 
     public SqlCommandCounter() => _allListeners = DiagnosticListener.AllListeners.Subscribe(this);
 
@@ -47,14 +51,21 @@ internal sealed partial class SqlCommandCounter : IObserver<DiagnosticListener>,
         {
             lock (_subscriptions)
             {
-                _subscriptions.Add(listener.Subscribe(this, name => name is CommandAfter or CommandError));
+                _subscriptions.Add(listener.Subscribe(this, name => name is CommandBefore or CommandAfter or CommandError));
             }
         }
     }
 
     void IObserver<KeyValuePair<string, object?>>.OnNext(KeyValuePair<string, object?> value)
     {
-        if (Volatile.Read(ref _statements) is { } statements && Command(value.Value) is { } command)
+        if (value.Key == CommandBefore)
+        {
+            if (CommandStarted is { } started && Command(value.Value) is { } sent)
+            {
+                started(Label(sent.CommandText));
+            }
+        }
+        else if (Volatile.Read(ref _statements) is { } statements && Command(value.Value) is { } command)
         {
             statements.AddOrUpdate(Label(command.CommandText), 1, (_, n) => n + 1);
         }
