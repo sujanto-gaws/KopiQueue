@@ -52,6 +52,9 @@ internal sealed partial class SqlServerInsertCost(BenchDatabase db, BenchSetting
         await MeasureAsync("The driver's statement", text);
         await MeasureAsync("Without `ORDER BY i.ordinal`", text.Replace("ORDER BY i.ordinal", "", StringComparison.Ordinal));
         await MeasureAsync("With `kind` and `queue` read as `nvarchar(128)`, not `nvarchar(max)`", Bounded().Replace(text, "$1 nvarchar(128)"));
+        await MeasureAsync(
+            "With every text column bounded: `kind` and `queue` as `nvarchar(128)`, `args`, `metadata` and `tags` as `nvarchar(4000)`, so the sort carries no LOB",
+            Unbounded().Replace(Bounded().Replace(text, "$1 nvarchar(128)"), "$1 nvarchar(4000)"));
         await MeasureAsync("Parsing the JSON alone, every column", $"""
             DECLARE @n bigint, @size bigint;
             SELECT @n = COUNT_BIG(*),
@@ -150,4 +153,8 @@ internal sealed partial class SqlServerInsertCost(BenchDatabase db, BenchSetting
     /// <summary><c>kind</c> or <c>queue</c> declared <c>nvarchar(max)</c> in the WITH clause.</summary>
     [GeneratedRegex(@"\b(kind|queue)\s+nvarchar\(max\)")]
     private static partial Regex Bounded();
+
+    /// <summary><c>args</c>, <c>metadata</c> or <c>tags</c> declared <c>nvarchar(max)</c> in the WITH clause.</summary>
+    [GeneratedRegex(@"\b(args|metadata|tags)\s+nvarchar\(max\)")]
+    private static partial Regex Unbounded();
 }
