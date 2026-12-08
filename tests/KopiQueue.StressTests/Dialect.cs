@@ -208,12 +208,31 @@ internal static class Sql
         return command;
     }
 
-    public static async Task<long> CountAsync(Dialect dialect, string sql, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// A read of the runner's. Reads are safe to repeat, so a database error is retried up to 5 times: with
+    /// READ_COMMITTED_SNAPSHOT off, the runner's counts take shared locks and can be chosen as a deadlock victim (1205).
+    /// </summary>
+    public static async Task<T> ReadAsync<T>(Func<Task<T>> read, CancellationToken cancellationToken = default)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await read();
+            }
+            catch (DbException) when (attempt < 5)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), cancellationToken);
+            }
+        }
+    }
+
+    public static Task<long> CountAsync(Dialect dialect, string sql, CancellationToken cancellationToken = default) => ReadAsync(async () =>
     {
         await using var connection = await dialect.OpenAsync(cancellationToken);
         await using var command = Command(connection, sql);
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture);
-    }
+    }, cancellationToken);
 
     public static async Task ExecAsync(Dialect dialect, string sql, CancellationToken cancellationToken = default)
     {
@@ -222,8 +241,12 @@ internal static class Sql
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public static async Task<List<T>> RowsAsync<T>(
-        Dialect dialect, string sql, Func<DbDataReader, T> read, CancellationToken cancellationToken = default, params (string Name, object Value)[] parameters)
+    public static Task<List<T>> RowsAsync<T>(
+        Dialect dialect, string sql, Func<DbDataReader, T> read, CancellationToken cancellationToken = default, params (string Name, object Value)[] parameters) =>
+        ReadAsync(() => ReadRowsAsync(dialect, sql, read, parameters, cancellationToken), cancellationToken);
+
+    private static async Task<List<T>> ReadRowsAsync<T>(
+        Dialect dialect, string sql, Func<DbDataReader, T> read, (string Name, object Value)[] parameters, CancellationToken cancellationToken)
     {
         await using var connection = await dialect.OpenAsync(cancellationToken);
         await using var command = Command(connection, sql, parameters);

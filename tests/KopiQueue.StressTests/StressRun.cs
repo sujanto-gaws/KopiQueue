@@ -179,6 +179,12 @@ internal sealed class StressRun(StressSettings settings)
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
         }
+#pragma warning disable CA1031 // A sample that fails is counted, and the next one comes 2 s later.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Tracking.SampleErrors.Add($"{e.GetType().Name}: {e.Message}");
+        }
     }
 
     // ---- Faults ----
@@ -559,6 +565,8 @@ internal sealed class Tracking
     public NoteList InsertErrors { get; } = new();
 
     public NoteList FaultErrors { get; } = new();
+
+    public NoteList SampleErrors { get; } = new();
 
     public NoteList UniqueViolations { get; } = new();
 
