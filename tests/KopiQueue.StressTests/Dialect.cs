@@ -1,0 +1,223 @@
+using System.Data.Common;
+using KopiQueue.Drivers;
+using KopiQueue.Npgsql;
+using KopiQueue.SqlServer;
+using Microsoft.Data.SqlClient;
+using Npgsql;
+
+namespace KopiQueue.StressTests;
+
+/// <summary>
+/// One database's SQL and connections, for a node and for the runner. Every statement here is the suite's own: it reads
+/// KopiQueue's tables to check them, and keeps its log of worker runs in a table of its own, <c>stress_run</c>.
+/// </summary>
+internal abstract class Dialect : IAsyncDisposable
+{
+    /// <summary>The job states that end a job.</summary>
+    protected const string Finalized = "('completed', 'cancelled', 'discarded')";
+
+    public static Dialect For(StressDriver driver, string connectionString, string schema) => driver switch
+    {
+        StressDriver.Postgres => new PostgresDialect(connectionString, schema),
+        _ => new SqlServerDialect(connectionString),
+    };
+
+    /// <summary>A connection string with its application name set, which is how the runner finds its sessions to kill.</summary>
+    public static string WithApplicationName(StressDriver driver, string connectionString, string applicationName) => driver switch
+    {
+        StressDriver.Postgres => new NpgsqlConnectionStringBuilder(connectionString) { ApplicationName = applicationName }.ConnectionString,
+        _ => new SqlConnectionStringBuilder(connectionString) { ApplicationName = applicationName }.ConnectionString,
+    };
+
+    public abstract IKopiDriver CreateDriver();
+
+    public abstract DbConnection CreateConnection();
+
+    public async Task<DbConnection> OpenAsync(CancellationToken cancellationToken = default)
+    {
+        var connection = CreateConnection();
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    public abstract string Job { get; }
+
+    public abstract string Leader { get; }
+
+    public abstract string Runs { get; }
+
+    /// <summary>Creates <see cref="Runs"/>: one row per worker run, its times in Unix milliseconds of the node's clock.</summary>
+    public abstract string CreateRunsSql { get; }
+
+    /// <summary>Records a run's start (<c>@job</c>, <c>@attempt</c>, <c>@snoozes</c>, <c>@client</c>, <c>@started</c>), returning its id.</summary>
+    public abstract string StartRunSql { get; }
+
+    public string EndRunSql => $"UPDATE {Runs} SET finished_ms = @finished, outcome = @outcome WHERE id = @id";
+
+    public string UnfinishedSql => $"SELECT COUNT(*) FROM {Job} WHERE state NOT IN {Finalized}";
+
+    /// <summary>Jobs whose <c>finalized_at</c> disagrees with their state (invariant 3).</summary>
+    public abstract string InconsistentFinalizedSql { get; }
+
+    /// <summary>Unique keys held by more than one job (invariant 5).</summary>
+    public abstract string DuplicateHoldersSql { get; }
+
+    /// <summary>Every job: id, state, kind, args, attempt, max attempts.</summary>
+    public abstract string JobsSql { get; }
+
+    public string RunsSql => $"SELECT job_id, attempt, snoozes, client_id, started_ms, finished_ms, outcome FROM {Runs}";
+
+    public string LeaderSql => $"SELECT leader_id FROM {Leader}";
+
+    /// <summary>Sessions whose application name is like <c>@prefix</c>: id and name.</summary>
+    public abstract string SessionsSql { get; }
+
+    /// <summary>Ends a session.</summary>
+    public abstract string KillSql(long session);
+
+    public abstract ValueTask DisposeAsync();
+}
+
+internal sealed class PostgresDialect(string connectionString, string schema) : Dialect
+{
+    private readonly NpgsqlDataSource _dataSource = NpgsqlDataSource.Create(connectionString);
+
+    public override IKopiDriver CreateDriver() => new NpgsqlDriver(_dataSource, new NpgsqlDriverOptions { Schema = schema });
+
+    public override DbConnection CreateConnection() => _dataSource.CreateConnection();
+
+    public override string Job => $"{schema}.river_job";
+
+    public override string Leader => $"{schema}.river_leader";
+
+    public override string Runs => $"{schema}.stress_run";
+
+    public override string CreateRunsSql => $"""
+        CREATE TABLE {Runs} (
+          id bigserial PRIMARY KEY, job_id bigint NOT NULL, attempt int NOT NULL, snoozes int NOT NULL, client_id text NOT NULL,
+          started_ms bigint NOT NULL, finished_ms bigint, outcome text)
+        """;
+
+    public override string StartRunSql =>
+        $"INSERT INTO {Runs} (job_id, attempt, snoozes, client_id, started_ms) VALUES (@job, @attempt, @snoozes, @client, @started) RETURNING id";
+
+    public override string InconsistentFinalizedSql =>
+        $"SELECT COUNT(*) FROM {Job} WHERE (finalized_at IS NULL) <> (state NOT IN {Finalized})";
+
+    public override string DuplicateHoldersSql => $"""
+        SELECT COUNT(*) FROM (
+          SELECT unique_key FROM {Job}
+          WHERE unique_key IS NOT NULL AND unique_states IS NOT NULL AND {schema}.river_job_state_in_bitmask(unique_states, state)
+          GROUP BY unique_key HAVING COUNT(*) > 1) AS g
+        """;
+
+    public override string JobsSql => $"SELECT id, state::text, kind, args::text, attempt, max_attempts FROM {Job}";
+
+    public override string SessionsSql =>
+        "SELECT pid::bigint, application_name FROM pg_stat_activity WHERE application_name LIKE @prefix AND pid <> pg_backend_pid()";
+
+    public override string KillSql(long session) => FormattableString.Invariant($"SELECT pg_terminate_backend({session})");
+
+    public override ValueTask DisposeAsync() => _dataSource.DisposeAsync();
+}
+
+internal sealed class SqlServerDialect(string connectionString) : Dialect
+{
+    public override IKopiDriver CreateDriver() => new SqlServerDriver(connectionString);
+
+    public override DbConnection CreateConnection() => new SqlConnection(connectionString);
+
+    public override string Job => "dbo.kopi_job";
+
+    public override string Leader => "dbo.kopi_leader";
+
+    public override string Runs => "dbo.stress_run";
+
+    public override string CreateRunsSql => $"""
+        CREATE TABLE {Runs} (
+          id bigint IDENTITY(1,1) PRIMARY KEY, job_id bigint NOT NULL, attempt int NOT NULL, snoozes int NOT NULL,
+          client_id nvarchar(128) NOT NULL, started_ms bigint NOT NULL, finished_ms bigint NULL, outcome varchar(16) NULL)
+        """;
+
+    public override string StartRunSql =>
+        $"INSERT INTO {Runs} (job_id, attempt, snoozes, client_id, started_ms) OUTPUT inserted.id VALUES (@job, @attempt, @snoozes, @client, @started)";
+
+    public override string InconsistentFinalizedSql => $"""
+        SELECT COUNT(*) FROM {Job}
+        WHERE CASE WHEN finalized_at IS NULL THEN 0 ELSE 1 END <> CASE WHEN state IN {Finalized} THEN 1 ELSE 0 END
+        """;
+
+    public override string DuplicateHoldersSql => $"""
+        SELECT COUNT(*) FROM (
+          SELECT unique_key FROM {Job} WHERE unique_key IS NOT NULL AND unique_slot = 0
+          GROUP BY unique_key HAVING COUNT(*) > 1) AS g
+        """;
+
+    public override string JobsSql => $"SELECT id, state, kind, args, attempt, max_attempts FROM {Job}";
+
+    public override string SessionsSql =>
+        "SELECT CAST(session_id AS bigint), program_name FROM sys.dm_exec_sessions WHERE program_name LIKE @prefix AND session_id <> @@SPID";
+
+    public override string KillSql(long session) => FormattableString.Invariant($"KILL {session}");
+
+    public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+/// <summary>Small helpers for running the suite's statements on either database.</summary>
+internal static class Sql
+{
+    public static DbCommand Command(DbConnection connection, string sql, params (string Name, object Value)[] parameters)
+    {
+#pragma warning disable CA2100 // The suite's own statements; values go in parameters.
+        var command = connection.CreateCommand();
+        command.CommandText = sql;
+#pragma warning restore CA2100
+        command.CommandTimeout = 120;
+        foreach (var (name, value) in parameters)
+        {
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = name;
+            parameter.Value = value;
+            command.Parameters.Add(parameter);
+        }
+
+        return command;
+    }
+
+    public static async Task<long> CountAsync(Dialect dialect, string sql, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dialect.OpenAsync(cancellationToken);
+        await using var command = Command(connection, sql);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    public static async Task ExecAsync(Dialect dialect, string sql, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dialect.OpenAsync(cancellationToken);
+        await using var command = Command(connection, sql);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public static async Task<List<T>> RowsAsync<T>(
+        Dialect dialect, string sql, Func<DbDataReader, T> read, CancellationToken cancellationToken = default, params (string Name, object Value)[] parameters)
+    {
+        await using var connection = await dialect.OpenAsync(cancellationToken);
+        await using var command = Command(connection, sql, parameters);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var rows = new List<T>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(read(reader));
+        }
+
+        return rows;
+    }
+}

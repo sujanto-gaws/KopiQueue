@@ -1,0 +1,95 @@
+name: stress
+
+# The stress and chaos suite (tests/KopiQueue.StressTests, plan task 7.2, NFR-REL-01..06): nightly, on demand, and on pull
+# requests that change it. Each run starts its own client processes, kills them and their database sessions at random, and
+# fails if an invariant of plan §7 breaks. The report goes to the job summary and to an artifact. The 72 h soak before GA
+# runs the same suite on a machine with Docker (README.md), since a hosted job stops after 6 hours.
+#
+# The databases run as plain containers with fixed names rather than as services, so that a run can restart them and so
+# that PostgreSQL can be given more than its default 100 connections.
+on:
+  schedule:
+    - cron: "0 2 * * *" # daily, 02:00 UTC
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: "Load and faults per run, before the drain (for example 20m; at most about 5h on a hosted runner)"
+        default: "20m"
+  pull_request:
+    paths:
+      - "tests/KopiQueue.StressTests/**"
+      - ".github/workflows/stress.yml"
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  CONFIGURATION: Release
+  # A pull request gets a short run; the nightly and manual runs a long one.
+  DURATION: ${{ inputs.duration || (github.event_name == 'pull_request' && '4m') || '20m' }}
+
+jobs:
+  postgres:
+    name: stress postgres 18
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      KOPI_TEST_PG: Host=localhost;Port=5432;Username=postgres;Password=kopi;Database=postgres
+    steps:
+      - name: Start PostgreSQL
+        run: docker run -d --name kopi-pg -e POSTGRES_PASSWORD=kopi -p 5432:5432 postgres:18 -c max_connections=400
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - run: dotnet build tests/KopiQueue.StressTests -c $CONFIGURATION
+      - name: Run # the runner waits for the server to accept connections
+        run: dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run postgres --duration "$DURATION" --report report.md > /dev/null
+      - name: Report
+        if: always()
+        run: if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stress-postgres-18
+          path: report.md
+          if-no-files-found: ignore
+
+  sqlserver:
+    # NFR-REL-06: with READ_COMMITTED_SNAPSHOT off, as on a new server, and on, as in Azure SQL Database.
+    name: stress sqlserver 2022, rcsi ${{ matrix.rcsi }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        rcsi: ["off", "on"]
+    env:
+      KOPI_TEST_MSSQL: Server=localhost,1433;User Id=sa;Password=Kopi_Test_Passw0rd!;TrustServerCertificate=true;Encrypt=true
+    steps:
+      - name: Start SQL Server
+        run: docker run -d --name kopi-mssql -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=Kopi_Test_Passw0rd!" -p 1433:1433 mcr.microsoft.com/mssql/server:2022-latest
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - run: dotnet build tests/KopiQueue.StressTests -c $CONFIGURATION
+      - name: Run # the runner waits for the server to accept logins
+        run: dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run sqlserver --rcsi ${{ matrix.rcsi }} --duration "$DURATION" --report report.md > /dev/null
+      - name: Report
+        if: always()
+        run: if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stress-sqlserver-2022-rcsi-${{ matrix.rcsi }}
+          path: report.md
+          if-no-files-found: ignore
