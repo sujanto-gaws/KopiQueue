@@ -300,7 +300,7 @@ public sealed class NpgsqlLeaderKillTests(PostgresFixture db) : IClassFixture<Po
 
     private static async Task<string?> LeaderAsync(NpgsqlDataSource ds, string schema)
     {
-        await using var cmd = ds.CreateCommand($"SELECT leader_id FROM {schema}.river_leader");
+        await using var cmd = ds.CreateCommand($"SELECT leader_id FROM {schema}.river_leader WHERE expires_at > now()"); // a resigned lease is expired
         return await cmd.ExecuteScalarAsync(Ct) as string;
     }
 
