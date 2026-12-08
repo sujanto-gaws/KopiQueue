@@ -31,7 +31,7 @@ Task 5.9 covers four things:
 
 ### On CI (GitHub runners)
 
-These numbers come from `bench.yml` on this task's pull request ([#157](https://github.com/sujanto-gaws/KopiQueue/pull/157)), with one run per version. The runners are shared machines, so their speeds are noisy. The logical reads are not: fetch and complete cost 545 and 554 reads per 25 jobs on every version.
+The [M7 report](sqlserver-m7.md) has 15 later CI runs, which put the insert target right at the line on the slower runners. These numbers come from `bench.yml` on this task's pull request ([#157](https://github.com/sujanto-gaws/KopiQueue/pull/157)), with one run per version. The runners are shared machines, so their speeds are noisy. The logical reads are not: fetch and complete cost 545 and 554 reads per 25 jobs on every version.
 
 | | 2019 (15.0.4510) | 2022 (16.0.4325) | 2025 (17.0.5065) |
 |---|---|---|---|

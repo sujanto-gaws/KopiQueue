@@ -29,7 +29,9 @@ On SQL Server, KopiQueue always polls, because it has no equivalent of PostgreSQ
 | By another client or process | At its next poll after the commit |
 
 - **Clients poll every second by default.** The real wait also includes the time the query takes, and is longer if every worker is busy. To make it shorter, lower `FetchPollInterval`, for the client or for one queue.
-- **An interval of 100 ms is fine.** In KopiQueue's [benchmarks](https://github.com/sujanto-gaws/KopiQueue/blob/main/docs/benchmarks/sqlserver-m5.md), a poll that found no jobs used 4 logical reads and about 0.1 ms of CPU. Each client polls each of its queues separately, so the total grows with both.
+- **On average, a job waits half the interval.** Picking it up after the poll took about 2 ms in KopiQueue's [benchmarks](https://github.com/sujanto-gaws/KopiQueue/blob/main/docs/benchmarks/sqlserver-m7.md).
+- **An interval of 100 ms is fine.** In the [benchmarks](https://github.com/sujanto-gaws/KopiQueue/blob/main/docs/benchmarks/sqlserver-m5.md), a poll that found no jobs used 4 logical reads and about 0.1 ms of CPU. Each client polls each of its queues separately, so the total grows with both.
+- **An idle client also reads its queues' pause state** once each `FetchPollInterval`, in one statement for all its queues (see below), and the leader runs maintenance. With one queue and the defaults, that came to about 2.5 statements a second; each more queue added one.
 - **Even "straight away" can mean a short wait**, because each queue waits at least `FetchCooldown` (100 ms by default) between fetches.
 - **[Scheduled jobs and retries](Inserting-Jobs#options)** also depend on `SchedulerInterval`.
 - **`NotificationMode.ListenNotify` isn't supported**, and stops the client from starting. `Auto` and `PollOnly` both poll.
@@ -91,3 +93,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON queue.kopi_queue TO kopi_app;
 ## Bulk inserts
 
 `InsertManyFastAsync` sends JSON batches of up to 1,000 jobs. It doesn't use `SqlBulkCopy`, because that takes page locks, which can block other inserts. Each call is still all or nothing, however many batches it takes.
+
+The server's CPU sets how fast it goes. On GitHub's 4-vCPU runners, with small args and the server on the same machine, a batch of 1,000 took 24–51 ms at the median: about 19,500–41,000 jobs a second, depending on the runner's processor.
