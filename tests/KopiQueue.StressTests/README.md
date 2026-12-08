@@ -74,7 +74,7 @@ PostgreSQL needs about 30 connections per node. Its default of 100 is enough for
 
 **Checking the checks.** `--check-the-checks` breaks one rule on purpose. A job that hangs ignores its cancellation and works 8 s, past its 3 s timeout, and jobs are rescued after 4 s. A rescued job then runs again while its first run goes on. KopiQueue allows this, because workers must stop when cancelled. The run must fail invariant 1.
 
-CI checks this after every run, on each database, with a 90-second run. That run also gives `--restart "echo not-a-restart"`, a restart that changes nothing, so no node goes unhealthy and invariant 7 must fail too.
+CI checks this after every run, on each database, with a 90-second run. That run also gives `--restart "sleep 3"`, a 3-second "restart" that leaves the server up, long enough to be checked. No node goes unhealthy, so invariant 7 must fail too.
 
 ## In CI, and the soak
 

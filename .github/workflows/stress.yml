@@ -58,7 +58,7 @@ jobs:
       - name: Check the checks # a run that plants double runs and fakes its restarts must fail invariants 1 and 7
         run: |
           set +e
-          dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run postgres --duration 90s --check-the-checks --report check-the-checks.md --restart "echo not-a-restart" --restart-every 40s > /dev/null
+          dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run postgres --duration 90s --check-the-checks --report check-the-checks.md --restart "sleep 3" --restart-every 40s > /dev/null
           code=$?
           set -e
           echo "Exit code $code; invariant 1: $(grep -m1 -o '^| 1 | .*' check-the-checks.md | cut -d'|' -f5); invariant 7: $(grep -m1 -o '^| 7 | .*' check-the-checks.md | cut -d'|' -f5)"
@@ -102,7 +102,7 @@ jobs:
       - name: Check the checks # a run that plants double runs and fakes its restarts must fail invariants 1 and 7
         run: |
           set +e
-          dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run sqlserver --rcsi ${{ matrix.rcsi }} --duration 90s --check-the-checks --report check-the-checks.md --restart "echo not-a-restart" --restart-every 40s > /dev/null
+          dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run sqlserver --rcsi ${{ matrix.rcsi }} --duration 90s --check-the-checks --report check-the-checks.md --restart "sleep 3" --restart-every 40s > /dev/null
           code=$?
           set -e
           echo "Exit code $code; invariant 1: $(grep -m1 -o '^| 1 | .*' check-the-checks.md | cut -d'|' -f5); invariant 7: $(grep -m1 -o '^| 7 | .*' check-the-checks.md | cut -d'|' -f5)"
