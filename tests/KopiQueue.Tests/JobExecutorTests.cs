@@ -166,6 +166,12 @@ public sealed partial class JobExecutorTests
             logger: log.For<JobExecutor>());
 
         await executor.ExecuteAsync(Row("ping"), Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        // The timer's thread logs once Cancel returns, after every callback. The cancelled worker can end the attempt on
+        // another thread before that, so wait for the log line, up to 10 s.
+        for (var i = 0; i < 1_000 && log.Count(2113) == 0; i++)
+        {
+            await Task.Delay(10, Ct);
+        }
 
         AssertTimedOutAndLogged(completer, log, "00:00:00.2000000");
         Assert.True(othersRan);
