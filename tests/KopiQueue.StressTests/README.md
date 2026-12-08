@@ -67,7 +67,7 @@ PostgreSQL needs about 30 connections per node. Its default of 100 is enough for
 | 5 | No unique key is held by two jobs | Sampled every 2 s during the run, and at the end. |
 | 6 | No client process crashed (NFR-REL-04) | A node that exits without being killed or stopped. |
 
-**Checking the checks.** `--check-the-checks` breaks one rule on purpose. A job that hangs ignores its cancellation and works 8 s, past its 3 s timeout, and jobs are rescued after 4 s. A rescued job then runs again while its first run goes on. KopiQueue allows this, because workers must stop when cancelled. The run must fail invariant 1, and on PostgreSQL it does.
+**Checking the checks.** `--check-the-checks` breaks one rule on purpose. A job that hangs ignores its cancellation and works 8 s, past its 3 s timeout, and jobs are rescued after 4 s. A rescued job then runs again while its first run goes on. KopiQueue allows this, because workers must stop when cancelled. The run must fail invariant 1. CI checks this after every run, on each database, with a 90-second run.
 
 ## In CI, and the soak
 

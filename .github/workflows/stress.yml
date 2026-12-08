@@ -50,6 +50,15 @@ jobs:
       - run: dotnet build tests/KopiQueue.StressTests -c $CONFIGURATION
       - name: Run # the runner waits for the server to accept connections
         run: dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run postgres --duration "$DURATION" --report report.md > /dev/null
+      - name: Check the checks # a run that plants double runs must fail, and on invariant 1
+        run: |
+          set +e
+          dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run postgres --duration 90s --check-the-checks --report check-the-checks.md > /dev/null
+          code=$?
+          set -e
+          echo "Exit code $code; invariant 1: $(grep -o '^| 1 | .*' check-the-checks.md | cut -d'|' -f5)"
+          [ "$code" -eq 1 ]
+          grep -q '^| 1 | .*| \*\*Violated\*\* |' check-the-checks.md
       - name: Report
         if: always()
         run: if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
@@ -84,6 +93,15 @@ jobs:
       - run: dotnet build tests/KopiQueue.StressTests -c $CONFIGURATION
       - name: Run # the runner waits for the server to accept logins
         run: dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run sqlserver --rcsi ${{ matrix.rcsi }} --duration "$DURATION" --report report.md > /dev/null
+      - name: Check the checks # a run that plants double runs must fail, and on invariant 1
+        run: |
+          set +e
+          dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run sqlserver --rcsi ${{ matrix.rcsi }} --duration 90s --check-the-checks --report check-the-checks.md > /dev/null
+          code=$?
+          set -e
+          echo "Exit code $code; invariant 1: $(grep -o '^| 1 | .*' check-the-checks.md | cut -d'|' -f5)"
+          [ "$code" -eq 1 ]
+          grep -q '^| 1 | .*| \*\*Violated\*\* |' check-the-checks.md
       - name: Report
         if: always()
         run: if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
