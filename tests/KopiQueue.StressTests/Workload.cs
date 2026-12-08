@@ -58,10 +58,12 @@ internal sealed class WorkWorker(RunLog log) : Worker<WorkArgs>
     public override async Task WorkAsync(Job<WorkArgs> job, CancellationToken cancellationToken)
     {
         var snoozes = job.Metadata["snoozes"]?.GetValue<int>() ?? 0;
-        var run = await log.StartAsync(job.Id, job.Attempt, snoozes, cancellationToken);
-        var outcome = "error";
+        var run = log.NewRun(job.Id, job.Attempt, snoozes);
+        var outcome = "nostart";
         try
         {
+            await log.StartAsync(run, cancellationToken);
+            outcome = "error";
             var args = job.Args;
             if (args.Hang && job.Attempt == 1 && Node.Sabotaged)
             {
@@ -96,7 +98,7 @@ internal sealed class WorkWorker(RunLog log) : Worker<WorkArgs>
 
             outcome = "ok";
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (outcome != "nostart")
         {
             outcome = "cancelled";
             throw;
@@ -113,14 +115,16 @@ internal sealed class UniqueWorker(RunLog log) : Worker<UniqueArgs>
     public override async Task WorkAsync(Job<UniqueArgs> job, CancellationToken cancellationToken)
     {
         var snoozes = job.Metadata["snoozes"]?.GetValue<int>() ?? 0;
-        var run = await log.StartAsync(job.Id, job.Attempt, snoozes, cancellationToken);
-        var outcome = "error";
+        var run = log.NewRun(job.Id, job.Attempt, snoozes);
+        var outcome = "nostart";
         try
         {
+            await log.StartAsync(run, cancellationToken);
+            outcome = "error";
             await Task.Delay(50, cancellationToken);
             outcome = "ok";
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (outcome != "nostart")
         {
             outcome = "cancelled";
             throw;
@@ -132,52 +136,61 @@ internal sealed class UniqueWorker(RunLog log) : Worker<UniqueArgs>
     }
 }
 
+/// <summary>A worker run, as the node keys it.</summary>
+internal sealed record Run(string Key, long Job, int Attempt, int Snoozes, long Started);
+
 /// <summary>
 /// Records each worker run in <c>stress_run</c>, outside the job's own statements: its start before the work, its end
-/// after. If the start can't be written, the attempt fails before it works. An end that can't be written within about 10 s
-/// is left open and reported to the runner on standard error; the checks leave such a run out.
+/// after. If the start can't be written, the attempt fails before it works, and its end is still written, with the outcome
+/// <c>nostart</c>: the start may have been committed by a session killed before it replied. An end that can't be written
+/// within about 30 s is left open and reported to the runner on standard error; the checks leave such a run out.
 /// </summary>
 internal sealed class RunLog(Dialect dialect, string clientId)
 {
-    public async Task<long> StartAsync(long job, int attempt, int snoozes, CancellationToken cancellationToken)
+    private long _sequence;
+
+    /// <summary>Starts a run: records it, or throws, and then the run must still be ended with <c>nostart</c>.</summary>
+    public async Task StartAsync(Run run, CancellationToken cancellationToken)
     {
         await using var connection = await dialect.OpenAsync(cancellationToken);
-        await using var command = Sql.Command(
-            connection,
-            dialect.StartRunSql,
-            ("@job", job), ("@attempt", attempt), ("@snoozes", snoozes), ("@client", clientId), ("@started", Now()));
-        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture);
+        await using var command = Sql.Command(connection, dialect.StartRunSql, Parameters(run));
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public async Task EndAsync(long run, string outcome)
+    public Run NewRun(long job, int attempt, int snoozes) =>
+        new(FormattableString.Invariant($"{clientId}:{Interlocked.Increment(ref _sequence)}"), job, attempt, snoozes, Now());
+
+    public async Task EndAsync(Run run, string outcome)
     {
-        var finished = Now();
+        var end = Parameters(run).Concat([("@finished", (object)Now()), ("@outcome", outcome)]).ToArray();
         for (var attempt = 1; ; attempt++)
         {
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 await using var connection = await dialect.OpenAsync(timeout.Token);
-                await using var command = Sql.Command(connection, dialect.EndRunSql, ("@id", run), ("@finished", finished), ("@outcome", outcome));
+                await using var command = Sql.Command(connection, dialect.EndRunSql, end);
                 await command.ExecuteNonQueryAsync(timeout.Token);
                 return;
             }
 #pragma warning disable CA1031 // A killed session or an outage: try again, then give up and say so.
-            catch (Exception e) when (attempt < 5)
+            catch (Exception) when (attempt < 5)
 #pragma warning restore CA1031
             {
-                _ = e;
                 await Task.Delay(TimeSpan.FromSeconds(1));
             }
 #pragma warning disable CA1031
             catch (Exception e)
 #pragma warning restore CA1031
             {
-                await Console.Error.WriteLineAsync($"run-end-lost {run} {e.GetType().Name}");
+                await Console.Error.WriteLineAsync($"run-end-lost {run.Key} {e.GetType().Name}");
                 return;
             }
         }
     }
 
     public static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    private (string, object)[] Parameters(Run run) =>
+        [("@key", run.Key), ("@job", run.Job), ("@attempt", run.Attempt), ("@snoozes", run.Snoozes), ("@client", clientId), ("@started", run.Started)];
 }

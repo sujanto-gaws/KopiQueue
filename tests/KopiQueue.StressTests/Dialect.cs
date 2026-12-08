@@ -54,13 +54,22 @@ internal abstract class Dialect : IAsyncDisposable
 
     public abstract string Runs { get; }
 
-    /// <summary>Creates <see cref="Runs"/>: one row per worker run, its times in Unix milliseconds of the node's clock.</summary>
+    /// <summary>
+    /// Creates <see cref="Runs"/>: one row per worker run, keyed by the node (<c>run_key</c>), its times in Unix
+    /// milliseconds of the node's clock.
+    /// </summary>
     public abstract string CreateRunsSql { get; }
 
-    /// <summary>Records a run's start (<c>@job</c>, <c>@attempt</c>, <c>@snoozes</c>, <c>@client</c>, <c>@started</c>), returning its id.</summary>
-    public abstract string StartRunSql { get; }
+    /// <summary>Records a run's start: <c>@key</c>, <c>@job</c>, <c>@attempt</c>, <c>@snoozes</c>, <c>@client</c>, <c>@started</c>.</summary>
+    public string StartRunSql =>
+        $"INSERT INTO {Runs} (run_key, job_id, attempt, snoozes, client_id, started_ms) VALUES (@key, @job, @attempt, @snoozes, @client, @started)";
 
-    public string EndRunSql => $"UPDATE {Runs} SET finished_ms = @finished, outcome = @outcome WHERE id = @id";
+    /// <summary>
+    /// Records a run's end, <c>@finished</c> and <c>@outcome</c>, with the start's parameters too. It inserts the whole row
+    /// if the start isn't there: a start whose session was killed may or may not have been written. A start that arrives
+    /// later then fails on <c>run_key</c>, so the run is never left open.
+    /// </summary>
+    public abstract string EndRunSql { get; }
 
     public string UnfinishedSql => $"SELECT COUNT(*) FROM {Job} WHERE state NOT IN {Finalized}";
 
@@ -102,12 +111,15 @@ internal sealed class PostgresDialect(string connectionString, string schema) : 
 
     public override string CreateRunsSql => $"""
         CREATE TABLE {Runs} (
-          id bigserial PRIMARY KEY, job_id bigint NOT NULL, attempt int NOT NULL, snoozes int NOT NULL, client_id text NOT NULL,
+          run_key text PRIMARY KEY, job_id bigint NOT NULL, attempt int NOT NULL, snoozes int NOT NULL, client_id text NOT NULL,
           started_ms bigint NOT NULL, finished_ms bigint, outcome text)
         """;
 
-    public override string StartRunSql =>
-        $"INSERT INTO {Runs} (job_id, attempt, snoozes, client_id, started_ms) VALUES (@job, @attempt, @snoozes, @client, @started) RETURNING id";
+    public override string EndRunSql => $"""
+        INSERT INTO {Runs} (run_key, job_id, attempt, snoozes, client_id, started_ms, finished_ms, outcome)
+        VALUES (@key, @job, @attempt, @snoozes, @client, @started, @finished, @outcome)
+        ON CONFLICT (run_key) DO UPDATE SET finished_ms = EXCLUDED.finished_ms, outcome = EXCLUDED.outcome
+        """;
 
     public override string InconsistentFinalizedSql =>
         $"SELECT COUNT(*) FROM {Job} WHERE (finalized_at IS NULL) <> (state NOT IN {Finalized})";
@@ -143,12 +155,16 @@ internal sealed class SqlServerDialect(string connectionString) : Dialect
 
     public override string CreateRunsSql => $"""
         CREATE TABLE {Runs} (
-          id bigint IDENTITY(1,1) PRIMARY KEY, job_id bigint NOT NULL, attempt int NOT NULL, snoozes int NOT NULL,
+          run_key nvarchar(200) NOT NULL PRIMARY KEY, job_id bigint NOT NULL, attempt int NOT NULL, snoozes int NOT NULL,
           client_id nvarchar(128) NOT NULL, started_ms bigint NOT NULL, finished_ms bigint NULL, outcome varchar(16) NULL)
         """;
 
-    public override string StartRunSql =>
-        $"INSERT INTO {Runs} (job_id, attempt, snoozes, client_id, started_ms) OUTPUT inserted.id VALUES (@job, @attempt, @snoozes, @client, @started)";
+    public override string EndRunSql => $"""
+        UPDATE {Runs} SET finished_ms = @finished, outcome = @outcome WHERE run_key = @key;
+        IF @@ROWCOUNT = 0
+          INSERT INTO {Runs} (run_key, job_id, attempt, snoozes, client_id, started_ms, finished_ms, outcome)
+          VALUES (@key, @job, @attempt, @snoozes, @client, @started, @finished, @outcome);
+        """;
 
     public override string InconsistentFinalizedSql => $"""
         SELECT COUNT(*) FROM {Job}
