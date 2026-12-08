@@ -33,7 +33,7 @@ dotnet run --project bench/KopiQueue.Benchmarks -c Release -- sqlserver > report
 ```
 
 It creates a database named `kopi_bench_<UTC time>` on that server, migrates it, measures, and drops it. The login
-needs `CREATE DATABASE` and `VIEW SERVER STATE`, for the plan-cache statistics. A full run takes about five minutes.
+needs `CREATE DATABASE` and `VIEW SERVER STATE`, for the plan-cache statistics. A full run takes about six minutes on a GitHub runner.
 
 Options:
 
