@@ -328,7 +328,7 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
 
     /// <summary>Waits until no job is running.</summary>
     public Task WaitForRunningAsync(CancellationToken cancellationToken) =>
-        Task.WhenAll(_running.Values.Select(r => r.Task)).WaitAsync(cancellationToken);
+        Task.WhenAll(_running.Values.Select(r => r.Run.Unwrap())).WaitAsync(cancellationToken);
 
     /// <summary>
     /// Cancels every running job's token, then waits at most the grace period for them to finish. If a worker's
@@ -544,11 +544,10 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
 
     private void Start(JobRow job)
     {
-        var running = new RunningJob(new CancellationTokenSource());
-
-        // Created unstarted and registered first, so a stop that looks at the running set always sees the real task.
-        var run = new Task<Task>(() => RunJobAsync(job, running));
-        running.Task = run.Unwrap();
+        // Created unstarted and registered first, so a stop that looks at the running set always sees the real task. The
+        // job is the task's state, so no closure is allocated, and the task is unwrapped only when a stop waits for it.
+        var running = new RunningJob(this, job, new CancellationTokenSource());
+        var run = running.Run;
         bool added;
         bool cancelled;
         lock (_cancelLock)
@@ -635,12 +634,27 @@ internal sealed partial class Producer : IStartStopService, IAsyncDisposable
     [LoggerMessage(EventId = 2010, Level = LogLevel.Error, Message = "A cancellation callback of job {JobId} of queue {Queue} failed; the job's token is cancelled all the same")]
     private partial void LogCancelCallbackFailed(Exception exception, long jobId, string queue);
 
-    private sealed class RunningJob(CancellationTokenSource cancellation)
+    private sealed class RunningJob
     {
-        /// <summary>Cancelled by an external cancel of this job only; the hard stop has its own token.</summary>
-        public CancellationTokenSource Cancellation { get; } = cancellation;
+        public RunningJob(Producer producer, JobRow job, CancellationTokenSource cancellation)
+        {
+            Producer = producer;
+            Job = job;
+            Cancellation = cancellation;
+            Run = new Task<Task>(static state => ((RunningJob)state!).RunAsync(), this);
+        }
 
-        public Task Task { get; set; } = Task.CompletedTask;
+        public Producer Producer { get; }
+
+        public JobRow Job { get; }
+
+        /// <summary>Cancelled by an external cancel of this job only; the hard stop has its own token.</summary>
+        public CancellationTokenSource Cancellation { get; }
+
+        /// <summary>The job's run, created unstarted; its result is the run's own task.</summary>
+        public Task<Task> Run { get; }
+
+        private Task RunAsync() => Producer.RunJobAsync(Job, this);
     }
 
     /// <summary>How fetching goes, for the health checks.</summary>

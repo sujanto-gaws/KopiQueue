@@ -97,6 +97,37 @@ public sealed class JobCompleterTests
     }
 
     [Fact]
+    public async Task Rows_returned_out_of_id_order_are_still_matched_to_their_completions()
+    {
+        // The drivers return rows in ID order, and the completer looks them up by binary search; any other order must
+        // still match each row to its own completion.
+        var (driver, time) = (new FakeDriver { Unordered = true }, new FakeTimeProvider());
+        driver.StoredState[3] = JobState.Cancelled;
+        var reported = new ConcurrentQueue<CompletedJob>();
+        await using var completer = Batch(driver, time, onCompleted: batch =>
+        {
+            foreach (var c in batch)
+            {
+                reported.Enqueue(c);
+            }
+        });
+        await completer.StartAsync(Ct);
+
+        foreach (var id in new long[] { 3, 1, 5000, 2 })
+        {
+            await completer.CompleteAsync(Completion(id), Ct);
+        }
+
+        await AdvanceUntil(time, () => reported.Count == 4);
+
+        Assert.All(reported.Where(c => c.Row is not null), c => Assert.Equal(c.Completion.Job.Id, c.Row!.Id));
+        var byId = reported.ToDictionary(c => c.Completion.Job.Id);
+        Assert.Equal(JobState.Cancelled, byId[3].Row!.State);
+        Assert.Equal(JobState.Completed, byId[1].Row!.State);
+        Assert.Null(byId[5000].Row);
+    }
+
+    [Fact]
     public async Task Failed_writes_are_retried_with_a_doubling_delay_up_to_the_maximum()
     {
         var time = new FakeTimeProvider();
@@ -369,6 +400,9 @@ public sealed class JobCompleterTests
 
         public int FailNext { get; set; }
 
+        /// <summary>Return the rows in descending ID order, unlike the real drivers.</summary>
+        public bool Unordered { get; init; }
+
         public Task? Gate { get; set; }
 
         public TimeProvider Clock { get; set; } = TimeProvider.System;
@@ -490,7 +524,8 @@ public sealed class JobCompleterTests
                 _batches.Add([.. jobs]);
             }
 
-            return [.. jobs.Where(j => j.Id < 1000).OrderBy(j => j.Id).Select(j =>
+            var stored = jobs.Where(j => j.Id < 1000);
+            return [.. (Unordered ? stored.OrderByDescending(j => j.Id) : stored.OrderBy(j => j.Id)).Select(j =>
             {
                 var row = Row(j.Id);
                 return new JobRow
