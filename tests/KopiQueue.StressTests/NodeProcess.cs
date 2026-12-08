@@ -9,6 +9,8 @@ internal sealed class NodeProcess : IDisposable
     private readonly Process _process;
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly List<(long At, bool Leader)> _leadership = [];
+    private readonly List<(long At, string Status)> _health = [];
+    private readonly List<(long At, string Text)> _elector = [];
     private readonly Queue<string> _errors = new();
     private int _errorCount;
     private int _lostRunEnds;
@@ -59,6 +61,33 @@ internal sealed class NodeProcess : IDisposable
             }
         }
     }
+
+    /// <summary>The node's health changes, as it printed them: <c>Healthy</c>, <c>Degraded</c> or <c>Unhealthy</c>.</summary>
+    public IReadOnlyList<(long At, string Status)> Health
+    {
+        get
+        {
+            lock (_health)
+            {
+                return [.. _health];
+            }
+        }
+    }
+
+    /// <summary>The elector's failures, as the node printed them.</summary>
+    public IReadOnlyList<(long At, string Text)> ElectorEvents
+    {
+        get
+        {
+            lock (_elector)
+            {
+                return [.. _elector];
+            }
+        }
+    }
+
+    /// <summary>When it printed <c>ready</c>, in Unix milliseconds of the runner's clock.</summary>
+    public long? ReadyAt { get; private set; }
 
     /// <summary>It exited without being killed or asked to stop: a crash, which NFR-REL-04 rules out.</summary>
     public bool Crashed => _process.HasExited && KilledAt is null && !Stopping;
@@ -168,7 +197,22 @@ internal sealed class NodeProcess : IDisposable
 
         if (line == "ready")
         {
+            ReadyAt = RunLog.Now();
             _ready.TrySetResult();
+        }
+        else if (line.StartsWith("elector ", StringComparison.Ordinal) && line.Split(' ', 3) is [_, var failedAt, var text])
+        {
+            lock (_elector)
+            {
+                _elector.Add((long.Parse(failedAt, CultureInfo.InvariantCulture), text.Length > 200 ? text[..200] : text));
+            }
+        }
+        else if (line.StartsWith("health ", StringComparison.Ordinal) && line.Split(' ') is [_, var status, var changedAt])
+        {
+            lock (_health)
+            {
+                _health.Add((long.Parse(changedAt, CultureInfo.InvariantCulture), status));
+            }
         }
         else if (line.StartsWith("leader", StringComparison.Ordinal) && line.Split(' ') is [var change, var at])
         {

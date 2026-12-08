@@ -16,6 +16,8 @@ internal sealed record Check(int Number, string Name, string Requirements, bool 
 /// <item>At most one client believes it leads at any time.</item>
 /// <item>No unique key is held by two jobs (sampled during the run, and at the end).</item>
 /// <item>No client process crashed.</item>
+/// <item>Through each server restart, each client reported itself unhealthy and then healthy again; and each was healthy
+/// when it was stopped (NFR-REL-04).</item>
 /// </list>
 /// </summary>
 internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<NodeProcess> nodes)
@@ -27,6 +29,21 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
     /// </summary>
     private const long LeaderTolerance = 250;
 
+    /// <summary>How soon after the server answers again a client must report itself healthy.</summary>
+    private const long RecoverWithin = 60_000;
+
+    /// <summary>
+    /// How long after the runner sees the server back a client's "unhealthy" still counts: the runner notices first, and a
+    /// client's check, every 500 ms with a 2 s timeout, reports a little later.
+    /// </summary>
+    private const long ReportLag = 5_000;
+
+    /// <summary>
+    /// The shortest outage a client must notice. Its checks run every 500 ms and take a moment, so a shorter one can fall
+    /// between two of them; it is counted, not checked.
+    /// </summary>
+    private const long MinOutageSeen = 1_500;
+
     private static readonly string[] FinalStates = ["completed", "cancelled", "discarded"];
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
@@ -35,25 +52,28 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
     {
         var jobs = await Sql.RowsAsync(db, db.JobsSql, r => new JobRecord(
             r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3),
-            Convert.ToInt32(r.GetValue(4), CultureInfo.InvariantCulture), Convert.ToInt32(r.GetValue(5), CultureInfo.InvariantCulture)));
+            Convert.ToInt32(r.GetValue(4), CultureInfo.InvariantCulture), Convert.ToInt32(r.GetValue(5), CultureInfo.InvariantCulture),
+            r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7)));
         var runs = await Sql.RowsAsync(db, db.RunsSql, r => new RunRecord(
             r.GetInt64(0), Convert.ToInt32(r.GetValue(1), CultureInfo.InvariantCulture), Convert.ToInt32(r.GetValue(2), CultureInfo.InvariantCulture),
             r.GetString(3), r.GetInt64(4), r.IsDBNull(5) ? null : r.GetInt64(5), r.IsDBNull(6) ? null : r.GetString(6)));
 
         return
         [
-            NoRunTwiceAtOnce(runs),
+            NoRunTwiceAtOnce(runs, jobs),
             NoneLost(jobs, runs),
             new Check(3, "`finalized_at` agrees with the state", "NFR-REL-03", await Sql.CountAsync(db, db.InconsistentFinalizedSql) == 0,
                 $"{jobs.Count:N0} jobs checked", []),
             OneLeader(),
             await UniqueAsync(),
             NoCrash(),
+            Outages(),
         ];
     }
 
-    private Check NoRunTwiceAtOnce(List<RunRecord> runs)
+    private Check NoRunTwiceAtOnce(List<RunRecord> runs, List<JobRecord> jobs)
     {
+        var jobById = jobs.ToDictionary(j => j.Id);
         var violations = new List<string>();
         foreach (var twice in runs.GroupBy(r => (r.Job, r.Attempt, r.Snoozes)).Where(g => g.Count() > 1))
         {
@@ -70,7 +90,8 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
             {
                 if (latest is { } before && run.Started < before.End)
                 {
-                    violations.Add($"Job {job.Key}: {run.Client} started attempt {run.Attempt} at {Time(run.Started)}, while {before.Client}'s run went on until {Time(before.End)}");
+                    violations.Add($"Job {job.Key}: {run.Client} started attempt {run.Attempt} at {Time(run.Started)}, while {before.Client}'s run went on until {Time(before.End)}"
+                        + Explain(job, jobById.GetValueOrDefault(job.Key)));
                 }
 
                 var end = run.Finished ?? endOf.GetValueOrDefault(run.Client);
@@ -192,7 +213,8 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
                 var overlap = Math.Min(ordered[i].To, ordered[j].To) - ordered[j].From;
                 if (ordered[i].Client != ordered[j].Client && overlap > LeaderTolerance)
                 {
-                    violations.Add($"{ordered[i].Client} led {Time(ordered[i].From)}–{Time(ordered[i].To)}, and {ordered[j].Client} from {Time(ordered[j].From)}: {overlap} ms together");
+                    violations.Add($"{ordered[i].Client} led {Time(ordered[i].From)}–{Time(ordered[i].To)}, and {ordered[j].Client} from {Time(ordered[j].From)}: {overlap} ms together"
+                        + ElectorEvents(ordered[i].Client, ordered[j].From - 8_000, ordered[i].To));
                 }
             }
         }
@@ -223,12 +245,111 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
             Take([.. crashed.Select(n => $"{n.ClientId} exited with code {n.ExitCode}: {string.Join(" | ", n.LastErrors.TakeLast(3))}")]));
     }
 
+    private Check Outages()
+    {
+        var violations = new List<string>();
+        var outages = tracking.Outages.ToList();
+        var checkedNodes = 0;
+        var tooShort = 0;
+        long slowest = 0;
+        foreach (var outage in outages)
+        {
+            if (outage.Error is not null || outage.UpAt is not { } upAt)
+            {
+                violations.Add($"Restart {outage.Number} (`{outage.Command}`) failed: {outage.Error ?? "the server didn't answer again"}");
+                continue;
+            }
+
+            if (upAt - outage.DownAt < MinOutageSeen)
+            {
+                tooShort++;
+                continue;
+            }
+
+            foreach (var node in nodes.Where(n => n.ReadyAt < outage.DownAt))
+            {
+                var end = node.KilledAt ?? node.ExitedAt ?? long.MaxValue;
+                if (end <= upAt)
+                {
+                    continue; // gone before the server came back
+                }
+
+                var health = node.Health;
+                var before = health.LastOrDefault(h => h.At <= outage.DownAt).Status;
+                var unhealthy = health.Where(h => h.Status == "Unhealthy" && h.At > outage.DownAt && h.At <= upAt + ReportLag).Select(h => (long?)h.At).LastOrDefault()
+                    ?? (before == "Unhealthy" ? outage.DownAt : null);
+                if (unhealthy is null)
+                {
+                    violations.Add($"{node.ClientId} never reported itself unhealthy through restart {outage.Number}, down {Time(outage.DownAt)}–{Time(upAt)}");
+                    continue;
+                }
+
+                var deadline = Math.Min(upAt + RecoverWithin, end);
+                var healthy = health.FirstOrDefault(h => h.Status == "Healthy" && h.At > unhealthy && h.At <= deadline);
+                if (healthy.Status is null)
+                {
+                    if (deadline == upAt + RecoverWithin)
+                    {
+                        violations.Add($"{node.ClientId} wasn't healthy again within {RecoverWithin / 1000} s of restart {outage.Number}'s end at {Time(upAt)}: {string.Join(", ", health.Where(h => h.At > outage.DownAt).Take(5).Select(h => $"{h.Status} {Time(h.At)}"))}");
+                    }
+
+                    continue;
+                }
+
+                checkedNodes++;
+                slowest = Math.Max(slowest, healthy.At - upAt);
+            }
+        }
+
+        var stopped = nodes.Where(n => n.Stopping && n.KilledAt is null).ToList();
+        foreach (var node in stopped.Where(n => LastStatus(n) is not "Healthy"))
+        {
+            violations.Add($"{node.ClientId} was {LastStatus(node) ?? "never checked"} when it was stopped");
+        }
+
+        var summary = outages.Count == 0
+            ? $"No restarts in this run; {stopped.Count:N0} nodes checked when stopped"
+            : $"{outages.Count:N0} restarts, the server down {Seconds(outages.Where(o => o.UpAt is not null).Select(o => o.UpAt!.Value - o.DownAt))}; "
+              + $"{checkedNodes:N0} times a node went unhealthy and recovered, at most {Math.Max(0, slowest) / 1000.0:N1} s after the server"
+              + (tooShort > 0 ? $"; {tooShort:N0} restarts under {MinOutageSeen / 1000.0:N1} s not checked" : "")
+              + $"; {stopped.Count:N0} nodes checked when stopped";
+        return new Check(7, "Clients report an outage, and recover from it", "NFR-REL-04", violations.Count == 0, summary, Take(violations));
+    }
+
+    /// <summary>A client's elector failures in a window, and the restarts in it, to explain a leadership violation.</summary>
+    private string ElectorEvents(string client, long from, long to)
+    {
+        var events = nodes.Where(n => n.ClientId == client).SelectMany(n => n.ElectorEvents).Where(e => e.At >= from && e.At <= to)
+            .Select(e => $"{Time(e.At)} {e.Text}")
+            .Concat(tracking.Outages.Where(o => o.DownAt <= to && (o.UpAt ?? to) >= from).Select(o => $"{Time(o.DownAt)}–{(o.UpAt is { } up ? Time(up) : "?")} restart {o.Number}"))
+            .ToList();
+        return events.Count == 0 ? "" : $"; {client}'s elector failures and the restarts before: {string.Join("; ", events)}";
+    }
+
+    private static string? LastStatus(NodeProcess node) => node.Health is { Count: > 0 } health ? health[^1].Status : null;
+
+    private static string Seconds(IEnumerable<long> durations)
+    {
+        var list = durations.ToList();
+        return list.Count == 0 ? "—" : $"{list.Min() / 1000.0:N1}–{list.Max() / 1000.0:N1} s";
+    }
+
     private static List<string> Take(List<string> violations) =>
         violations.Count <= 10 ? violations : [.. violations.Take(10), $"… and {violations.Count - 10} more"];
 
     private static string Time(long ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms).ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
 
-    private sealed record JobRecord(long Id, string State, string Kind, string Args, int Attempt, int MaxAttempts);
+    /// <summary>Every run of a job, and its row at the end, to explain a violation of invariant 1.</summary>
+    private string Explain(IEnumerable<RunRecord> runs, JobRecord? job)
+    {
+        var lines = runs.OrderBy(r => r.Started).Select(r =>
+            $"attempt {r.Attempt}, snoozed {r.Snoozes}, {r.Client} {Time(r.Started)}–{(r.Finished is { } f ? Time(f) : "open")} {r.Outcome ?? "?"}");
+        var row = job is null ? "not in the table" : $"{job.State}, attempt {job.Attempt}, args {job.Args}, metadata {job.Metadata}, errors {job.Errors}";
+        var restarts = tracking.Outages.Select(o => $"{Time(o.DownAt)}–{(o.UpAt is { } up ? Time(up) : "?")}");
+        return $". Runs: {string.Join("; ", lines)}. At the end: {row}. Restarts: {string.Join(", ", restarts)}";
+    }
+
+    private sealed record JobRecord(long Id, string State, string Kind, string Args, int Attempt, int MaxAttempts, string? Metadata, string? Errors);
 
     private sealed record RunRecord(long Job, int Attempt, int Snoozes, string Client, long Started, long? Finished, string? Outcome);
 }

@@ -1,3 +1,5 @@
+using System.Threading.Channels;
+
 namespace KopiQueue.StressTests;
 
 /// <summary>
@@ -142,55 +144,124 @@ internal sealed record Run(string Key, long Job, int Attempt, int Snoozes, long 
 /// <summary>
 /// Records each worker run in <c>stress_run</c>, outside the job's own statements: its start before the work, its end
 /// after. If the start can't be written, the attempt fails before it works, and its end is still written, with the outcome
-/// <c>nostart</c>: the start may have been committed by a session killed before it replied. An end that can't be written
-/// within about 30 s is left open and reported to the runner on standard error; the checks leave such a run out.
+/// <c>nostart</c>: the start may have been committed by a session killed before it replied.
 /// </summary>
-internal sealed class RunLog(Dialect dialect, string clientId)
+/// <remarks>
+/// The worker writes the end itself for up to about 2 s, so that it is written before KopiQueue records the attempt's
+/// outcome and another attempt can start. During an outage that fails, and the end, with the time the run really ended,
+/// goes to a background writer that retries until the server is back; the worker doesn't wait for it past its job's
+/// rescue threshold. An end still unwritten when the node stops is reported to the runner on standard error, and the checks
+/// leave that run out.
+/// </remarks>
+internal sealed class RunLog
 {
+    private static readonly TimeSpan InlineFor = TimeSpan.FromSeconds(2);
+
+    private readonly Dialect _dialect;
+    private readonly string _clientId;
+    private readonly Channel<(string Key, (string, object)[] Parameters)> _pending = Channel.CreateUnbounded<(string, (string, object)[])>();
+    private readonly Task _writer;
     private long _sequence;
+
+    public RunLog(Dialect dialect, string clientId)
+    {
+        _dialect = dialect;
+        _clientId = clientId;
+        _writer = Task.Run(WriteLaterAsync);
+    }
 
     /// <summary>Starts a run: records it, or throws, and then the run must still be ended with <c>nostart</c>.</summary>
     public async Task StartAsync(Run run, CancellationToken cancellationToken)
     {
-        await using var connection = await dialect.OpenAsync(cancellationToken);
-        await using var command = Sql.Command(connection, dialect.StartRunSql, Parameters(run));
+        await using var connection = await _dialect.OpenAsync(cancellationToken);
+        await using var command = Sql.Command(connection, _dialect.StartRunSql, Parameters(run));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public Run NewRun(long job, int attempt, int snoozes) =>
-        new(FormattableString.Invariant($"{clientId}:{Interlocked.Increment(ref _sequence)}"), job, attempt, snoozes, Now());
+        new(FormattableString.Invariant($"{_clientId}:{Interlocked.Increment(ref _sequence)}"), job, attempt, snoozes, Now());
 
     public async Task EndAsync(Run run, string outcome)
     {
-        var end = Parameters(run).Concat([("@finished", (object)Now()), ("@outcome", outcome)]).ToArray();
-        for (var attempt = 1; ; attempt++)
+        (string, object)[] end = [.. Parameters(run), ("@finished", Now()), ("@outcome", outcome)];
+        using var inline = new CancellationTokenSource(InlineFor);
+        while (true)
         {
             try
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                await using var connection = await dialect.OpenAsync(timeout.Token);
-                await using var command = Sql.Command(connection, dialect.EndRunSql, end);
-                await command.ExecuteNonQueryAsync(timeout.Token);
+                await WriteEndAsync(end, inline.Token);
                 return;
             }
-#pragma warning disable CA1031 // A killed session or an outage: try again, then give up and say so.
-            catch (Exception) when (attempt < 5)
+#pragma warning disable CA1031 // A killed session or an outage: try again, then leave it to the background writer.
+            catch (Exception) when (!inline.IsCancellationRequested)
 #pragma warning restore CA1031
             {
-                await Task.Delay(TimeSpan.FromSeconds(1));
+                try
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(200), inline.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                }
             }
 #pragma warning disable CA1031
-            catch (Exception e)
+            catch (Exception)
 #pragma warning restore CA1031
             {
-                await Console.Error.WriteLineAsync($"run-end-lost {run.Key} {e.GetType().Name}");
+                _pending.Writer.TryWrite((run.Key, end));
                 return;
             }
         }
     }
 
+    /// <summary>Waits up to <paramref name="timeout"/> for the ends left to the background writer, and reports any it couldn't write.</summary>
+    public async Task FlushAsync(TimeSpan timeout)
+    {
+        _pending.Writer.TryComplete();
+        try
+        {
+            await _writer.WaitAsync(timeout);
+        }
+        catch (TimeoutException)
+        {
+            while (_pending.Reader.TryRead(out var lost))
+            {
+                await Console.Error.WriteLineAsync($"run-end-lost {lost.Key}");
+            }
+        }
+    }
+
+    private async Task WriteLaterAsync()
+    {
+        await foreach (var (_, end) in _pending.Reader.ReadAllAsync())
+        {
+            while (true)
+            {
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    await WriteEndAsync(end, timeout.Token);
+                    break;
+                }
+#pragma warning disable CA1031 // The server is still down: try again.
+                catch (Exception)
+#pragma warning restore CA1031
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1));
+                }
+            }
+        }
+    }
+
+    private async Task WriteEndAsync((string, object)[] end, CancellationToken cancellationToken)
+    {
+        await using var connection = await _dialect.OpenAsync(cancellationToken);
+        await using var command = Sql.Command(connection, _dialect.EndRunSql, end);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     public static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
     private (string, object)[] Parameters(Run run) =>
-        [("@key", run.Key), ("@job", run.Job), ("@attempt", run.Attempt), ("@snoozes", run.Snoozes), ("@client", clientId), ("@started", run.Started)];
+        [("@key", run.Key), ("@job", run.Job), ("@attempt", run.Attempt), ("@snoozes", run.Snoozes), ("@client", _clientId), ("@started", run.Started)];
 }

@@ -11,7 +11,7 @@ internal enum StressDriver
 
 /// <summary>
 /// A run's settings, from the command line:
-/// <c>run postgres|sqlserver [--duration 20m] [--nodes 4] [--seed 1] [--rate 150] [--fault-every 4s] [--rcsi on|off] [--report path] [--keep] [--check-the-checks]</c>.
+/// <c>run postgres|sqlserver [--duration 20m] [--nodes 4] [--seed 1] [--rate 150] [--fault-every 4s] [--rcsi on|off] [--restart command]... [--restart-every 4m] [--report path] [--keep] [--check-the-checks]</c>.
 /// </summary>
 internal sealed record StressSettings
 {
@@ -34,6 +34,16 @@ internal sealed record StressSettings
 
     /// <summary>SQL Server only: READ_COMMITTED_SNAPSHOT on the run's database (NFR-REL-06). Default: off, as on a new server.</summary>
     public bool ReadCommittedSnapshot { get; init; }
+
+    /// <summary>
+    /// Shell commands that restart the database server, used in turn, one every <see cref="RestartEvery"/>; none by default.
+    /// The runner never restarts a server unless given one. An outage is a fault like the others: the run checks that no
+    /// node crashes, that each reports itself unhealthy and then healthy again (NFR-REL-04), and that the invariants hold.
+    /// </summary>
+    public IReadOnlyList<string> Restarts { get; init; } = [];
+
+    /// <summary>The time between restarts; each wait is 75–125% of it.</summary>
+    public TimeSpan RestartEvery { get; init; } = TimeSpan.FromMinutes(4);
 
     /// <summary>
     /// Breaks a rule on purpose, to show the checks catch it: hanging jobs ignore their timeout and are rescued while they
@@ -75,6 +85,8 @@ internal sealed record StressSettings
                 "--rate" => settings with { Rate = double.Parse(Value(), CultureInfo.InvariantCulture) },
                 "--fault-every" => settings with { FaultEvery = ParseTime(Value()) },
                 "--rcsi" => settings with { ReadCommittedSnapshot = Value() == "on" },
+                "--restart" => settings with { Restarts = [.. settings.Restarts, Value()] },
+                "--restart-every" => settings with { RestartEvery = ParseTime(Value()) },
                 "--report" => settings with { ReportPath = Value() },
                 "--check-the-checks" => settings with { CheckTheChecks = true },
                 "--keep" => settings with { Keep = true },

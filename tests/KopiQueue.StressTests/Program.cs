@@ -22,6 +22,6 @@ switch (args)
 
         return await new StressRun(settings).RunAsync();
     default:
-        await Console.Error.WriteLineAsync("usage: KopiQueue.StressTests run postgres|sqlserver [--duration 20m] [--nodes 4] [--seed n] [--rate 150] [--fault-every 4s] [--rcsi on|off] [--report path] [--keep] [--check-the-checks]");
+        await Console.Error.WriteLineAsync("usage: KopiQueue.StressTests run postgres|sqlserver [--duration 20m] [--nodes 4] [--seed n] [--rate 150] [--fault-every 4s] [--rcsi on|off] [--restart command]... [--restart-every 4m] [--report path] [--keep] [--check-the-checks]");
         return 2;
 }

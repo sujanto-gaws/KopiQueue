@@ -84,7 +84,8 @@ internal abstract class Dialect : IAsyncDisposable
 
     public string RunsSql => $"SELECT job_id, attempt, snoozes, client_id, started_ms, finished_ms, outcome FROM {Runs}";
 
-    public string LeaderSql => $"SELECT leader_id FROM {Leader}";
+    /// <summary>The client whose lease is unexpired, if any: a resignation may leave an expired row.</summary>
+    public abstract string LeaderSql { get; }
 
     /// <summary>Sessions whose application name is like <c>@prefix</c>: id and name.</summary>
     public abstract string SessionsSql { get; }
@@ -106,6 +107,8 @@ internal sealed class PostgresDialect(string connectionString, string schema) : 
     public override string Job => $"{schema}.river_job";
 
     public override string Leader => $"{schema}.river_leader";
+
+    public override string LeaderSql => $"SELECT leader_id FROM {Leader} WHERE expires_at > now()";
 
     public override string Runs => $"{schema}.stress_run";
 
@@ -131,7 +134,7 @@ internal sealed class PostgresDialect(string connectionString, string schema) : 
           GROUP BY unique_key HAVING COUNT(*) > 1) AS g
         """;
 
-    public override string JobsSql => $"SELECT id, state::text, kind, args::text, attempt, max_attempts FROM {Job}";
+    public override string JobsSql => $"SELECT id, state::text, kind, args::text, attempt, max_attempts, metadata::text, errors::text FROM {Job}";
 
     public override string SessionsSql =>
         "SELECT pid::bigint, application_name FROM pg_stat_activity WHERE application_name LIKE @prefix AND pid <> pg_backend_pid()";
@@ -150,6 +153,8 @@ internal sealed class SqlServerDialect(string connectionString) : Dialect
     public override string Job => "dbo.kopi_job";
 
     public override string Leader => "dbo.kopi_leader";
+
+    public override string LeaderSql => $"SELECT leader_id FROM {Leader} WHERE expires_at > SYSUTCDATETIME()";
 
     public override string Runs => "dbo.stress_run";
 
@@ -177,7 +182,7 @@ internal sealed class SqlServerDialect(string connectionString) : Dialect
           GROUP BY unique_key HAVING COUNT(*) > 1) AS g
         """;
 
-    public override string JobsSql => $"SELECT id, state, kind, args, attempt, max_attempts FROM {Job}";
+    public override string JobsSql => $"SELECT id, state, kind, args, attempt, max_attempts, metadata, errors FROM {Job}";
 
     public override string SessionsSql =>
         "SELECT CAST(session_id AS bigint), program_name FROM sys.dm_exec_sessions WHERE program_name LIKE @prefix AND session_id <> @@SPID";
