@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The stress and chaos suite (plan task 7.2, NFR-REL-01..06; plan §7). A console runner, not an xUnit project: one run
+    lasts minutes in CI, or 72 hours as the soak. It starts KopiQueue clients as its own child processes ("node" mode),
+    inserts a mixed workload, injects faults and checks the invariants of plan §7. See README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\KopiQueue\KopiQueue.csproj" />
+    <ProjectReference Include="..\..\src\KopiQueue.Npgsql\KopiQueue.Npgsql.csproj" />
+    <ProjectReference Include="..\..\src\KopiQueue.SqlServer\KopiQueue.SqlServer.csproj" />
+  </ItemGroup>
+
+</Project>
