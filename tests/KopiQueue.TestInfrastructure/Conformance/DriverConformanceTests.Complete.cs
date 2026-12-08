@@ -85,6 +85,43 @@ public abstract partial class DriverConformanceTests<TFixture>
         Assert.Equal("kept", Metadata(rows[1], "note"));
     }
 
+    /// <summary>
+    /// The stress suite (task 7.2) found this: during an outage longer than the rescue threshold, a client could not write
+    /// an attempt's outcome. The rescuer took the job, another client fetched it again, and then the late outcome made the
+    /// running job available, so a third client ran it at the same time.
+    /// </summary>
+    [Fact]
+    public async Task An_outcome_of_an_attempt_that_was_superseded_changes_nothing()
+    {
+        var (executor, tx, jobs) = await RunningAsync(1);
+        await using var _ = tx;
+        var at = Microseconds(DateTimeOffset.UtcNow);
+        var job = jobs[0];
+
+        // Rescued, as the rescuer would, and fetched again: attempt 2 runs.
+        await executor.JobSetStateIfRunningManyAsync(
+            [new JobSetStateParams { Id = job.Id, State = JobState.Available, RanAttempt = 1, Error = new AttemptError { At = at, Attempt = 1, Error = "rescued" } }],
+            Ct);
+        var again = Assert.Single(await executor.JobGetAvailableAsync(new JobGetAvailableParams { Queue = job.Queue, Max = 1, ClientId = "d" }, Ct));
+        Assert.Equal((job.Id, 2), (again.Id, again.Attempt));
+
+        // Attempt 1's outcome, late: nothing changes, not even metadata.
+        var stale = Assert.Single(await executor.JobSetStateIfRunningManyAsync(
+            [new JobSetStateParams
+            {
+                Id = job.Id, State = JobState.Retryable, RanAttempt = 1, ScheduledAt = Later, MetadataUpdates = """{"late": true}""",
+                Error = new AttemptError { At = at, Attempt = 1, Error = "late" },
+            }],
+            Ct));
+        Assert.Equal((JobState.Running, 2, 1), (stale.State, stale.Attempt, stale.Errors.Count));
+        Assert.Null(Metadata(stale, "late"));
+
+        // Attempt 2's outcome applies.
+        var done = Assert.Single(await executor.JobSetStateIfRunningManyAsync(
+            [new JobSetStateParams { Id = job.Id, State = JobState.Completed, RanAttempt = 2, FinalizedAt = at }], Ct));
+        Assert.Equal((JobState.Completed, at), (done.State, done.FinalizedAt!.Value));
+    }
+
     [Fact]
     public async Task A_job_cancelled_while_running_is_cancelled_instead_of_run_again()
     {

@@ -9,3 +9,5 @@ KopiQueue.QueueSettings.FetchCooldown.get -> System.TimeSpan?
 KopiQueue.QueueSettings.FetchCooldown.set -> void
 KopiQueue.QueueSettings.FetchPollInterval.get -> System.TimeSpan?
 KopiQueue.QueueSettings.FetchPollInterval.set -> void
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.RanAttempt.get -> int?
+[KQ0001]KopiQueue.Drivers.JobSetStateParams.RanAttempt.init -> void
