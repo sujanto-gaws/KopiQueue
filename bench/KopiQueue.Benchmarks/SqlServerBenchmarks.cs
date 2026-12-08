@@ -60,6 +60,12 @@ internal sealed class SqlServerBenchmarks(BenchDatabase db, BenchSettings settin
             await PickupLatencyAsync(TimeSpan.FromSeconds(1), settings.Quick ? 5 : 60);
         }
 
+        if (settings.Runs("idle"))
+        {
+            await IdleAsync(1);
+            await IdleAsync(5);
+        }
+
         if (settings.Runs("tempdb"))
         {
             await new SqlServerTempdbLoad(db, settings).RunAsync();
@@ -197,6 +203,43 @@ internal sealed class SqlServerBenchmarks(BenchDatabase db, BenchSettings settin
         // the steadier estimate of the centre (its standard error is the interval / √(12 n); the median's is larger).
         Report.Line($"{Report.Distribution(latencies)}; mean {Report.N(latencies.DefaultIfEmpty().Average(), 1)} ms; " +
                     $"target p50 ≤ {Report.N(pollInterval.TotalMilliseconds / 2 + 30)} ms (NFR-PERF-07)");
+    }
+
+    /// <summary>
+    /// NFR-PERF-06: the commands a started client sends with nothing to do. The client is the only one, so it is the
+    /// leader and runs maintenance too. Counted from SqlClient's diagnostic events after a warm-up, so each count is a
+    /// round trip.
+    /// </summary>
+    private async Task IdleAsync(int queues)
+    {
+        var seconds = settings.Quick ? 10 : 60;
+        Report.Heading($"Idle client: {queues} queue{(queues == 1 ? "" : "s")}, {seconds} s");
+        using var commands = new SqlCommandCounter();
+        var client = new KopiClient(db.Driver, new KopiClientOptions
+        {
+            Queues = Enumerable.Range(0, queues).ToDictionary(q => $"idle_{q}", _ => new QueueOptions { MaxWorkers = 10 }),
+            Workers = new WorkerRegistry().Add(new NoOpWorker()),
+            ClientId = "bench_idle",
+        });
+        await client.StartAsync();
+        IReadOnlyList<(string Statement, int Count)> counted;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10)); // election, first maintenance passes, queue refresh
+            commands.Start();
+            await Task.Delay(TimeSpan.FromSeconds(seconds));
+            counted = commands.Stop();
+        }
+        finally
+        {
+            await client.StopAsync();
+        }
+
+        var total = counted.Sum(c => c.Count);
+        Report.Line($"{Report.N(total)} commands, {Report.N((double)total / seconds, 2)} a second; target about 1 a second per queue, plus maintenance (NFR-PERF-06)\n");
+        Report.Table(
+            ["Statement", "Count", "A second"],
+            counted.OrderByDescending(c => c.Count).Select(c => (IReadOnlyList<string>)[$"`{c.Statement.Replace("|", "\\|", StringComparison.Ordinal)}`", Report.N(c.Count), Report.N((double)c.Count / seconds, 2)]));
     }
 
     /// <summary>A client working <paramref name="queue"/>: polling every second unless told otherwise, as by default.</summary>
