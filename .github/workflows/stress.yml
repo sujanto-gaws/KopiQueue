@@ -7,7 +7,10 @@ name: stress
 #
 # The databases run as plain containers with fixed names rather than as services, so that a run can restart them (NFR-REL-04;
 # for SQL Server, the stand-in for a failover until task 7.4 tests Azure's) and so that PostgreSQL can be given more than
-# its default 100 connections. The restarts alternate a clean stop and a crash, each down for at least 3 s.
+# its default 100 connections. The restarts (--docker) alternate a clean stop and a crash, each down for at least 3 s.
+#
+# The runner checks the jobs as they finish (--check-every), as the soak does, and the nodes' job cleaner deletes them after
+# --retention: within the nightly run, so the checks are tested against the cleaner too.
 on:
   schedule:
     - cron: "0 2 * * *" # daily, 02:00 UTC
@@ -34,6 +37,8 @@ env:
   # A pull request gets a short run; the nightly and manual runs a long one. Both restart the server a few times.
   DURATION: ${{ inputs.duration || (github.event_name == 'pull_request' && '4m') || '20m' }}
   RESTART_EVERY: ${{ inputs.restart_every || (github.event_name == 'pull_request' && '90s') || '4m' }}
+  CHECK_EVERY: ${{ github.event_name == 'pull_request' && '1m' || '2m' }}
+  RETENTION: ${{ github.event_name == 'pull_request' && '8m' || '10m' }}
 
 jobs:
   postgres:
@@ -54,17 +59,18 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet build tests/KopiQueue.StressTests -c $CONFIGURATION
       - name: Run # the runner waits for the server to accept connections
-        run: dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run postgres --duration "$DURATION" --report report.md --restart "docker stop kopi-pg && sleep 3 && docker start kopi-pg" --restart "docker kill kopi-pg && sleep 3 && docker start kopi-pg" --restart-every "$RESTART_EVERY" > /dev/null
-      - name: Check the checks # a run that plants double runs and fakes its restarts must fail invariants 1 and 7
+        run: dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run postgres --duration "$DURATION" --check-every "$CHECK_EVERY" --retention "$RETENTION" --report report.md --docker kopi-pg --restart-every "$RESTART_EVERY" > /dev/null
+      - name: Check the checks # a run that plants double runs and fakes its restarts must fail invariants 1 and 7, and a check during the run must find the double runs
         run: |
           set +e
-          dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run postgres --duration 90s --check-the-checks --report check-the-checks.md --restart "sleep 3" --restart-every 40s > /dev/null
+          dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run postgres --duration 150s --check-every 20s --check-the-checks --report check-the-checks.md --restart "sleep 3" --restart-every 40s > /dev/null 2> check-the-checks.log
           code=$?
           set -e
           echo "Exit code $code; invariant 1: $(grep -m1 -o '^| 1 | .*' check-the-checks.md | cut -d'|' -f5); invariant 7: $(grep -m1 -o '^| 7 | .*' check-the-checks.md | cut -d'|' -f5)"
           [ "$code" -eq 1 ]
           grep -m1 '^| 1 | .*| \*\*Violated\*\* |' check-the-checks.md
           grep -m1 '^| 7 | .*| \*\*Violated\*\* |' check-the-checks.md
+          grep -m1 ' [1-9] invariants violated so far' check-the-checks.log
       - name: Report
         if: always()
         run: if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
@@ -98,17 +104,18 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet build tests/KopiQueue.StressTests -c $CONFIGURATION
       - name: Run # the runner waits for the server to accept logins
-        run: dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run sqlserver --rcsi ${{ matrix.rcsi }} --duration "$DURATION" --report report.md --restart "docker stop kopi-mssql && sleep 3 && docker start kopi-mssql" --restart "docker kill kopi-mssql && sleep 3 && docker start kopi-mssql" --restart-every "$RESTART_EVERY" > /dev/null
-      - name: Check the checks # a run that plants double runs and fakes its restarts must fail invariants 1 and 7
+        run: dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run sqlserver --rcsi ${{ matrix.rcsi }} --duration "$DURATION" --check-every "$CHECK_EVERY" --retention "$RETENTION" --report report.md --docker kopi-mssql --restart-every "$RESTART_EVERY" > /dev/null
+      - name: Check the checks # a run that plants double runs and fakes its restarts must fail invariants 1 and 7, and a check during the run must find the double runs
         run: |
           set +e
-          dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run sqlserver --rcsi ${{ matrix.rcsi }} --duration 90s --check-the-checks --report check-the-checks.md --restart "sleep 3" --restart-every 40s > /dev/null
+          dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run sqlserver --rcsi ${{ matrix.rcsi }} --duration 150s --check-every 20s --check-the-checks --report check-the-checks.md --restart "sleep 3" --restart-every 40s > /dev/null 2> check-the-checks.log
           code=$?
           set -e
           echo "Exit code $code; invariant 1: $(grep -m1 -o '^| 1 | .*' check-the-checks.md | cut -d'|' -f5); invariant 7: $(grep -m1 -o '^| 7 | .*' check-the-checks.md | cut -d'|' -f5)"
           [ "$code" -eq 1 ]
           grep -m1 '^| 1 | .*| \*\*Violated\*\* |' check-the-checks.md
           grep -m1 '^| 7 | .*| \*\*Violated\*\* |' check-the-checks.md
+          grep -m1 ' [1-9] invariants violated so far' check-the-checks.log
       - name: Report
         if: always()
         run: if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
