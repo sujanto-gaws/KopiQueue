@@ -32,6 +32,9 @@ internal sealed class SqlServerStatements
         JobInsertFast = Load("job_insert_fast.sql");
         JobUniqueLock = Load("job_unique_lock.sql");
         JobInsertUnique = JobUniqueLock + "\n" + Load("job_insert_unique.sql");
+        JobInsertManyBounded = Bounded(JobInsertMany);
+        JobInsertFastBounded = Bounded(JobInsertFast);
+        JobInsertUniqueBounded = Bounded(JobInsertUnique);
         JobGetById = Load("job_get_by_id.sql");
         JobGetByIdMany = Load("job_get_by_id_many.sql");
         JobGetAvailable = Load("job_get_available.sql");
@@ -59,6 +62,35 @@ internal sealed class SqlServerStatements
         QueueUpdate = Load("queue_update.sql");
     }
 
+    /// <summary>
+    /// An insert statement whose <c>OPENJSON ... WITH</c> reads <c>kind</c> and <c>queue</c> as <c>nvarchar(128)</c> and
+    /// <c>args</c>, <c>metadata</c> and <c>tags</c> as <c>nvarchar(4000)</c>, instead of <c>nvarchar(max)</c>. The
+    /// statement's sort, which makes ids follow the input, then carries no large objects: it no longer writes them to a
+    /// work table, which took about 12 logical reads a job and a third of the statement's CPU (task 7.1, part 4). The driver
+    /// uses it only for a chunk whose values all fit (<see cref="SqlServerExecutor.FitsBounded"/>), so nothing is cut short.
+    /// </summary>
+    internal static string Bounded(string sql)
+    {
+        foreach (var (path, type) in BoundedColumns)
+        {
+            var unbounded = "nvarchar(max) '" + path + "'";
+            var at = sql.IndexOf(unbounded, StringComparison.Ordinal);
+            if (at < 0 || sql.IndexOf(unbounded, at + 1, StringComparison.Ordinal) >= 0)
+            {
+                throw new InvalidOperationException($"An insert statement should read '{path}' as nvarchar(max) once.");
+            }
+
+            sql = string.Concat(sql.AsSpan(0, at), type + " '" + path + "'", sql.AsSpan(at + unbounded.Length));
+        }
+
+        return sql;
+    }
+
+    private static readonly (string Path, string Type)[] BoundedColumns =
+    [
+        ("$.a", "nvarchar(4000)"), ("$.k", "nvarchar(128)"), ("$.d", "nvarchar(4000)"), ("$.q", "nvarchar(128)"), ("$.t", "nvarchar(4000)"),
+    ];
+
     /// <summary>The placeholder in <see cref="JobList"/> and <see cref="JobDeleteMany"/> for the compiled metadata filter.</summary>
     public const string MetadataPlaceholder = "@@metadata@@";
 
@@ -77,6 +109,15 @@ internal sealed class SqlServerStatements
 
     /// <summary>The batched insert without <c>OUTPUT</c>, returning only its row count (<c>job_insert_fast.sql</c>).</summary>
     public string JobInsertFast { get; }
+
+    /// <summary><see cref="JobInsertMany"/> reading its text columns as bounded types (<see cref="Bounded(string)"/>).</summary>
+    public string JobInsertManyBounded { get; }
+
+    /// <summary><see cref="JobInsertFast"/> reading its text columns as bounded types (<see cref="Bounded(string)"/>).</summary>
+    public string JobInsertFastBounded { get; }
+
+    /// <summary><see cref="JobInsertUnique"/> reading its text columns as bounded types (<see cref="Bounded(string)"/>).</summary>
+    public string JobInsertUniqueBounded { get; }
 
     /// <summary>Takes the unique-key locks of a batch, in key order (<c>job_unique_lock.sql</c>).</summary>
     public string JobUniqueLock { get; }
@@ -249,7 +290,9 @@ internal sealed class SqlServerExecutor(
                 (start, count) => [Jobs(InsertBatch(sent, start, count))],
                 statements.JobInsertMany,
                 reader => (ReadJob(reader), false, (byte[]?)null),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                chunkSql: (start, count) => FitsBounded(sent, start, count) ? statements.JobInsertManyBounded : statements.JobInsertMany)
+                .ConfigureAwait(false);
         }
         else
         {
@@ -264,7 +307,9 @@ internal sealed class SqlServerExecutor(
                 needsTransaction: true,
                 prelude: sent.Count > MaxRowsPerStatement
                     ? (statements.JobUniqueLock, [Jobs(InsertBatch(sent, 0, sent.Count)), Scope()])
-                    : null).ConfigureAwait(false);
+                    : null,
+                chunkSql: (start, count) => FitsBounded(sent, start, count) ? statements.JobInsertUniqueBounded : statements.JobInsertUnique)
+                .ConfigureAwait(false);
         }
 
         if (rows.Count != sent.Count)
@@ -324,7 +369,9 @@ internal sealed class SqlServerExecutor(
             (start, count) => [Jobs(InsertBatch(jobs, start, count))],
             statements.JobInsertFast,
             static reader => reader.GetInt64(0),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            chunkSql: (start, count) => FitsBounded(jobs, start, count) ? statements.JobInsertFastBounded : statements.JobInsertFast)
+            .ConfigureAwait(false);
         return counts.Sum();
     }
 
@@ -803,6 +850,7 @@ internal sealed class SqlServerExecutor(
     /// <param name="cancellationToken">Cancels the statements.</param>
     /// <param name="needsTransaction">Whether even one chunk must run in a transaction, for example to own its locks.</param>
     /// <param name="prelude">A statement to run first, in the same transaction, whose results are not read.</param>
+    /// <param name="chunkSql">Chooses the statement for the chunk that starts at an item and has a length, instead of <paramref name="sql"/>.</param>
     private Task<List<T>> ChunkedAsync<T>(
         int count,
         Func<int, int, SqlParameter[]> parameters,
@@ -810,7 +858,8 @@ internal sealed class SqlServerExecutor(
         Func<SqlDataReader, T> read,
         CancellationToken cancellationToken,
         bool needsTransaction = false,
-        (string Sql, SqlParameter[] Parameters)? prelude = null) =>
+        (string Sql, SqlParameter[] Parameters)? prelude = null,
+        Func<int, int, string>? chunkSql = null) =>
         TransactedAsync(needsTransaction || prelude is not null || count > MaxRowsPerStatement, async (connection, tx) =>
         {
             if (prelude is { } first)
@@ -821,7 +870,8 @@ internal sealed class SqlServerExecutor(
             var rows = new List<T>();
             for (var start = 0; start < count; start += MaxRowsPerStatement)
             {
-                await ReadAsync(connection, tx, sql, parameters(start, Math.Min(MaxRowsPerStatement, count - start)), read, rows, cancellationToken)
+                var length = Math.Min(MaxRowsPerStatement, count - start);
+                await ReadAsync(connection, tx, chunkSql?.Invoke(start, length) ?? sql, parameters(start, length), read, rows, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -1054,6 +1104,48 @@ internal sealed class SqlServerExecutor(
 
     /// <summary>The <c>@scope</c> parameter of the unique-key locks and the queue table lock.</summary>
     private SqlParameter Scope() => new("@scope", SqlDbType.NVarChar, 128) { Value = statements.UniqueLockScope };
+
+    /// <summary>The most characters of args, metadata or tags (as JSON text) that a bounded insert reads (<see cref="SqlServerStatements.Bounded"/>).</summary>
+    internal const int BoundedTextLength = 4000;
+
+    /// <summary>The most characters of a kind or a queue that a bounded insert reads.</summary>
+    internal const int BoundedNameLength = 128;
+
+    /// <summary>
+    /// Whether every job of a chunk fits the bounded insert statements: its args, metadata and tags within
+    /// <see cref="BoundedTextLength"/> characters, as the statement receives them, and its kind and queue within
+    /// <see cref="BoundedNameLength"/>.
+    /// </summary>
+    internal static bool FitsBounded(IReadOnlyList<JobInsertParams> jobs, int start, int count)
+    {
+        for (var i = start; i < start + count; i++)
+        {
+            var job = jobs[i];
+            if (job.ArgsJson.Length > BoundedTextLength || job.MetadataJson.Length > BoundedTextLength
+                || job.Kind.Length > BoundedNameLength || job.Queue.Length > BoundedNameLength || !TagsFitBounded(job.Tags))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the JSON array of the tags fits <see cref="BoundedTextLength"/>. A tag's JSON string takes at most six
+    /// characters for each of its own (an escape such as <c>\u00e9</c>), two quotes and a comma, so only long tag lists are
+    /// written out to measure.
+    /// </summary>
+    private static bool TagsFitBounded(IReadOnlyList<string> tags)
+    {
+        var most = 2L;
+        foreach (var tag in tags)
+        {
+            most += (6L * tag.Length) + 3;
+        }
+
+        return most <= BoundedTextLength || SqlServerValues.WriteStrings(tags).Length <= BoundedTextLength;
+    }
 
     /// <summary>
     /// The <c>@jobs</c> parameter of the insert statements for one chunk. A unique job adds its key as 64 hex digits
