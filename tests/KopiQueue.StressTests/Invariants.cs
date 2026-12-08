@@ -46,14 +46,15 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
     {
         var jobs = await Sql.RowsAsync(db, db.JobsSql, r => new JobRecord(
             r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3),
-            Convert.ToInt32(r.GetValue(4), CultureInfo.InvariantCulture), Convert.ToInt32(r.GetValue(5), CultureInfo.InvariantCulture)));
+            Convert.ToInt32(r.GetValue(4), CultureInfo.InvariantCulture), Convert.ToInt32(r.GetValue(5), CultureInfo.InvariantCulture),
+            r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7)));
         var runs = await Sql.RowsAsync(db, db.RunsSql, r => new RunRecord(
             r.GetInt64(0), Convert.ToInt32(r.GetValue(1), CultureInfo.InvariantCulture), Convert.ToInt32(r.GetValue(2), CultureInfo.InvariantCulture),
             r.GetString(3), r.GetInt64(4), r.IsDBNull(5) ? null : r.GetInt64(5), r.IsDBNull(6) ? null : r.GetString(6)));
 
         return
         [
-            NoRunTwiceAtOnce(runs),
+            NoRunTwiceAtOnce(runs, jobs),
             NoneLost(jobs, runs),
             new Check(3, "`finalized_at` agrees with the state", "NFR-REL-03", await Sql.CountAsync(db, db.InconsistentFinalizedSql) == 0,
                 $"{jobs.Count:N0} jobs checked", []),
@@ -64,8 +65,9 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
         ];
     }
 
-    private Check NoRunTwiceAtOnce(List<RunRecord> runs)
+    private Check NoRunTwiceAtOnce(List<RunRecord> runs, List<JobRecord> jobs)
     {
+        var jobById = jobs.ToDictionary(j => j.Id);
         var violations = new List<string>();
         foreach (var twice in runs.GroupBy(r => (r.Job, r.Attempt, r.Snoozes)).Where(g => g.Count() > 1))
         {
@@ -82,7 +84,8 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
             {
                 if (latest is { } before && run.Started < before.End)
                 {
-                    violations.Add($"Job {job.Key}: {run.Client} started attempt {run.Attempt} at {Time(run.Started)}, while {before.Client}'s run went on until {Time(before.End)}");
+                    violations.Add($"Job {job.Key}: {run.Client} started attempt {run.Attempt} at {Time(run.Started)}, while {before.Client}'s run went on until {Time(before.End)}"
+                        + Explain(job, jobById.GetValueOrDefault(job.Key)));
                 }
 
                 var end = run.Finished ?? endOf.GetValueOrDefault(run.Client);
@@ -321,7 +324,17 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
 
     private static string Time(long ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms).ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
 
-    private sealed record JobRecord(long Id, string State, string Kind, string Args, int Attempt, int MaxAttempts);
+    /// <summary>Every run of a job, and its row at the end, to explain a violation of invariant 1.</summary>
+    private string Explain(IEnumerable<RunRecord> runs, JobRecord? job)
+    {
+        var lines = runs.OrderBy(r => r.Started).Select(r =>
+            $"attempt {r.Attempt}, snoozed {r.Snoozes}, {r.Client} {Time(r.Started)}–{(r.Finished is { } f ? Time(f) : "open")} {r.Outcome ?? "?"}");
+        var row = job is null ? "not in the table" : $"{job.State}, attempt {job.Attempt}, args {job.Args}, metadata {job.Metadata}, errors {job.Errors}";
+        var restarts = tracking.Outages.Select(o => $"{Time(o.DownAt)}–{(o.UpAt is { } up ? Time(up) : "?")}");
+        return $". Runs: {string.Join("; ", lines)}. At the end: {row}. Restarts: {string.Join(", ", restarts)}";
+    }
+
+    private sealed record JobRecord(long Id, string State, string Kind, string Args, int Attempt, int MaxAttempts, string? Metadata, string? Errors);
 
     private sealed record RunRecord(long Job, int Attempt, int Snoozes, string Client, long Started, long? Finished, string? Outcome);
 }

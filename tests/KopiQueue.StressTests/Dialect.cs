@@ -131,7 +131,7 @@ internal sealed class PostgresDialect(string connectionString, string schema) : 
           GROUP BY unique_key HAVING COUNT(*) > 1) AS g
         """;
 
-    public override string JobsSql => $"SELECT id, state::text, kind, args::text, attempt, max_attempts FROM {Job}";
+    public override string JobsSql => $"SELECT id, state::text, kind, args::text, attempt, max_attempts, metadata::text, errors::text FROM {Job}";
 
     public override string SessionsSql =>
         "SELECT pid::bigint, application_name FROM pg_stat_activity WHERE application_name LIKE @prefix AND pid <> pg_backend_pid()";
@@ -177,7 +177,7 @@ internal sealed class SqlServerDialect(string connectionString) : Dialect
           GROUP BY unique_key HAVING COUNT(*) > 1) AS g
         """;
 
-    public override string JobsSql => $"SELECT id, state, kind, args, attempt, max_attempts FROM {Job}";
+    public override string JobsSql => $"SELECT id, state, kind, args, attempt, max_attempts, metadata, errors FROM {Job}";
 
     public override string SessionsSql =>
         "SELECT CAST(session_id AS bigint), program_name FROM sys.dm_exec_sessions WHERE program_name LIKE @prefix AND session_id <> @@SPID";
