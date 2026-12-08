@@ -144,7 +144,7 @@ internal sealed partial class JobExecutor
             Describe(span, outcome);
         }
 
-        var completion = Classify(job, outcome, duration) with { CompletingTimestamp = _time.GetTimestamp() };
+        var completion = Classify(job, outcome, duration, completing: _time.GetTimestamp());
         await _completer.CompleteAsync(completion, CancellationToken.None).ConfigureAwait(false);
     }
 
@@ -172,7 +172,7 @@ internal sealed partial class JobExecutor
     /// Asks the error handler about a failed attempt: it may cancel the job instead. A handler that throws keeps the
     /// outcome as it was.
     /// </summary>
-    private async Task<Outcome> HandleErrorAsync(IJobErrorHandler handler, JobRow job, Outcome outcome, CancellationToken hardStop)
+    private async ValueTask<Outcome> HandleErrorAsync(IJobErrorHandler handler, JobRow job, Outcome outcome, CancellationToken hardStop)
     {
         JobErrorResult? result;
         try
@@ -197,7 +197,8 @@ internal sealed partial class JobExecutor
     }
 
     /// <summary>Runs the worker and says how the attempt ended.</summary>
-    private async Task<Outcome> RunAsync(JobRow job, DateTimeOffset startedAt, CancellationToken hardStop, CancellationToken cancel)
+    /// <remarks>A <see cref="ValueTask{TResult}"/>, as is <see cref="WorkAsync"/>: a worker that finishes at once then costs no task.</remarks>
+    private async ValueTask<Outcome> RunAsync(JobRow job, DateTimeOffset startedAt, CancellationToken hardStop, CancellationToken cancel)
     {
         if (!_workers.TryGet(job.Kind, out var registration))
         {
@@ -238,7 +239,7 @@ internal sealed partial class JobExecutor
     }
 
     /// <summary>Runs the worker, through the middleware when <paramref name="context"/> is set, and classifies how it ended.</summary>
-    private async Task<Outcome> WorkAsync(JobRow job, IWorkUnit unit, JobContext? context, DateTimeOffset startedAt, CancellationToken hardStop, CancellationToken cancel)
+    private async ValueTask<Outcome> WorkAsync(JobRow job, IWorkUnit unit, JobContext? context, DateTimeOffset startedAt, CancellationToken hardStop, CancellationToken cancel)
     {
         TimeSpan timeout;
         try
@@ -258,11 +259,14 @@ internal sealed partial class JobExecutor
             timeout = _options.JobTimeout;
         }
 
-        using var timeoutSource = new CancellationTokenSource();
+        // One source for the worker's token, which the hard stop, the external cancel and the timeout all cancel: the
+        // timeout's timer cancels it directly and says so, so the catch clauses below can tell the three apart.
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(hardStop, cancel);
+        var timeoutState = timeout < TimeSpan.Zero ? null : new TimeoutState(this, linked, job);
         ITimer? timeoutTimer;
         try
         {
-            timeoutTimer = timeout < TimeSpan.Zero ? null : StartTimeout(timeout, timeoutSource, job);
+            timeoutTimer = timeoutState is null ? null : StartTimeout(timeout, timeoutState);
         }
         catch (ArgumentOutOfRangeException e)
         {
@@ -274,7 +278,6 @@ internal sealed partial class JobExecutor
         }
 
         using var timer = timeoutTimer; // stopped before the source is disposed
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeoutSource.Token, hardStop, cancel);
         try
         {
             // The middleware runs within the timeout, and what it throws is classified as the worker's would be.
@@ -307,7 +310,7 @@ internal sealed partial class JobExecutor
             LogCancelledExternally(job.Id, job.Kind);
             return new Outcome(OutcomeKind.Cancelled, Error(job, startedAt, e));
         }
-        catch (OperationCanceledException e) when (timeoutSource.IsCancellationRequested)
+        catch (OperationCanceledException e) when (timeoutState is { TimedOut: true })
         {
             LogTimedOut(job.Id, job.Kind, timeout);
             var message = $"The job did not finish within its timeout of {timeout}.";
@@ -322,21 +325,22 @@ internal sealed partial class JobExecutor
     }
 
     /// <summary>
-    /// Starts the timer that cancels <paramref name="source"/> at the job's timeout. Not
+    /// Starts the timer that cancels the worker's token source in <paramref name="state"/> at the job's timeout. Not
     /// <c>new CancellationTokenSource(timeout, time)</c>: its own timer cancels it where nothing catches an error from one of
     /// the worker's callbacks, which on the system's timers ends the process. This one logs the error, and the attempt times
     /// out as usual (#211).
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is too long for a timer.</exception>
-    private ITimer StartTimeout(TimeSpan timeout, CancellationTokenSource source, JobRow job)
+    private ITimer StartTimeout(TimeSpan timeout, TimeoutState state)
     {
         // As that constructor checks it, so a client's clock without the limit behaves as the system's.
         ArgumentOutOfRangeException.ThrowIfGreaterThan(timeout, LongestTimer, nameof(timeout));
-        return _time.CreateTimer(_ => TimeOut(source, job), state: null, timeout, Timeout.InfiniteTimeSpan);
+        return _time.CreateTimer(static s => ((TimeoutState)s!).TimeOut(), state, timeout, Timeout.InfiniteTimeSpan);
     }
 
-    private void TimeOut(CancellationTokenSource source, JobRow job)
+    private void TimeOut(TimeoutState state)
     {
+        var (source, job) = (state.Source, state.Job);
         try
         {
             source.Cancel();
@@ -369,19 +373,19 @@ internal sealed partial class JobExecutor
         }
     }
 
-    /// <summary>The outcome table of design §5.2.</summary>
-    private JobCompletion Classify(JobRow job, Outcome outcome, TimeSpan duration)
+    /// <summary>The outcome table of design §5.2, for a completion handed over at the timestamp <c>completing</c>.</summary>
+    private JobCompletion Classify(JobRow job, Outcome outcome, TimeSpan duration, long completing)
     {
         var now = _time.GetUtcNow();
         if (outcome.Kind == OutcomeKind.Completed)
         {
-            return new JobCompletion(job, JobState.Completed, now, null, null, duration);
+            return new JobCompletion(job, JobState.Completed, now, null, null, duration, CompletingTimestamp: completing);
         }
 
         if (outcome.Kind == OutcomeKind.Interrupted)
         {
             // The client stopped: run it again soon, as if this attempt had not happened (River: JobSetStateInterrupted).
-            return new JobCompletion(job, JobState.Available, null, now, null, duration, Attempt: Math.Max(job.Attempt - 1, 0));
+            return new JobCompletion(job, JobState.Available, null, now, null, duration, Attempt: Math.Max(job.Attempt - 1, 0), CompletingTimestamp: completing);
         }
 
         if (outcome.Kind == OutcomeKind.Snoozed)
@@ -398,25 +402,26 @@ internal sealed partial class JobExecutor
                 null,
                 duration,
                 Attempt: Math.Max(job.Attempt - 1, 0),
-                MetadataUpdates: new JsonObject { ["snoozes"] = snoozes }.ToJsonString());
+                MetadataUpdates: new JsonObject { ["snoozes"] = snoozes }.ToJsonString(),
+                CompletingTimestamp: completing);
         }
 
         var error = outcome.Error!;
         if (outcome.Kind == OutcomeKind.Cancelled)
         {
-            return new JobCompletion(job, JobState.Cancelled, now, null, error, duration);
+            return new JobCompletion(job, JobState.Cancelled, now, null, error, duration, CompletingTimestamp: completing);
         }
 
         if (job.Attempt >= job.MaxAttempts)
         {
             LogDiscarded(job.Id, job.Kind, job.Attempt, error.Error);
-            return new JobCompletion(job, JobState.Discarded, now, null, error, duration);
+            return new JobCompletion(job, JobState.Discarded, now, null, error, duration, CompletingTimestamp: completing);
         }
 
         var retryAt = NextRetry(job, outcome.RetryDelay, now);
         LogRetrying(job.Id, job.Kind, job.Attempt, retryAt - now, error.Error);
         var state = retryAt - now <= _options.SchedulerInterval ? JobState.Available : JobState.Retryable;
-        return new JobCompletion(job, state, null, retryAt, error, duration);
+        return new JobCompletion(job, state, null, retryAt, error, duration, CompletingTimestamp: completing);
     }
 
     /// <summary>
@@ -519,6 +524,27 @@ internal sealed partial class JobExecutor
 
     [LoggerMessage(EventId = 2113, Level = LogLevel.Error, Message = "A cancellation callback of job {JobId} ({Kind}) failed at its timeout; the job times out all the same")]
     private partial void LogTimeoutCallbackFailed(Exception exception, long jobId, string kind);
+
+    /// <summary>
+    /// A job's timeout: what its timer needs, as the timer's state so that no closure is allocated, and whether it fired.
+    /// </summary>
+    private sealed class TimeoutState(JobExecutor executor, CancellationTokenSource source, JobRow job)
+    {
+        private volatile bool _timedOut;
+
+        public CancellationTokenSource Source => source;
+
+        public JobRow Job => job;
+
+        /// <summary>Whether the timer fired: set before it cancels <see cref="Source"/>.</summary>
+        public bool TimedOut => _timedOut;
+
+        public void TimeOut()
+        {
+            _timedOut = true;
+            executor.TimeOut(this);
+        }
+    }
 
     /// <summary>How an attempt ended, before classification.</summary>
     /// <remarks>A failure also carries its exception and where it happened, for the error handler.</remarks>
