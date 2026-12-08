@@ -35,6 +35,12 @@ public sealed class NpgsqlLeaderCrashTests(PostgresFixture db) : IClassFixture<P
         var holderLonger = new LeaderElectParams { LeaderId = shorter.LeaderId, Ttl = longer.Ttl };
         Assert.True(await executor.LeaderAttemptElectAsync(holderLonger, Ct));
         Assert.False(await executor.LeaderAttemptElectAsync(longer, Ct));
+
+        // A resignation expires the lease and keeps the row, so another client wins it at once, however young the server.
+        Assert.True(await executor.LeaderResignAsync(holderLonger.LeaderId, Ct));
+        Assert.False(await executor.LeaderAttemptReelectAsync(holderLonger, Ct));
+        Assert.False(await executor.LeaderResignAsync(holderLonger.LeaderId, Ct));
+        Assert.True(await executor.LeaderAttemptElectAsync(longer, Ct));
     }
 
     private static async Task<TimeSpan> UptimeAsync(NpgsqlDataSource ds)

@@ -244,14 +244,15 @@ public interface IKopiExecutor
 
     /// <summary>
     /// Extends the lease of a leader to <see cref="LeaderElectParams.Ttl"/> after the database's now, if
-    /// <see cref="LeaderElectParams.LeaderId"/> still holds it.
+    /// <see cref="LeaderElectParams.LeaderId"/> still holds it. A lease that has expired, or was given up, is not held.
     /// </summary>
     /// <returns><c>true</c> when the lease was extended; <c>false</c> when another client holds it or nobody does.</returns>
     Task<bool> LeaderAttemptReelectAsync(LeaderElectParams parameters, CancellationToken cancellationToken);
 
     /// <summary>
     /// Gives up the lease of <paramref name="leaderId"/>, if it holds it, so that another client
-    /// can win at once. On a driver with <see cref="DriverCapabilities.ListenNotify"/> it also announces the resignation on
+    /// can win at once. A driver may expire the lease rather than delete it, as PostgreSQL's does, so that an empty table
+    /// is known to mean a crash or a new table (<see cref="LeaderAttemptElectAsync"/>). On a driver with <see cref="DriverCapabilities.ListenNotify"/> it also announces the resignation on
     /// the leadership topic, in the same statement, as River does: <c>{"leader_id": "...", "action": "resigned"}</c>.
     /// </summary>
     /// <returns><c>true</c> when the client held the lease; nothing is announced otherwise.</returns>

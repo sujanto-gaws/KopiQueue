@@ -60,6 +60,9 @@ public abstract class ClientIntegrationTests<TFixture>(TFixture db)
         await using var schema = await db.CreateSchemaAsync(Ct);
         var driver = schema.Driver;
 
+        // A past leader's expired lease. On PostgreSQL, an empty lease table isn't won until the server has been up for a
+        // whole lease (design §5.5), and no test server has been up for 74 days.
+        await schema.SetLeaderAsync("past-leader", TimeSpan.FromSeconds(-1), Ct);
         for (var i = 1; i <= 2; i++)
         {
             var inserted = await driver.GetExecutor().JobInsertManyAsync([DueScheduledJob()], Ct);

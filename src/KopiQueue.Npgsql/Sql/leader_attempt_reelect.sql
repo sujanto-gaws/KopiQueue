@@ -2,5 +2,5 @@
 -- lease length.
 UPDATE {{schema}}{{prefix}}leader
 SET expires_at = now() + $2
-WHERE leader_id = $1
+WHERE leader_id = $1 AND expires_at > now() -- an expired lease, as after a resignation, is no longer held
 RETURNING leader_id;
