@@ -122,6 +122,63 @@ public sealed class ElectorTests
         Assert.True(lastRenewal + held < lease.ExpiresAt);
     }
 
+    /// <summary>
+    /// A renewal that honours its cancellation late, or never. Npgsql, for one, waits up to its CancellationTimeout (2 s by
+    /// default) for the server to confirm a cancellation, and a server that died mid-statement never does. Waiting for it
+    /// would keep a leader leading past its step-down time, into the safety margin and beyond.
+    /// </summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(-1)]
+    public async Task Steps_down_in_time_when_a_hung_renewal_ignores_its_cancellation(int seconds)
+    {
+        var (lease, time) = Lease();
+        var reports = new ConcurrentQueue<(bool Leader, DateTimeOffset At)>();
+        await using var elector = new Elector(
+            lease, Options(), onLeadershipChanged: (leader, _) => Report(reports, (leader, time.GetUtcNow())), timeProvider: time);
+        await elector.StartAsync(Ct);
+        await AdvanceUntil(time, () => elector.IsLeader);
+        var lastRenewal = time.GetUtcNow();
+
+        lease.CancellationIgnoredFor = seconds < 0 ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(seconds);
+        lease.RenewalsHang = true;
+        var held = await AdvanceUntil(time, () => !elector.IsLeader);
+
+        Assert.InRange(held, (Ttl * 2 / 3) - Step, (Ttl * 2 / 3) + Step);
+        Assert.True(reports.Last() is { Leader: false } down && down.At < lease.ExpiresAt, "Maintenance stopped after the lease could pass on.");
+
+        // The renewal it gave up on ends later, and changes nothing: the client follows, and wins again once renewals work.
+        lease.RenewalsHang = false;
+        lease.ReleaseIgnoredCancellations();
+        await AdvanceUntil(time, () => elector.IsLeader);
+        Assert.Equal(2, reports.Count(r => r.Leader));
+    }
+
+    [Fact]
+    public async Task Does_not_lead_on_an_election_that_answered_after_its_lease_was_over()
+    {
+        var (lease, time) = Lease();
+        var reports = new ConcurrentQueue<bool>();
+        await using var elector = Elector(lease, time, reports);
+        var answered = new TaskCompletionSource();
+        lease.BeforeElecting = async () =>
+        {
+            // The first election answers 12 s late: past TTL − TTL/3 (10 s), so the lease it won is no longer safe to use.
+            lease.BeforeElecting = null;
+            await Task.Delay(TimeSpan.FromSeconds(12), time);
+            answered.SetResult();
+        };
+        await elector.StartAsync(Ct);
+        await AdvanceUntil(time, () => answered.Task.IsCompleted);
+        await Settle(time, TimeSpan.FromMilliseconds(500));
+
+        Assert.Empty(reports);
+
+        // Its next try wins, and it leads then.
+        await AdvanceUntil(time, () => elector.IsLeader);
+        Assert.Equal([true], reports);
+    }
+
     [Fact]
     public async Task Wins_again_after_stepping_down_once_the_database_is_back()
     {
@@ -651,6 +708,13 @@ public sealed class ElectorTests
         /// <summary>A hanging renewal that is cancelled fails with a provider error, as SqlClient's can, not a cancellation.</summary>
         public volatile bool CancelsAsProviderErrors;
 
+        /// <summary>How long a cancelled renewal goes on before it ends, on the fake clock; infinite: until <see cref="ReleaseIgnoredCancellations"/>.</summary>
+        public TimeSpan CancellationIgnoredFor { get; set; }
+
+        private readonly TaskCompletionSource _ignoredCancellations = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ReleaseIgnoredCancellations() => _ignoredCancellations.TrySetResult();
+
         public Action? OnResign { get; set; }
 
         public Func<Task>? BeforeElecting { get; set; }
@@ -710,6 +774,18 @@ public sealed class ElectorTests
                 catch (OperationCanceledException) when (CancelsAsProviderErrors)
                 {
                     throw new DbExceptionStub("A severe error occurred on the current command.");
+                }
+                catch (OperationCanceledException) when (CancellationIgnoredFor != TimeSpan.Zero)
+                {
+                    try
+                    {
+                        await _ignoredCancellations.Task.WaitAsync(CancellationIgnoredFor, time, CancellationToken.None);
+                    }
+                    catch (TimeoutException)
+                    {
+                    }
+
+                    throw;
                 }
             }
 

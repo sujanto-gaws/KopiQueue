@@ -235,7 +235,9 @@ public interface IKopiExecutor
     /// Tries to win the leader lease: takes it when nobody holds it, when its holder's lease has
     /// expired by the database's clock, or when <see cref="LeaderElectParams.LeaderId"/> already holds it, in which case
     /// the lease is extended and its election time kept. A won lease expires <see cref="LeaderElectParams.Ttl"/> after the
-    /// database's now. Winning sends no notification.
+    /// database's now. Winning sends no notification. A driver whose lease can vanish when the server crashes, as in
+    /// PostgreSQL's unlogged table, grants no lease while there is none until the server has been up for
+    /// <see cref="LeaderElectParams.Ttl"/>, so that a leader from before the crash has stepped down (design §5.5).
     /// </summary>
     /// <returns><c>true</c> when the client holds the lease afterwards.</returns>
     Task<bool> LeaderAttemptElectAsync(LeaderElectParams parameters, CancellationToken cancellationToken);
