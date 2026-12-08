@@ -97,4 +97,4 @@ Each queue polls once a second even with LISTEN/NOTIFY working, as a fallback fo
 
 - **The reference environment** (8 vCPU, 32 GB, a client on the same network) wasn't available.
 - **Server-side costs.** The steps don't read `pg_stat_statements`, which a server may not have.
-- **NFR-PERF-05** (allocation per job, with BenchmarkDotNet) and **SQL Server's M7 checks** (NFR-PERF-06 on SQL Server, NFR-PERF-07 on CI hardware) are the next parts of task 7.1.
+- **NFR-PERF-05** (allocation per job, with BenchmarkDotNet) and **SQL Server's M7 checks** (NFR-PERF-06 on SQL Server, NFR-PERF-07 on CI hardware) were later parts of task 7.1: see the [allocation](allocation-m7.md) and [SQL Server](sqlserver-m7.md) reports.

@@ -30,7 +30,7 @@ NFR-PERF-07 asks for its SQL Server targets to be validated again on CI hardware
 | NFR-PERF-07 | An empty poll ≤ 10 logical reads | 4 reads in every report | Met |
 | NFR-PERF-07 | End-to-end no-op throughput ≥ 5,000 jobs/s per client | 5,300–9,800 jobs/s with 1,000 workers | Met |
 | NFR-PERF-07 | Cross-process pickup p50 ≤ poll interval / 2 + 30 ms | KopiQueue adds 1.4–2.6 ms (p50) after the poll. 100 ms poll: p50 49–62 ms (target 80). 1 s poll: p50 356–629 ms, scattered around 500 by where each job landed in the poll cycle (below) | Met |
-| NFR-PERF-07 | Batched insert ≥ 20,000 jobs/s, 1,000 jobs a statement, args of about 60 bytes, `InsertManyFastAsync` | 12,500–35,700 jobs/s over each step's 50 calls, below 20,000 in 6 of 15 reports. At the median call: 19,500–41,200, below in 2 | **Not reliably met:** see below |
+| NFR-PERF-07 | Batched insert ≥ 20,000 jobs/s, 1,000 jobs a statement, args of about 60 bytes, `InsertManyFastAsync` | Before part 4: 12,500–35,700 jobs/s over each step's 50 calls, below 20,000 in 6 of 15 reports. After it: 23,100–37,800 in 6 reports, on EPYC 7763 runners too | Met after part 4, [below](#after-part-4-bounded-text) |
 | NFR-PERF-06 | Idle: about 1 query a second per queue, plus maintenance | 1 queue: 2.45–2.47 commands a second. 5 queues: 6.45–6.47. Fetches are exactly 1 a second per queue | Met: the rest is a fixed cost per client (below) |
 
 ## Batched insert
@@ -47,7 +47,44 @@ The sustained rate over each step's 50 calls of 1,000 jobs, and the rate at the 
 - **Slow calls pull the sustained rate further down.** The p95 call was 38–278 ms against medians of 24–51 ms: the server and the client share the runner's 4 vCPUs with the runner's own work.
 - **So on CI, the target holds on the faster processors, and is right at the line on the slower ones.** The M5 baseline's single CI run had 22,200–40,700, and no processor names.
 
-Where the 23–49 ms go (parsing the JSON, the check constraints or the indexes) hasn't been measured yet. That, and any tuning it points to, is part 4 of task 7.1. A table-valued parameter took half the CPU in DQ-6, but the owner kept OPENJSON ([M5 report](sqlserver-m5.md#dq-6-openjson-or-table-valued-parameters)).
+Part 4 measured where the 23–49 ms go, and removed about a third of it: see the next section. A table-valued parameter took half the CPU in DQ-6, but the owner kept OPENJSON ([M5 report](sqlserver-m5.md#dq-6-openjson-or-table-valued-parameters)).
+
+### Where the server's CPU goes
+
+The `insertcost` step, part 4. It captures the driver's own statement and `@jobs` for 1,000 jobs from SqlClient's events, and sends them again, changed one way at a time. The first four variants take turns in blocks of 8 statements, 5 blocks each, and each is reported at its median block. The last two change the table, so they run after, on their own.
+
+Before part 4, the driver's statement, the first run on [#237](https://github.com/sujanto-gaws/KopiQueue/pull/237) ([run 47998118571](https://github.com/sujanto-gaws/KopiQueue/actions/runs/47998118571), one block of 30 statements each), server CPU per statement:
+
+| Variant | 2019, EPYC 9V45 | 2022, Intel | 2025, Intel | Logical reads |
+|---|---|---|---|---|
+| The driver's statement | 22.6 ms | 29.4 | 29.7 | 23,000 |
+| Without `ORDER BY i.ordinal` | 15.1 | 19.5 | 21.0 | 10,700 |
+| `kind` and `queue` read as `nvarchar(128)` | 21.7 | 27.6 | 28.9 | 23,000 |
+| Parsing the JSON alone | 4.4 | 5.7 | 6.8 | 0 |
+| The table's check constraints off | 17.3 | 23.9 | 24.4 | 23,000 |
+| And its secondary indexes disabled | 13.3 | 17.0 | 18.6 | 15,900 |
+
+**The `ORDER BY` cost a third of the CPU and half the reads.** It makes ids follow the input, so a batch runs first in, first out, as `COPY` does on PostgreSQL, and the fast path stays equal to the batch path. So it stays. Its sort carried `args`, `metadata` and `tags` as `nvarchar(max)`, and SQL Server writes such large objects to a work table: about 12 logical reads a job.
+
+### After part 4: bounded text
+
+**The change.** A chunk whose args, metadata and tags each fit in 4,000 characters, and whose kind and queue fit in 128, now goes through a variant of the statement. It reads those columns as `nvarchar(4000)` and `nvarchar(128)`, so its sort carries no large object. Any other chunk goes through the statement as before, so nothing is cut short. The insert, the fast insert and the unique insert all have the variant (design §8.1).
+
+Two runs ([48002232585](https://github.com/sujanto-gaws/KopiQueue/actions/runs/48002232585) and [48003459136](https://github.com/sujanto-gaws/KopiQueue/actions/runs/48003459136)), server CPU per statement at the median block:
+
+| Version, processor | Bounded (the driver now) | `nvarchar(max)` (as before) | Less | Without `ORDER BY` | Parse alone | Check constraints off | And indexes disabled |
+|---|---|---|---|---|---|---|---|
+| 2019, EPYC 7763 | 29.5 ms | 44.4 | 34% | 28.0 | 5.7 | 22.7 | 14.1 |
+| 2022, EPYC 9V74 | 28.7 | 38.5 | 25% | 26.5 | 6.1 | 21.9 | 14.2 |
+| 2025, EPYC 7763 | 32.7 | 44.7 | 27% | 32.0 | 6.9 | 24.0 | 16.0 |
+| 2019, EPYC 9V74 | 21.2 | 30.4 | 30% | 19.5 | 4.4 | 16.6 | 10.8 |
+| 2022, EPYC 9V74 | 22.6 | 30.9 | 27% | 21.0 | 4.7 | 17.3 | 11.2 |
+| 2025, Intel | 21.2 | 29.4 | 28% | 19.8 | 4.8 | 16.9 | 11.1 |
+
+- **25–34% less CPU,** and 10,700 logical reads instead of 23,000. The `ORDER BY` now costs 0.7–2.2 ms.
+- **The insert rate, `InsertManyFastAsync`,** sustained over 50 calls: 27,400, 28,000 and 23,100 jobs/s in the first run, 36,900, 35,400 and 37,800 in the second. Every report is above 20,000, including the two on EPYC 7763 runners, which were at the line before. Rates on shared runners swing widely, so CPU per statement is the steadier comparison: one run on this branch before the change had 11,800 jobs/s on SQL Server 2019.
+- **What's left is spread out.** Of 21–33 ms: the check constraints, mostly the three `ISJSON` checks, take 4–9 ms. The fetch and kind indexes take 6–9 ms. The clustered index, the sort and the parse take the remaining 11–16 ms, of which the parse is 4–7. Nothing stands out the way the sort did.
+- **Not done:** turning every check constraint off saved 20–27% more. Most of that is likely the three `ISJSON` checks, the only ones that parse anything, but they weren't measured apart from the others. The two indexes were measured together, and the fetch index is needed, so the kind index's own share is unknown. Dropping either is a schema change that gives something up: the checks guard rows written by other tools. So they're left for the owner to weigh, not made here.
 
 ## Pickup latency
 
@@ -96,6 +133,5 @@ One client with nothing to do, after a 10-second warm-up, counted for a minute. 
 
 ## Not done here
 
-- **The insert's CPU, by part.** That is task 7.1's part 4, as is any tuning that follows.
 - **A larger or dedicated server.** NFR-PERF-07's targets are stated without a reference machine. Every number here is from a shared 4-vCPU runner, with the server and the client on the same machine.
 - **Azure SQL Database** is task 7.4.
