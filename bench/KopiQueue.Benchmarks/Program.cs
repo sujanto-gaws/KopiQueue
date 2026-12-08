@@ -5,12 +5,15 @@ using KopiQueue.Benchmarks;
 //   drops it.
 // kopi-bench postgres [--quick] [--keep] [--only insert,e2e,latency,idle]
 //   Creates a throwaway schema in the database in KOPI_BENCH_PG (falling back to KOPI_TEST_PG), measures, and drops it.
+// kopi-bench alloc [--quick]
+//   NFR-PERF-05: allocation per job executed, counted directly and with BenchmarkDotNet. Needs no database.
 // The report is Markdown on standard output.
 const string Usage = """
     usage: kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency,idle,tempdb]
            kopi-bench postgres [--quick] [--keep] [--only insert,e2e,latency,idle]
+           kopi-bench alloc [--quick]
     """;
-if (args.Length == 0 || args[0] is not ("sqlserver" or "postgres"))
+if (args.Length == 0 || args[0] is not ("sqlserver" or "postgres" or "alloc"))
 {
     await Console.Error.WriteLineAsync(Usage);
     return 2;
@@ -23,6 +26,11 @@ var settings = new BenchSettings
     Keep = args.Contains("--keep"),
     Only = args.SkipWhile(a => a != "--only").Skip(1).FirstOrDefault()?.Split(',') ?? [],
 };
+
+if (args[0] == "alloc")
+{
+    return AllocationRun.Run(settings);
+}
 
 if (args[0] == "postgres")
 {
