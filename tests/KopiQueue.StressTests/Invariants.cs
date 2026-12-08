@@ -38,6 +38,12 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
     /// </summary>
     private const long ReportLag = 5_000;
 
+    /// <summary>
+    /// The shortest outage a client must notice. Its checks run every 500 ms and take a moment, so a shorter one can fall
+    /// between two of them; it is counted, not checked.
+    /// </summary>
+    private const long MinOutageSeen = 1_500;
+
     private static readonly string[] FinalStates = ["completed", "cancelled", "discarded"];
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
@@ -244,12 +250,19 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
         var violations = new List<string>();
         var outages = tracking.Outages.ToList();
         var checkedNodes = 0;
+        var tooShort = 0;
         long slowest = 0;
         foreach (var outage in outages)
         {
             if (outage.Error is not null || outage.UpAt is not { } upAt)
             {
                 violations.Add($"Restart {outage.Number} (`{outage.Command}`) failed: {outage.Error ?? "the server didn't answer again"}");
+                continue;
+            }
+
+            if (upAt - outage.DownAt < MinOutageSeen)
+            {
+                tooShort++;
                 continue;
             }
 
@@ -297,7 +310,9 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
         var summary = outages.Count == 0
             ? $"No restarts in this run; {stopped.Count:N0} nodes checked when stopped"
             : $"{outages.Count:N0} restarts, the server down {Seconds(outages.Where(o => o.UpAt is not null).Select(o => o.UpAt!.Value - o.DownAt))}; "
-              + $"{checkedNodes:N0} times a node went unhealthy and recovered, at most {Math.Max(0, slowest) / 1000.0:N1} s after the server; {stopped.Count:N0} nodes checked when stopped";
+              + $"{checkedNodes:N0} times a node went unhealthy and recovered, at most {Math.Max(0, slowest) / 1000.0:N1} s after the server"
+              + (tooShort > 0 ? $"; {tooShort:N0} restarts under {MinOutageSeen / 1000.0:N1} s not checked" : "")
+              + $"; {stopped.Count:N0} nodes checked when stopped";
         return new Check(7, "Clients report an outage, and recover from it", "NFR-REL-04", violations.Count == 0, summary, Take(violations));
     }
 

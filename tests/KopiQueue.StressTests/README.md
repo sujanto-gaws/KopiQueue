@@ -57,7 +57,7 @@ PostgreSQL needs about 30 connections per node. Its default of 100 is enough for
   | Kill a node's process outright (`kill -9`), half the time the leader's | 35% |
   | Kill one random session of the run (`pg_terminate_backend`, `KILL`) | 40% |
   | Kill every session of one node at once, as a network failure would | 25% |
-- **Server restarts,** with `--restart`: the runner runs the command, then waits until the run's database answers again. Meanwhile, and for 15 s after, there are no other faults, and killed nodes wait to restart. The inserters go on, and their failures count as inserts that may or may not have committed. In CI, the restarts alternate between `docker restart` and a crash (`docker kill`, then `docker start`). For SQL Server, a restart stands in for a failover; task 7.4 tests a real one on Azure.
+- **Server restarts,** with `--restart`: the runner runs the command, then waits until the run's database answers again. Meanwhile, and for 15 s after, there are no other faults, and killed nodes wait to restart. The inserters go on, and their failures count as inserts that may or may not have committed. In CI, the restarts alternate between a clean stop (`docker stop`) and a crash (`docker kill`), each followed by 3 s down and `docker start`. For SQL Server, a restart stands in for a failover; task 7.4 tests a real one on Azure.
 - **The drain:** when the time is up, the faults and inserts stop. Killed nodes are restarted, and the run waits until every job is finalised. It gives up after 3.5 minutes, which fails the run. The nodes are then stopped, and must stop by themselves.
 
 ## The invariants
@@ -70,7 +70,7 @@ PostgreSQL needs about 30 connections per node. Its default of 100 is enough for
 | 4 | At most one leader at a time | From each node's log of gaining and losing leadership. Two terms may seem to overlap by at most 250 ms, because the nodes log just after the change. |
 | 5 | No unique key is held by two jobs | Sampled every 2 s during the run, and at the end. |
 | 6 | No client process crashed (NFR-REL-04) | A node that exits without being killed or stopped. |
-| 7 | Clients report an outage, and recover from it (NFR-REL-04) | Through each restart, every node that lived through it reported itself unhealthy, and was healthy again within 60 s of the server answering. Every node was healthy when it was stopped. A restart command that fails fails the run. |
+| 7 | Clients report an outage, and recover from it (NFR-REL-04) | Through each restart of 1.5 s or more, every node that lived through it reported itself unhealthy, and was healthy again within 60 s of the server answering. A shorter outage can fall between two health checks, so it is counted, not checked. Every node was healthy when it was stopped. A restart command that fails fails the run. |
 
 **Checking the checks.** `--check-the-checks` breaks one rule on purpose. A job that hangs ignores its cancellation and works 8 s, past its 3 s timeout, and jobs are rescued after 4 s. A rescued job then runs again while its first run goes on. KopiQueue allows this, because workers must stop when cancelled. The run must fail invariant 1.
 
