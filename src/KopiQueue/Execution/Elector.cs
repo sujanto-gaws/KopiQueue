@@ -246,6 +246,13 @@ internal sealed partial class Elector : IStartStopService, IAsyncDisposable
         if (won)
         {
             _leaseStarted = started;
+            if (TimeLeft() <= TimeSpan.Zero)
+            {
+                // It answered too late to lead safely: the lease, now this client's, could pass on before a step-down
+                // ran. The next try wins it again at once, and leads with a whole lease.
+                return;
+            }
+
             Volatile.Write(ref _isLeader, 1);
             try
             {
@@ -273,9 +280,7 @@ internal sealed partial class Elector : IStartStopService, IAsyncDisposable
         try
         {
             // Inside the try: without a time limit the renewal is not sent, which counts as a failed renewal.
-            using var timeout = new CancellationTokenSource(left, _time);
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop, timeout.Token);
-            renewed = await _driver.GetExecutor().LeaderAttemptReelectAsync(_params, deadline.Token).ConfigureAwait(false);
+            renewed = await RenewWithinAsync(left, stop).ConfigureAwait(false);
         }
         catch (Exception e) when (!stop.IsCancellationRequested)
         {
@@ -296,6 +301,47 @@ internal sealed partial class Elector : IStartStopService, IAsyncDisposable
         {
             await StepDownAsync("another client holds the lease", stop).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Renews the lease, waiting at most <paramref name="left"/>. The driver gets that limit as a cancellation, but can
+    /// honour it late or never: Npgsql waits up to its CancellationTimeout (2 s by default) for the server to confirm a
+    /// cancellation, and a server that died mid-statement never does. So the elector stops waiting at the limit anyway, and
+    /// a <see cref="TimeoutException"/> counts as a failed renewal. The renewal it gave up on ends by itself; if it still
+    /// succeeds, it only extends this client's own lease, which the client wins back at its next election.
+    /// </summary>
+    private async Task<bool> RenewWithinAsync(TimeSpan left, CancellationToken stop)
+    {
+        var timeout = new CancellationTokenSource(left, _time);
+        CancellationTokenSource? deadline = null;
+        Task<bool> renewal;
+        try
+        {
+            deadline = CancellationTokenSource.CreateLinkedTokenSource(stop, timeout.Token);
+            renewal = _driver.GetExecutor().LeaderAttemptReelectAsync(_params, deadline.Token);
+        }
+        catch
+        {
+            deadline?.Dispose();
+            timeout.Dispose();
+            throw;
+        }
+
+        // The sources stay alive until the renewal ends, since it may still use them after the wait below gives up.
+        _ = renewal.ContinueWith(
+            static (ended, sources) =>
+            {
+                _ = ended.Exception; // observed: a renewal given up on can fail unseen
+                foreach (var source in (CancellationTokenSource[])sources!)
+                {
+                    source.Dispose();
+                }
+            },
+            new[] { deadline, timeout },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return await renewal.WaitAsync(left, _time, stop).ConfigureAwait(false);
     }
 
     private async Task StepDownAsync(string reason, CancellationToken cancellationToken)

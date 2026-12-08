@@ -82,6 +82,10 @@ public abstract class PeriodicTests<TFixture>(TFixture db)
         var schedule = PeriodicSchedule.Every(TimeSpan.FromMinutes(10));
         var job = PeriodicJob.Create(schedule, () => new EverySecondArgs());
         var start = DateTimeOffset.UtcNow;
+
+        // A past leader's expired lease: on PostgreSQL, an empty lease table isn't won until the server has been up for a
+        // whole lease (design §5.5), which a test server may not have been.
+        await schema.SetLeaderAsync("past-leader", TimeSpan.FromSeconds(-1), Ct);
         var first = await StartedAsync(driver, "node-a", job, leaderTtl: TimeSpan.FromMinutes(10));
         await WaitForAsync(schema, 1);
         await first.StopAsync(Ct);
