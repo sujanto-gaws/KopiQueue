@@ -13,7 +13,7 @@ User guide: the [GitHub wiki](https://github.com/sujanto-gaws/KopiQueue/wiki) (t
 
 Spike reports (M0): [0.7 Npgsql LISTEN/NOTIFY](spikes/0.7-npgsql-listen-notify.md) · [0.8 River schema and unique keys](spikes/0.8-river-schema-and-unique-keys.md) · [0.9 SQL Server fetch and locking](spikes/0.9-sqlserver-fetch-and-locking.md) · [0.10 SQL Server unique, bulk, polling](spikes/0.10-sqlserver-unique-bulk-poll.md) · raw results: [PostgreSQL](spikes/postgres-raw-results.md), [SQL Server](spikes/sqlserver-raw-results.md)
 
-Benchmark reports: [SQL Server, M5](benchmarks/sqlserver-m5.md) (task 5.9; the tool is `bench/KopiQueue.Benchmarks`), [SQL Server tempdb](benchmarks/sqlserver-tempdb.md) (#219), [SQL Server job index latches](benchmarks/sqlserver-job-latches.md) (#223), [PostgreSQL, M7](benchmarks/postgres-m7.md) and [SQL Server, M7](benchmarks/sqlserver-m7.md) (task 7.1)
+Benchmark reports: [SQL Server, M5](benchmarks/sqlserver-m5.md) (task 5.9; the tool is `bench/KopiQueue.Benchmarks`), [SQL Server tempdb](benchmarks/sqlserver-tempdb.md) (#219), [SQL Server job index latches](benchmarks/sqlserver-job-latches.md) (#223), [PostgreSQL, M7](benchmarks/postgres-m7.md) and [SQL Server, M7](benchmarks/sqlserver-m7.md) and [allocation per job, M7](benchmarks/allocation-m7.md) (task 7.1)
 
 ## Reading order
 
