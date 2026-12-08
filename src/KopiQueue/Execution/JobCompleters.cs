@@ -228,8 +228,25 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
 #pragma warning disable CA1031 // A failing subscriber, or failing to log that, must not undo a write or stop the completer.
         try
         {
-            var byId = rows.ToDictionary(r => r.Id);
-            _onCompleted([.. batch.Select(c => new CompletedJob(c, byId.GetValueOrDefault(c.Job.Id)))]);
+            var completed = new CompletedJob[batch.Count];
+            if (InIdOrder(rows))
+            {
+                // As the drivers return them: found by binary search, with nothing allocated for the lookup.
+                for (var i = 0; i < completed.Length; i++)
+                {
+                    completed[i] = new CompletedJob(batch[i], Find(rows, batch[i].Job.Id));
+                }
+            }
+            else
+            {
+                var byId = rows.ToDictionary(r => r.Id);
+                for (var i = 0; i < completed.Length; i++)
+                {
+                    completed[i] = new CompletedJob(batch[i], byId.GetValueOrDefault(batch[i].Job.Id));
+                }
+            }
+
+            _onCompleted(completed);
         }
         catch (Exception e)
         {
@@ -242,6 +259,39 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
             }
         }
 #pragma warning restore CA1031
+    }
+
+    /// <summary>Whether <paramref name="rows"/> are in ascending ID order, as <see cref="IKopiExecutor.JobSetStateIfRunningManyAsync"/> returns them.</summary>
+    private static bool InIdOrder(IReadOnlyList<JobRow> rows)
+    {
+        for (var i = 1; i < rows.Count; i++)
+        {
+            if (rows[i - 1].Id >= rows[i].Id)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The row with ID <paramref name="id"/> in <paramref name="rows"/>, which are in ascending ID order, or <c>null</c>.</summary>
+    private static JobRow? Find(IReadOnlyList<JobRow> rows, long id)
+    {
+        var (low, high) = (0, rows.Count - 1);
+        while (low <= high)
+        {
+            var middle = low + ((high - low) / 2);
+            var found = rows[middle].Id;
+            if (found == id)
+            {
+                return rows[middle];
+            }
+
+            (low, high) = found < id ? (middle + 1, high) : (low, middle - 1);
+        }
+
+        return null;
     }
 
     [LoggerMessage(EventId = 2200, Level = LogLevel.Warning, Message = "Writing {Count} job completions failed (try {Try}); trying again in {Delay}")]
