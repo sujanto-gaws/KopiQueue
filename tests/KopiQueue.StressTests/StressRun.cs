@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace KopiQueue.StressTests;
@@ -427,10 +428,10 @@ internal sealed class StressRun(StressSettings settings)
             }
 
             var started = Stopwatch.GetTimestamp();
-            var jobs = 1;
+            var jobs = new StrongBox<int>(1);
             try
             {
-                jobs = await InsertOnceAsync(client, dialect, random, stop);
+                await InsertOnceAsync(client, dialect, random, jobs, stop);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
             {
@@ -443,7 +444,8 @@ internal sealed class StressRun(StressSettings settings)
                 Tracking.InsertErrors.Add($"{e.GetType().Name}: {e.Message}");
             }
 
-            var left = TimeSpan.FromSeconds(Math.Max(1, jobs) / perLoop) - Stopwatch.GetElapsedTime(started);
+            // Paced by the jobs tried, so failures during an outage don't speed the loop up.
+            var left = TimeSpan.FromSeconds(Math.Max(1, jobs.Value) / perLoop) - Stopwatch.GetElapsedTime(started);
             if (left > TimeSpan.Zero && !await DelayAsync(left, stop))
             {
                 break;
@@ -464,8 +466,8 @@ internal sealed class StressRun(StressSettings settings)
         }
     }
 
-    /// <summary>One insert of a randomly chosen kind; returns how many jobs it tried to insert.</summary>
-    private async Task<int> InsertOnceAsync(KopiClient client, Dialect dialect, Random random, CancellationToken stop)
+    /// <summary>One insert of a randomly chosen kind; sets <paramref name="jobs"/> to how many jobs it tries to insert, before it tries.</summary>
+    private async Task InsertOnceAsync(KopiClient client, Dialect dialect, Random random, StrongBox<int> jobs, CancellationToken stop)
     {
         var choice = random.NextDouble();
         if (choice < 0.35)
@@ -475,7 +477,7 @@ internal sealed class StressRun(StressSettings settings)
             var result = await Ambiguous([args.N], () => client.InsertAsync(args, options, stop));
             Tracking.Committed([args.N], Tracking.Single);
             Tracking.Remember(result.Job.Id, args.N);
-            return 1;
+            return;
         }
 
         if (choice < 0.55)
@@ -483,6 +485,7 @@ internal sealed class StressRun(StressSettings settings)
             var fast = choice >= 0.47;
             var batch = Enumerable.Range(0, fast ? random.Next(20, 200) : random.Next(5, 50)).Select(_ => NewJob(random)).ToList();
             var numbers = batch.Select(j => j.Args.N).ToList();
+            jobs.Value = batch.Count;
             numbers.ForEach(Tracking.Attempted);
             var requests = batch.Select(j => new InsertRequest(j.Args, j.Options)).ToList();
             if (fast)
@@ -495,7 +498,7 @@ internal sealed class StressRun(StressSettings settings)
             }
 
             Tracking.Committed(numbers, fast ? Tracking.Fast : Tracking.Many);
-            return batch.Count;
+            return;
         }
 
         if (choice < 0.75)
@@ -504,6 +507,7 @@ internal sealed class StressRun(StressSettings settings)
             var commit = choice < 0.69;
             var batch = Enumerable.Range(0, random.Next(1, 20)).Select(_ => NewJob(random)).ToList();
             var numbers = batch.Select(j => j.Args.N).ToList();
+            jobs.Value = batch.Count;
             numbers.ForEach(Tracking.Attempted);
             try
             {
@@ -514,7 +518,7 @@ internal sealed class StressRun(StressSettings settings)
                 {
                     await transaction.RollbackAsync(stop);
                     Tracking.RolledBack(numbers);
-                    return batch.Count;
+                    return;
                 }
 
                 await Ambiguous(numbers, async () =>
@@ -530,7 +534,7 @@ internal sealed class StressRun(StressSettings settings)
             }
 
             Tracking.Committed(numbers, Tracking.InTransaction);
-            return batch.Count;
+            return;
         }
 
         if (choice < 0.93)
@@ -542,7 +546,7 @@ internal sealed class StressRun(StressSettings settings)
                 Tracking.Increment(ref Tracking.UniqueSkipped);
             }
 
-            return 1;
+            return;
         }
 
         if (Tracking.RandomRemembered(random) is { } job)
@@ -551,8 +555,6 @@ internal sealed class StressRun(StressSettings settings)
             await client.JobCancelAsync(job.Id, stop);
             Tracking.Increment(ref Tracking.Cancels);
         }
-
-        return 1;
     }
 
     /// <summary>Runs an insert or commit; if it fails, its jobs may or may not have been committed.</summary>

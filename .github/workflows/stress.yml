@@ -58,10 +58,10 @@ jobs:
           dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run postgres --duration 90s --check-the-checks --report check-the-checks.md --restart "echo not-a-restart" --restart-every 40s > /dev/null
           code=$?
           set -e
-          echo "Exit code $code; invariant 1: $(grep -o '^| 1 | .*' check-the-checks.md | cut -d'|' -f5); invariant 7: $(grep -o '^| 7 | .*' check-the-checks.md | cut -d'|' -f5)"
+          echo "Exit code $code; invariant 1: $(grep -m1 -o '^| 1 | .*' check-the-checks.md | cut -d'|' -f5); invariant 7: $(grep -m1 -o '^| 7 | .*' check-the-checks.md | cut -d'|' -f5)"
           [ "$code" -eq 1 ]
-          grep -q '^| 1 | .*| \*\*Violated\*\* |' check-the-checks.md
-          grep -q '^| 7 | .*| \*\*Violated\*\* |' check-the-checks.md
+          grep -m1 '^| 1 | .*| \*\*Violated\*\* |' check-the-checks.md
+          grep -m1 '^| 7 | .*| \*\*Violated\*\* |' check-the-checks.md
       - name: Report
         if: always()
         run: if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
@@ -102,10 +102,10 @@ jobs:
           dotnet tests/KopiQueue.StressTests/bin/$CONFIGURATION/net10.0/KopiQueue.StressTests.dll run sqlserver --rcsi ${{ matrix.rcsi }} --duration 90s --check-the-checks --report check-the-checks.md --restart "echo not-a-restart" --restart-every 40s > /dev/null
           code=$?
           set -e
-          echo "Exit code $code; invariant 1: $(grep -o '^| 1 | .*' check-the-checks.md | cut -d'|' -f5); invariant 7: $(grep -o '^| 7 | .*' check-the-checks.md | cut -d'|' -f5)"
+          echo "Exit code $code; invariant 1: $(grep -m1 -o '^| 1 | .*' check-the-checks.md | cut -d'|' -f5); invariant 7: $(grep -m1 -o '^| 7 | .*' check-the-checks.md | cut -d'|' -f5)"
           [ "$code" -eq 1 ]
-          grep -q '^| 1 | .*| \*\*Violated\*\* |' check-the-checks.md
-          grep -q '^| 7 | .*| \*\*Violated\*\* |' check-the-checks.md
+          grep -m1 '^| 1 | .*| \*\*Violated\*\* |' check-the-checks.md
+          grep -m1 '^| 7 | .*| \*\*Violated\*\* |' check-the-checks.md
       - name: Report
         if: always()
         run: if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
