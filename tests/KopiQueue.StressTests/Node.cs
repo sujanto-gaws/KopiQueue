@@ -153,6 +153,10 @@ internal sealed class NodeLog : ILoggerFactory, ILogger
             case 2301 or 2302:
                 Console.WriteLine(FormattableString.Invariant($"leader- {now}"));
                 return;
+            case 2303 or 2304 or 2305 or 2307:
+                // The elector's failures, to explain a leadership violation.
+                Console.WriteLine(FormattableString.Invariant($"elector {now} {eventId.Id} {exception?.GetType().Name}: {exception?.Message.ReplaceLineEndings(" ")}"));
+                return;
         }
 
         // 2103: a job discarded after its last attempt, which the workload's poison jobs are meant to be.

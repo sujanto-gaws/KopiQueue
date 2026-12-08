@@ -10,6 +10,7 @@ internal sealed class NodeProcess : IDisposable
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly List<(long At, bool Leader)> _leadership = [];
     private readonly List<(long At, string Status)> _health = [];
+    private readonly List<(long At, string Text)> _elector = [];
     private readonly Queue<string> _errors = new();
     private int _errorCount;
     private int _lostRunEnds;
@@ -69,6 +70,18 @@ internal sealed class NodeProcess : IDisposable
             lock (_health)
             {
                 return [.. _health];
+            }
+        }
+    }
+
+    /// <summary>The elector's failures, as the node printed them.</summary>
+    public IReadOnlyList<(long At, string Text)> ElectorEvents
+    {
+        get
+        {
+            lock (_elector)
+            {
+                return [.. _elector];
             }
         }
     }
@@ -186,6 +199,13 @@ internal sealed class NodeProcess : IDisposable
         {
             ReadyAt = RunLog.Now();
             _ready.TrySetResult();
+        }
+        else if (line.StartsWith("elector ", StringComparison.Ordinal) && line.Split(' ', 3) is [_, var failedAt, var text])
+        {
+            lock (_elector)
+            {
+                _elector.Add((long.Parse(failedAt, CultureInfo.InvariantCulture), text.Length > 200 ? text[..200] : text));
+            }
         }
         else if (line.StartsWith("health ", StringComparison.Ordinal) && line.Split(' ') is [_, var status, var changedAt])
         {

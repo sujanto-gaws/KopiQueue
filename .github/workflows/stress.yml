@@ -16,6 +16,9 @@ on:
       duration:
         description: "Load and faults per run, before the drain (for example 20m; at most about 5h on a hosted runner)"
         default: "20m"
+      restart_every:
+        description: "The mean time between server restarts (for example 4m)"
+        default: "4m"
   pull_request:
     paths:
       - "tests/KopiQueue.StressTests/**"
@@ -30,7 +33,7 @@ env:
   CONFIGURATION: Release
   # A pull request gets a short run; the nightly and manual runs a long one. Both restart the server a few times.
   DURATION: ${{ inputs.duration || (github.event_name == 'pull_request' && '4m') || '20m' }}
-  RESTART_EVERY: ${{ github.event_name == 'pull_request' && '90s' || '4m' }}
+  RESTART_EVERY: ${{ inputs.restart_every || (github.event_name == 'pull_request' && '90s') || '4m' }}
 
 jobs:
   postgres:

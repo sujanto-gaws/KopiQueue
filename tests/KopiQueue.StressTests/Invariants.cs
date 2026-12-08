@@ -204,7 +204,8 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
                 var overlap = Math.Min(ordered[i].To, ordered[j].To) - ordered[j].From;
                 if (ordered[i].Client != ordered[j].Client && overlap > LeaderTolerance)
                 {
-                    violations.Add($"{ordered[i].Client} led {Time(ordered[i].From)}–{Time(ordered[i].To)}, and {ordered[j].Client} from {Time(ordered[j].From)}: {overlap} ms together");
+                    violations.Add($"{ordered[i].Client} led {Time(ordered[i].From)}–{Time(ordered[i].To)}, and {ordered[j].Client} from {Time(ordered[j].From)}: {overlap} ms together"
+                        + ElectorEvents(ordered[i].Client, ordered[j].From - 8_000, ordered[i].To));
                 }
             }
         }
@@ -295,6 +296,16 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
             : $"{outages.Count:N0} restarts, the server down {Seconds(outages.Where(o => o.UpAt is not null).Select(o => o.UpAt!.Value - o.DownAt))}; "
               + $"{checkedNodes:N0} times a node went unhealthy and recovered, at most {Math.Max(0, slowest) / 1000.0:N1} s after the server; {stopped.Count:N0} nodes checked when stopped";
         return new Check(7, "Clients report an outage, and recover from it", "NFR-REL-04", violations.Count == 0, summary, Take(violations));
+    }
+
+    /// <summary>A client's elector failures in a window, and the restarts in it, to explain a leadership violation.</summary>
+    private string ElectorEvents(string client, long from, long to)
+    {
+        var events = nodes.Where(n => n.ClientId == client).SelectMany(n => n.ElectorEvents).Where(e => e.At >= from && e.At <= to)
+            .Select(e => $"{Time(e.At)} {e.Text}")
+            .Concat(tracking.Outages.Where(o => o.DownAt <= to && (o.UpAt ?? to) >= from).Select(o => $"{Time(o.DownAt)}–{(o.UpAt is { } up ? Time(up) : "?")} restart {o.Number}"))
+            .ToList();
+        return events.Count == 0 ? "" : $"; {client}'s elector failures and the restarts before: {string.Join("; ", events)}";
     }
 
     private static string? LastStatus(NodeProcess node) => node.Health is { Count: > 0 } health ? health[^1].Status : null;
