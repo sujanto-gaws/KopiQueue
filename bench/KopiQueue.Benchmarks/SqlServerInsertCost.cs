@@ -45,7 +45,8 @@ internal sealed partial class SqlServerInsertCost(BenchDatabase db, BenchSetting
             await db.ExecAsync($"DELETE FROM {BenchDatabase.Job} WHERE queue = @queue", ("@queue", Queue)); // the next starts as this did
             var cpu = spent.Sum(s => s.Cost.CpuMicroseconds) / (double)Calls;
             var reads = spent.Sum(s => s.Cost.Reads) / (double)Calls;
-            rows.Add([name, Report.N(cpu / 1_000, 1), Report.N(reads), Report.N(times.Order().ElementAt(times.Count / 2), 1)]);
+            var plan = spent.MaxBy(s => s.Cost.CpuMicroseconds).Cost.Operators;
+            rows.Add([name, Report.N(cpu / 1_000, 1), Report.N(reads), Report.N(times.Order().ElementAt(times.Count / 2), 1), plan]);
         }
 
         await MeasureAsync("The driver's statement", text);
@@ -79,7 +80,7 @@ internal sealed partial class SqlServerInsertCost(BenchDatabase db, BenchSetting
         }
 
         Report.Line($"{Calls} statements each, after one to compile. The server's CPU and logical reads per statement are from the plan cache; the time is the client's, at the median.\n");
-        Report.Table(["Statement", "Server CPU, ms", "Logical reads", "Time, ms"], rows);
+        Report.Table(["Statement", "Server CPU, ms", "Logical reads", "Time, ms", "Plan of its costliest part"], rows);
         Report.Line($"Secondary indexes: {string.Join(", ", indexes.Select(i => $"`{i}`"))}. With all of them, an available job is entered in the fetch index and the kind index; the others are filtered to other states.");
     }
 
