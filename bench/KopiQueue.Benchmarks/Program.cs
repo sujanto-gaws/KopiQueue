@@ -1,13 +1,13 @@
 using KopiQueue.Benchmarks;
 
-// kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency,tempdb]
+// kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency,idle,tempdb]
 //   Creates a throwaway database on the server in KOPI_BENCH_MSSQL (falling back to KOPI_TEST_MSSQL), measures, and
 //   drops it.
 // kopi-bench postgres [--quick] [--keep] [--only insert,e2e,latency,idle]
 //   Creates a throwaway schema in the database in KOPI_BENCH_PG (falling back to KOPI_TEST_PG), measures, and drops it.
 // The report is Markdown on standard output.
 const string Usage = """
-    usage: kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency,tempdb]
+    usage: kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency,idle,tempdb]
            kopi-bench postgres [--quick] [--keep] [--only insert,e2e,latency,idle]
     """;
 if (args.Length == 0 || args[0] is not ("sqlserver" or "postgres"))
