@@ -64,11 +64,24 @@ internal static class Report
         Line(report, $"| Node processes killed (`kill -9`) | {tracking.NodesKilled:N0}, {tracking.LeadersKilled:N0} of them the leader |");
         Line(report, $"| Database sessions killed | {tracking.SessionsKilled:N0} |");
         Line(report, $"| … of them, every session of one node at once | {tracking.NodeSessionKills:N0} times |");
+        Line(report, $"| Server restarts | {tracking.Outages.Count:N0} |");
         Line(report, $"| Node starts that failed, and were retried | {tracking.StartFailures:N0} |");
         Line(report, $"| Faults that failed to run | {tracking.FaultErrors.Count:N0} |");
         Line(report, $"| The runner's samples that failed, after retries | {tracking.SampleErrors.Count:N0} |");
         Notes(report, "Faults that failed", tracking.FaultErrors);
         Notes(report, "Samples that failed", tracking.SampleErrors);
+        if (!tracking.Outages.IsEmpty)
+        {
+            Line(report, "");
+            Line(report, "| Restart | Command | Down at | Back after |");
+            Line(report, "|---|---|---|---|");
+            foreach (var outage in tracking.Outages)
+            {
+                var back = outage.UpAt is { } up ? $"{(up - outage.DownAt) / 1000.0:N1} s" : $"**failed:** {outage.Error}";
+                Line(report, $"| {outage.Number} | `{outage.Command}` | {DateTimeOffset.FromUnixTimeMilliseconds(outage.DownAt):HH:mm:ss} | {back} |");
+            }
+        }
+
         Line(report, "");
         Line(report, $"- **Errors the nodes logged:** {nodes.Sum(n => n.ErrorCount):N0}, across {nodes.Count:N0} node processes. Runs whose end couldn't be recorded: {nodes.Sum(n => n.LostRunEnds):N0}.");
         var errors = nodes.SelectMany(n => n.LastErrors.Select(e => $"{n.ClientId}: {e}")).Take(10).ToList();

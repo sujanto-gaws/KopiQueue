@@ -16,6 +16,8 @@ internal sealed record Check(int Number, string Name, string Requirements, bool 
 /// <item>At most one client believes it leads at any time.</item>
 /// <item>No unique key is held by two jobs (sampled during the run, and at the end).</item>
 /// <item>No client process crashed.</item>
+/// <item>Through each server restart, each client reported itself unhealthy and then healthy again; and each was healthy
+/// when it was stopped (NFR-REL-04).</item>
 /// </list>
 /// </summary>
 internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<NodeProcess> nodes)
@@ -26,6 +28,15 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
     /// third of the lease before it runs out (design §5.5), so a real overlap would be far larger.
     /// </summary>
     private const long LeaderTolerance = 250;
+
+    /// <summary>How soon after the server answers again a client must report itself healthy.</summary>
+    private const long RecoverWithin = 60_000;
+
+    /// <summary>
+    /// How long after the runner sees the server back a client's "unhealthy" still counts: the runner notices first, and a
+    /// client's check, every 500 ms with a 2 s timeout, reports a little later.
+    /// </summary>
+    private const long ReportLag = 5_000;
 
     private static readonly string[] FinalStates = ["completed", "cancelled", "discarded"];
 
@@ -49,6 +60,7 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
             OneLeader(),
             await UniqueAsync(),
             NoCrash(),
+            Outages(),
         ];
     }
 
@@ -221,6 +233,76 @@ internal sealed class Invariants(Dialect db, Tracking tracking, IReadOnlyList<No
         return new Check(6, "No client process crashed", "NFR-REL-04", crashed.Count == 0,
             $"{nodes.Count:N0} node processes",
             Take([.. crashed.Select(n => $"{n.ClientId} exited with code {n.ExitCode}: {string.Join(" | ", n.LastErrors.TakeLast(3))}")]));
+    }
+
+    private Check Outages()
+    {
+        var violations = new List<string>();
+        var outages = tracking.Outages.ToList();
+        var checkedNodes = 0;
+        long slowest = 0;
+        foreach (var outage in outages)
+        {
+            if (outage.Error is not null || outage.UpAt is not { } upAt)
+            {
+                violations.Add($"Restart {outage.Number} (`{outage.Command}`) failed: {outage.Error ?? "the server didn't answer again"}");
+                continue;
+            }
+
+            foreach (var node in nodes.Where(n => n.ReadyAt < outage.DownAt))
+            {
+                var end = node.KilledAt ?? node.ExitedAt ?? long.MaxValue;
+                if (end <= upAt)
+                {
+                    continue; // gone before the server came back
+                }
+
+                var health = node.Health;
+                var before = health.LastOrDefault(h => h.At <= outage.DownAt).Status;
+                var unhealthy = health.Where(h => h.Status == "Unhealthy" && h.At > outage.DownAt && h.At <= upAt + ReportLag).Select(h => (long?)h.At).LastOrDefault()
+                    ?? (before == "Unhealthy" ? outage.DownAt : null);
+                if (unhealthy is null)
+                {
+                    violations.Add($"{node.ClientId} never reported itself unhealthy through restart {outage.Number}, down {Time(outage.DownAt)}–{Time(upAt)}");
+                    continue;
+                }
+
+                var deadline = Math.Min(upAt + RecoverWithin, end);
+                var healthy = health.FirstOrDefault(h => h.Status == "Healthy" && h.At > unhealthy && h.At <= deadline);
+                if (healthy.Status is null)
+                {
+                    if (deadline == upAt + RecoverWithin)
+                    {
+                        violations.Add($"{node.ClientId} wasn't healthy again within {RecoverWithin / 1000} s of restart {outage.Number}'s end at {Time(upAt)}: {string.Join(", ", health.Where(h => h.At > outage.DownAt).Take(5).Select(h => $"{h.Status} {Time(h.At)}"))}");
+                    }
+
+                    continue;
+                }
+
+                checkedNodes++;
+                slowest = Math.Max(slowest, healthy.At - upAt);
+            }
+        }
+
+        var stopped = nodes.Where(n => n.Stopping && n.KilledAt is null).ToList();
+        foreach (var node in stopped.Where(n => LastStatus(n) is not "Healthy"))
+        {
+            violations.Add($"{node.ClientId} was {LastStatus(node) ?? "never checked"} when it was stopped");
+        }
+
+        var summary = outages.Count == 0
+            ? $"No restarts in this run; {stopped.Count:N0} nodes checked when stopped"
+            : $"{outages.Count:N0} restarts, the server down {Seconds(outages.Where(o => o.UpAt is not null).Select(o => o.UpAt!.Value - o.DownAt))}; "
+              + $"{checkedNodes:N0} times a node went unhealthy and recovered, at most {Math.Max(0, slowest) / 1000.0:N1} s after the server; {stopped.Count:N0} nodes checked when stopped";
+        return new Check(7, "Clients report an outage, and recover from it", "NFR-REL-04", violations.Count == 0, summary, Take(violations));
+    }
+
+    private static string? LastStatus(NodeProcess node) => node.Health is { Count: > 0 } health ? health[^1].Status : null;
+
+    private static string Seconds(IEnumerable<long> durations)
+    {
+        var list = durations.ToList();
+        return list.Count == 0 ? "—" : $"{list.Min() / 1000.0:N1}–{list.Max() / 1000.0:N1} s";
     }
 
     private static List<string> Take(List<string> violations) =>

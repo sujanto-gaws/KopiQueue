@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -26,6 +27,12 @@ internal sealed class StressRun(StressSettings settings)
     private long _backlog;
     private long _sequence;
 
+    /// <summary>Completed while the server is up; a restart replaces it with one completed when the server answers again.</summary>
+    private TaskCompletionSource _serverUp = Up();
+
+    /// <summary>Until when, in Unix milliseconds, the other faults wait after a restart, while the nodes recover.</summary>
+    private long _quietUntil;
+
     /// <summary>What the inserters did and the faults injected; the checks read it too.</summary>
     public Tracking Tracking { get; } = new();
 
@@ -47,6 +54,7 @@ internal sealed class StressRun(StressSettings settings)
                         .. Enumerable.Range(0, Inserters).Select(i => InsertLoopAsync(i, stop.Token)),
                         FaultLoopAsync(stop.Token),
                         MonitorLoopAsync(stop.Token),
+                        RestartLoopAsync(stop.Token),
                     ]);
                 }
 
@@ -82,6 +90,7 @@ internal sealed class StressRun(StressSettings settings)
     {
         for (var attempt = 1; ; attempt++)
         {
+            await ServerUpAsync();
             string clientId;
             lock (_slotsLock)
             {
@@ -135,7 +144,7 @@ internal sealed class StressRun(StressSettings settings)
             }
 
             RestartCrashed();
-            if (++ticks % 2 == 0)
+            if (++ticks % 2 == 0 && ServerUpAsync().IsCompleted)
             {
                 await SampleAsync(stop);
             }
@@ -200,6 +209,11 @@ internal sealed class StressRun(StressSettings settings)
             catch (OperationCanceledException)
             {
                 break;
+            }
+
+            if (Quiet)
+            {
+                continue;
             }
 
             var choice = _faults.NextDouble();
@@ -289,11 +303,113 @@ internal sealed class StressRun(StressSettings settings)
         }
     }
 
+    // ---- Server restarts ----
+
+    private static TaskCompletionSource Up()
+    {
+        var up = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        up.SetResult();
+        return up;
+    }
+
+    private Task ServerUpAsync() => Volatile.Read(ref _serverUp).Task;
+
+    /// <summary>The server is down, or came back less than 15 s ago: the other faults wait, so the outage is seen alone.</summary>
+    private bool Quiet => !ServerUpAsync().IsCompleted || RunLog.Now() < Interlocked.Read(ref _quietUntil);
+
+    private async Task RestartLoopAsync(CancellationToken stop)
+    {
+        if (settings.Restarts.Count == 0)
+        {
+            return;
+        }
+
+        var random = new Random(unchecked((settings.Seed * 31) + 99));
+        for (var i = 0; ; i++)
+        {
+            if (!await DelayAsync(settings.RestartEvery * (0.75 + (0.5 * random.NextDouble())), stop))
+            {
+                return;
+            }
+
+            // Not cancelled by the end of the run: a restart begun is seen through.
+            await RestartServerAsync(i + 1, settings.Restarts[i % settings.Restarts.Count]);
+        }
+    }
+
+    /// <summary>Runs a restart command, then waits until the run's database answers again: an outage, as the runner sees it.</summary>
+    private async Task RestartServerAsync(int number, string command)
+    {
+        var up = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref _serverUp, up);
+        var outage = new Outage(number, command, RunLog.Now());
+        Tracking.Outages.Enqueue(outage);
+        try
+        {
+            var (code, output) = await RunCommandAsync(command, TimeSpan.FromMinutes(3));
+            if (code != 0)
+            {
+                outage.Error = $"the command exited with code {code}: {output}";
+                return;
+            }
+
+            var waiting = Stopwatch.StartNew();
+            while (true)
+            {
+                try
+                {
+                    await Sql.CountAsync(_db.Admin, _db.Admin.UnfinishedSql);
+                    outage.UpAt = RunLog.Now();
+                    return;
+                }
+                catch (DbException) when (waiting.Elapsed < TimeSpan.FromMinutes(5))
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(250));
+                }
+            }
+        }
+#pragma warning disable CA1031 // A restart that fails is reported, and fails the run.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            outage.Error ??= $"{e.GetType().Name}: {e.Message}";
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _quietUntil, RunLog.Now() + 15_000);
+            up.TrySetResult();
+        }
+    }
+
+    private static async Task<(int Code, string Output)> RunCommandAsync(string command, TimeSpan timeout)
+    {
+        var info = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo("cmd.exe") { ArgumentList = { "/c", command } }
+            : new ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", command } };
+        info.RedirectStandardOutput = true;
+        info.RedirectStandardError = true;
+        info.UseShellExecute = false;
+        using var process = Process.Start(info)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(timeout);
+        }
+        catch (TimeoutException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw;
+        }
+
+        return (process.ExitCode, $"{await output}{await error}".Trim());
+    }
+
     // ---- Inserts ----
 
     private async Task InsertLoopAsync(int loop, CancellationToken stop)
     {
-        var random = new Random(HashCode.Combine(settings.Seed, loop));
+        var random = new Random(unchecked((settings.Seed * 31) + loop));
         await using var dialect = _db.Dialect(_db.KillableConnectionString($"inserter{loop}"));
         var client = new KopiClient(dialect.CreateDriver());
         var perLoop = settings.Rate / Inserters;
@@ -488,6 +604,7 @@ internal sealed class StressRun(StressSettings settings)
     /// <summary>Restores every node, then waits until no job is unfinished. Returns how long that took, or null if it timed out.</summary>
     private async Task<TimeSpan?> DrainAsync()
     {
+        await ServerUpAsync();
         var watch = Stopwatch.StartNew();
         while (_restarts.TryTake(out var restart))
         {
@@ -570,6 +687,8 @@ internal sealed class Tracking
 
     public NoteList UniqueViolations { get; } = new();
 
+    public ConcurrentQueue<Outage> Outages { get; } = new();
+
     public IReadOnlyDictionary<string, long> InsertedByPath => _insertedByPath;
 
     public static void Increment(ref long counter) => Interlocked.Increment(ref counter);
@@ -633,6 +752,20 @@ internal sealed class Tracking
         var count = Math.Min(Volatile.Read(ref _rememberedCount), _remembered.Length);
         return count == 0 ? null : _remembered[random.Next((int)count)];
     }
+}
+
+/// <summary>A server restart: when the command began, and when the run's database answered again.</summary>
+internal sealed class Outage(int number, string command, long downAt)
+{
+    public int Number { get; } = number;
+
+    public string Command { get; } = command;
+
+    public long DownAt { get; } = downAt;
+
+    public long? UpAt { get; set; }
+
+    public string? Error { get; set; }
 }
 
 /// <summary>A count, and the first few notes, of something that happened.</summary>

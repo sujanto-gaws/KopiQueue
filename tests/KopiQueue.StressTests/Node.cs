@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 
 namespace KopiQueue.StressTests;
@@ -6,8 +8,9 @@ namespace KopiQueue.StressTests;
 /// A working KopiQueue client in its own process, started by the runner:
 /// <c>node postgres|sqlserver &lt;client-id&gt; &lt;schema&gt;</c>, with the connection string in <c>KOPI_STRESS_NODE_CS</c>
 /// so its password never shows on a command line. It prints <c>ready</c> once started, <c>leader+ &lt;ms&gt;</c> and
-/// <c>leader- &lt;ms&gt;</c> as it gains and loses leadership (Unix milliseconds of its clock), and stops cleanly when its
-/// standard input reads <c>stop</c> or closes.
+/// <c>leader- &lt;ms&gt;</c> as it gains and loses leadership (Unix milliseconds of its clock), and
+/// <c>health &lt;status&gt; &lt;ms&gt;</c> when its health changes. It stops cleanly when its standard input reads <c>stop</c>
+/// or closes.
 /// </summary>
 internal static class Node
 {
@@ -30,6 +33,11 @@ internal static class Node
     public static readonly TimeSpan SabotagedHang = TimeSpan.FromSeconds(8);
 
     public static readonly TimeSpan LeaderTtl = TimeSpan.FromSeconds(4);
+
+    /// <summary>How often the node runs its health checks, and how long each may take.</summary>
+    public static readonly TimeSpan HealthEvery = TimeSpan.FromMilliseconds(500);
+
+    public static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(2);
 
     public static async Task<int> RunAsync(IReadOnlyList<string> args)
     {
@@ -58,15 +66,62 @@ internal static class Node
             LoggerFactory = new NodeLog(),
         });
 
+        // NFR-REL-04: KopiQueue.Hosting's health checks, on this client, as an app would register them.
+        var services = new ServiceCollection()
+            .AddSingleton<ILoggerFactory>(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance)
+            .AddSingleton(typeof(ILogger<>), typeof(Logger<>))
+            .AddSingleton(client);
+        services.AddHealthChecks().AddKopiQueue(timeout: HealthTimeout);
+        await using var provider = services.BuildServiceProvider();
+        var health = provider.GetRequiredService<HealthCheckService>();
+
         await client.StartAsync();
         Console.WriteLine("ready");
+        using var stopHealth = new CancellationTokenSource();
+        var watching = WatchHealthAsync(health, stopHealth.Token);
 
         while (await Console.In.ReadLineAsync() is { } line && line != "stop")
         {
         }
 
+        await stopHealth.CancelAsync();
+        await watching;
         await client.StopAsync();
+        await log.FlushAsync(TimeSpan.FromMinutes(1));
         return 0;
+    }
+
+    /// <summary>Runs the health checks every <see cref="HealthEvery"/>, and prints the overall status when it changes.</summary>
+    private static async Task WatchHealthAsync(HealthCheckService health, CancellationToken stop)
+    {
+        HealthStatus? last = null;
+        while (!stop.IsCancellationRequested)
+        {
+            HealthStatus status;
+            try
+            {
+                status = (await health.CheckHealthAsync(stop)).Status;
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (status != last)
+            {
+                Console.WriteLine(FormattableString.Invariant($"health {status} {RunLog.Now()}"));
+                last = status;
+            }
+
+            try
+            {
+                await Task.Delay(HealthEvery, stop);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
     }
 }
 
