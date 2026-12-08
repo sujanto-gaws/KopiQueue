@@ -143,6 +143,7 @@ internal sealed class SqlServerBenchmarks(BenchDatabase db, BenchSettings settin
 
         var worker = new NoOpWorker();
         var before = await db.SnapshotAsync();
+        var allocated = GC.GetTotalAllocatedBytes(precise: true);
         var watch = Stopwatch.StartNew();
         var client = Client(queue, maxWorkers, worker, pollInterval: null);
         await client.StartAsync();
@@ -157,6 +158,7 @@ internal sealed class SqlServerBenchmarks(BenchDatabase db, BenchSettings settin
             }
 
             watch.Stop();
+            allocated = GC.GetTotalAllocatedBytes(precise: true) - allocated;
         }
         finally
         {
@@ -164,6 +166,7 @@ internal sealed class SqlServerBenchmarks(BenchDatabase db, BenchSettings settin
         }
 
         Report.Line($"{Report.N(count / watch.Elapsed.TotalSeconds)} jobs/s ({Report.N(count)} in {Report.N(watch.Elapsed.TotalSeconds, 2)} s); {Report.N(worker.Worked)} worked\n");
+        Report.Line($"Allocated in the process: {Report.N((double)allocated / count)} bytes a job. That includes SqlClient's share, starting the client and this step's own count query (NFR-PERF-05)\n");
         Statements((await db.SnapshotAsync()).Since(before), perRow: count, top: 6);
     }
 

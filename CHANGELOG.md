@@ -6,11 +6,11 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 
 ### Added
 
-- Performance notes in the docs, from the M7 benchmarks (NFR-PERF-01..04, -06, -07; [#65](https://github.com/sujanto-gaws/KopiQueue/issues/65)):
+- Performance notes in the docs, from the M7 benchmarks (NFR-PERF-01..07; [#65](https://github.com/sujanto-gaws/KopiQueue/issues/65)):
   - **PostgreSQL:** preparing statements for single inserts, what limits bulk inserts, and the most jobs one queue starts a second on each client with its fetch settings.
   - **SQL Server:** what an idle client sends, how long a polled job waits, and how fast bulk inserts go.
 
-  The benchmark tool has a `postgres` command, which CI runs weekly on PostgreSQL 17. Its `sqlserver` command now also counts an idle client's statements, and its reports name the runner's processor.
+  The benchmark tool has a `postgres` command, which CI runs weekly on PostgreSQL 17. Its `sqlserver` command now also counts an idle client's statements, and its reports name the runner's processor. A new `alloc` command measures what KopiQueue allocates per job, with BenchmarkDotNet and without a database (NFR-PERF-05), and the end-to-end steps report it with each driver.
 - An [API reference](https://sujanto-gaws.github.io/KopiQueue/) that covers every public type and member in the latest release (NFR-API-03). The user guide links to it.
 - Queues can have their own poll interval and fetch cooldown (FR-QUE-06): `FetchPollInterval` and `FetchCooldown` on `QueueOptions`, and on `QueueSettings` for configuration. A queue without its own uses the client's. Polling for pauses and cancels always uses the client's `FetchPollInterval`.
 

@@ -57,6 +57,30 @@ jobs:
           path: report.md
           if-no-files-found: ignore
 
+  alloc:
+    # NFR-PERF-05: allocation per job, with BenchmarkDotNet. No database: a fake driver hands out the jobs.
+    name: bench alloc
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - run: dotnet build bench/KopiQueue.Benchmarks -c $CONFIGURATION
+      - name: Run
+        run: |
+          dotnet run --project bench/KopiQueue.Benchmarks -c $CONFIGURATION --no-build -- alloc > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-alloc
+          path: report.md
+          if-no-files-found: ignore
+
   postgres:
     # PostgreSQL 17, the version of NFR-PERF's reference environment (requirements §7.1), on a shared runner.
     name: bench postgres 17

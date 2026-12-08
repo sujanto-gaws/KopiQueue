@@ -180,6 +180,7 @@ internal sealed partial class PostgresBenchmarks : IAsyncDisposable
         var workers = new List<NoOpWorker>();
         var dataSources = new List<NpgsqlDataSource>();
         var running = new List<KopiClient>();
+        var allocated = GC.GetTotalAllocatedBytes(precise: true);
         var watch = Stopwatch.StartNew();
         try
         {
@@ -207,6 +208,7 @@ internal sealed partial class PostgresBenchmarks : IAsyncDisposable
             }
 
             watch.Stop();
+            allocated = GC.GetTotalAllocatedBytes(precise: true) - allocated;
         }
         finally
         {
@@ -226,6 +228,7 @@ internal sealed partial class PostgresBenchmarks : IAsyncDisposable
                      $"; these settings' ceiling {Report.N(ceiling)} jobs/s";
         Report.Line($"{Report.N(count / watch.Elapsed.TotalSeconds)} jobs/s ({Report.N(count)} in {Report.N(watch.Elapsed.TotalSeconds, 2)} s); {target}; " +
                     $"worked per client: {string.Join(", ", workers.Select(w => Report.N(w.Worked)))}");
+        Report.Line($"\nAllocated in the process: {Report.N((double)allocated / count)} bytes a job. That includes Npgsql's share, starting the clients and their pools, and this step's own count query (NFR-PERF-05)");
         await ExecuteAsync($"DELETE FROM {Job} WHERE queue = '{queue}'");
         await ExecuteAsync($"VACUUM ANALYZE {Job}");
     }

@@ -1,8 +1,28 @@
 # KopiQueue benchmarks
 
-Macro benchmarks against a real database: what a job costs the server, and how fast KopiQueue goes end to end. They
-are the measurements behind the performance requirements (NFR-PERF-*) and the reports in `docs/benchmarks/`.
-BenchmarkDotNet micro benchmarks (allocation per job, NFR-PERF-05) will join them later (plan task 7.1).
+Macro benchmarks against a real database: what a job costs the server, and how fast KopiQueue goes end to end. And
+a BenchmarkDotNet benchmark of what KopiQueue allocates per job, which needs no database. They are the measurements
+behind the performance requirements (NFR-PERF-*) and the reports in `docs/benchmarks/`.
+
+## Allocation per job
+
+```sh
+dotnet run --project bench/KopiQueue.Benchmarks -c Release -- alloc > report.md
+```
+
+NFR-PERF-05: what a client allocates for each job it executes, at steady state. The client works no-op jobs from a
+fake driver that hands out the same rows again and again, so no database client is counted. It isn't the leader, so
+no maintenance runs. With 100 and with 1,000 workers, and with args of one field and of about 60 bytes, it reports:
+
+- **the bytes allocated in the whole process per job,** counted directly with `GC.GetTotalAllocatedBytes`;
+- **which types they were,** sampled from the runtime's allocation-tick events;
+- **the same count from BenchmarkDotNet's `[MemoryDiagnoser]`,** run in process. Its progress goes to standard error.
+
+`--quick` takes a fifth of the jobs and fewer iterations. A full run takes about seven minutes. BenchmarkDotNet writes its files to `BenchmarkDotNet.Artifacts`
+in the current directory.
+
+The `e2e` steps of the `postgres` and `sqlserver` commands also report the bytes allocated per job with a real driver,
+including the database client's share.
 
 ## PostgreSQL
 
