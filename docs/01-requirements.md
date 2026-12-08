@@ -276,7 +276,7 @@ They are **initial targets to be validated in milestone M6**.
 |----|-------------|
 | NFR-PERF-01 | Single insert inside an existing transaction: one round trip, p50 < 1 ms of added client overhead |
 | NFR-PERF-02 | Bulk insert (COPY): ≥ 50,000 jobs/s from one client |
-| NFR-PERF-03 | Throughput with no-op workers: ≥ 10,000 jobs/s sustained with one client, scaling roughly linearly to 3 clients |
+| NFR-PERF-03 | Throughput with no-op workers: ≥ 10,000 jobs/s sustained with one client whose fetch settings allow it, scaling roughly linearly to 3 clients. With the default settings, one queue starts at most `FetchBatchMax` jobs per `FetchCooldown` on each client, 10,000 jobs/s, so meeting the target takes either setting raised, for example `FetchCooldown` 50 ms. Restated in plan task 7.1 (owner, 2026-12-08): the target had been the defaults' ceiling, which no run can reach, and the defaults stay as they are |
 | NFR-PERF-04 | Pickup latency (insert committed → `WorkAsync` called) with LISTEN/NOTIFY on an idle queue: p50 < 20 ms, p99 < 100 ms. Poll-only, which covers all SQL Server cross-process traffic: bounded by the poll interval |
 | NFR-PERF-05 | Steady-state allocation per job executed: target < 2 KB, excluding user args. Tracked with BenchmarkDotNet |
 | NFR-PERF-06 | An idle client issues no more than about 1 query per second per queue, plus maintenance |

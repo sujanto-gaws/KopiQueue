@@ -269,6 +269,61 @@ public sealed partial class SqlServerDriverUnitTests
     }
 
     [Fact]
+    public void The_bounded_inserts_read_every_text_column_as_a_bounded_type_and_keep_their_order()
+    {
+        var statements = new SqlServerStatements("dbo", "kopi_");
+        string[] paths = ["$.a", "$.k", "$.d", "$.q", "$.t"];
+
+        foreach (var (unbounded, bounded) in new[]
+        {
+            (statements.JobInsertMany, statements.JobInsertManyBounded),
+            (statements.JobInsertFast, statements.JobInsertFastBounded),
+            (statements.JobInsertUnique, statements.JobInsertUniqueBounded),
+        })
+        {
+            Assert.All(paths, path => Assert.Contains($"nvarchar(max) '{path}'", unbounded, StringComparison.Ordinal));
+            Assert.All(paths, path => Assert.DoesNotContain($"nvarchar(max) '{path}'", bounded, StringComparison.Ordinal));
+            Assert.Contains("args         nvarchar(4000) '$.a'", bounded, StringComparison.Ordinal);
+            Assert.Contains("kind         nvarchar(128) '$.k'", bounded, StringComparison.Ordinal);
+            Assert.Contains("metadata     nvarchar(4000) '$.d'", bounded, StringComparison.Ordinal);
+            Assert.Contains("queue        nvarchar(128) '$.q'", bounded, StringComparison.Ordinal);
+            Assert.Contains("tags         nvarchar(4000) '$.t'", bounded, StringComparison.Ordinal);
+            Assert.Contains("ORDER BY i.ordinal", bounded, StringComparison.Ordinal);
+            Assert.Equal(unbounded.Length, bounded.Length + (3 * ("max".Length - "4000".Length)) + (2 * ("max".Length - "128".Length)));
+        }
+
+        Assert.Throws<InvalidOperationException>(() => SqlServerStatements.Bounded("SELECT 1"));
+    }
+
+    [Fact]
+    public void A_chunk_uses_the_bounded_insert_only_when_every_value_fits()
+    {
+        static JobInsertParams Job(int args = 10, int metadata = 10, int name = 1, IReadOnlyList<string>? tags = null) => new()
+        {
+            Kind = new string('k', name), ArgsJson = Json(args), Queue = new string('q', name), State = JobState.Available,
+            Priority = 1, MaxAttempts = 1, MetadataJson = Json(metadata), Tags = tags ?? [],
+        };
+
+        static bool Fits(params JobInsertParams[] jobs) => SqlServerExecutor.FitsBounded(jobs, 0, jobs.Length);
+
+        Assert.True(Fits(Job(), Job(args: 4_000, metadata: 4_000, name: 128, tags: [new string('t', 3_996)])));
+        Assert.False(Fits(Job(), Job(args: 4_001)));
+        Assert.False(Fits(Job(metadata: 4_001)));
+        Assert.False(Fits(Job(name: 129)));
+        Assert.False(Fits(Job(tags: [new string('t', 3_997)]))); // ["t...t"]: 4,001 characters
+        Assert.False(Fits(Job(tags: [.. Enumerable.Repeat("é", 1_000)]))); // each "é", in quotes, with a comma: 9 characters
+        Assert.True(Fits(Job(tags: [.. Enumerable.Repeat("é", 400)])));
+
+        // Only the chunk's own jobs count.
+        JobInsertParams[] batch = [Job(args: 4_001), Job(), Job()];
+        Assert.True(SqlServerExecutor.FitsBounded(batch, 1, 2));
+        Assert.False(SqlServerExecutor.FitsBounded(batch, 0, 2));
+    }
+
+    /// <summary>A JSON object of exactly <paramref name="length"/> characters.</summary>
+    private static string Json(int length) => $$"""{"s":"{{new string('x', length - 8)}}"}""";
+
+    [Fact]
     public void A_unique_job_carries_its_key_as_hex_and_its_states()
     {
         var key = Enumerable.Range(0, 32).Select(i => (byte)(i * 8)).ToArray();

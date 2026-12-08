@@ -74,6 +74,61 @@ public sealed class SqlServerBulkInsertTests(SqlServerFixture db) : IClassFixtur
         Assert.Equal(2_345, await CountAsync(driver, "counted"));
     }
 
+    [Theory]
+    [InlineData("many")]
+    [InlineData("fast")]
+    [InlineData("unique")]
+    public async Task Text_at_and_past_the_bounded_lengths_is_stored_exactly_and_in_input_order(string path)
+    {
+        // The first chunk of 1,000 has values at the bounds, so it goes through the bounded statement. The second has
+        // values just past them, so it goes through the nvarchar(max) one (SqlServerStatements.Bounded).
+        var (driver, _) = await MigratedAsync();
+        var kind = "bounded_" + path;
+        var jobs = Jobs(kind, 1_004);
+        jobs[0] = With(jobs[0], args: Json(4_000, 'é'), metadata: Json(4_000), tags: [new string('t', 3_996)], queue: new string('q', 127));
+        jobs[1_000] = With(jobs[1_000], args: Json(4_001));
+        jobs[1_001] = With(jobs[1_001], metadata: Json(4_001));
+        jobs[1_002] = With(jobs[1_002], tags: [new string('t', 3_997)]);
+        jobs[1_003] = With(jobs[1_003], tags: [.. Enumerable.Repeat("é", 500)]); // 4,501 characters: each tag escaped, in quotes, with a comma
+        if (path == "unique")
+        {
+            jobs[1] = With(jobs[1], uniqueKey: [.. Enumerable.Repeat((byte)7, 32)]);
+        }
+
+        Assert.True(SqlServerExecutor.FitsBounded(jobs, 0, 1_000));
+        Assert.False(SqlServerExecutor.FitsBounded(jobs, 1_000, 4));
+        var inserted = path == "fast"
+            ? await driver.Executor().JobInsertFastAsync(jobs, Ct)
+            : (await driver.Executor().JobInsertManyAsync(jobs, Ct)).Count;
+
+        Assert.Equal(1_004, inserted);
+        await using var connection = await driver.Connections.OpenAsync(Ct);
+        await using var cmd = new SqlCommand(
+            $"SELECT args, metadata, tags, queue FROM [{driver.Schema}].kopi_job WHERE kind = @kind ORDER BY id", connection);
+        cmd.Parameters.AddWithValue("@kind", kind);
+        await using var reader = await cmd.ExecuteReaderAsync(Ct);
+        var stored = new List<(string, string, string, string)>();
+        while (await reader.ReadAsync(Ct))
+        {
+            stored.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)));
+        }
+
+        List<(string, string, string, string)> expected = [.. jobs.Select(j => (j.ArgsJson, j.MetadataJson, SqlServerValues.WriteStrings(j.Tags), j.Queue))];
+        Assert.Equal(expected, stored);
+    }
+
+    /// <summary>A JSON object of exactly <paramref name="length"/> characters, of <paramref name="fill"/>.</summary>
+    private static string Json(int length, char fill = 'x') => $$"""{"s":"{{new string(fill, length - 8)}}"}""";
+
+    private static JobInsertParams With(
+        JobInsertParams job, string? args = null, string? metadata = null, IReadOnlyList<string>? tags = null, string? queue = null,
+        byte[]? uniqueKey = null) => new()
+    {
+        Kind = job.Kind, ArgsJson = args ?? job.ArgsJson, Queue = queue ?? job.Queue, State = job.State, Priority = job.Priority,
+        MaxAttempts = job.MaxAttempts, MetadataJson = metadata ?? job.MetadataJson, Tags = tags ?? job.Tags,
+        UniqueKey = uniqueKey, UniqueStates = uniqueKey is null ? null : (byte)1,
+    };
+
     private static async Task<(int Count, TimeSpan Elapsed)> TimedAsync(Func<Task<long>> insert)
     {
         var watch = Stopwatch.StartNew();

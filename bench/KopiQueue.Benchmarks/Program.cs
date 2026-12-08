@@ -1,6 +1,6 @@
 using KopiQueue.Benchmarks;
 
-// kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency,idle,tempdb]
+// kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency,idle,tempdb,insertcost]
 //   Creates a throwaway database on the server in KOPI_BENCH_MSSQL (falling back to KOPI_TEST_MSSQL), measures, and
 //   drops it.
 // kopi-bench postgres [--quick] [--keep] [--only insert,e2e,latency,idle]
@@ -9,7 +9,7 @@ using KopiQueue.Benchmarks;
 //   NFR-PERF-05: allocation per job executed, counted directly and with BenchmarkDotNet. Needs no database.
 // The report is Markdown on standard output.
 const string Usage = """
-    usage: kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency,idle,tempdb]
+    usage: kopi-bench sqlserver [--rcsi off] [--quick] [--keep] [--only fetch,insert,e2e,dq6,dq7,latency,idle,tempdb,insertcost]
            kopi-bench postgres [--quick] [--keep] [--only insert,e2e,latency,idle]
            kopi-bench alloc [--quick]
     """;

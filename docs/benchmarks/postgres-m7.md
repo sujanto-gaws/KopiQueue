@@ -17,7 +17,7 @@ The first PostgreSQL measurements against the performance requirements. NFR-PERF
 |---|---|---|---|---|
 | NFR-PERF-01 | Single insert in an open transaction: one round trip, p50 < 1 ms added | 1 round trip; 0.35–0.52 ms added | 1 round trip; 0.73–0.83 ms added | Met |
 | NFR-PERF-02 | `COPY` ≥ 50,000 jobs/s from one client | 47,600–58,300 jobs/s in calls of 1,000; 55,800–67,900 in calls of 10,000 | 37,500–39,400; 34,900–42,600 | Met on CI in calls of 10,000; around the line in calls of 1,000 |
-| NFR-PERF-03 | ≥ 10,000 jobs/s with one client, roughly linear to 3 | Default settings: 9,400–9,900, against their ceiling of 10,000. With the ceiling raised: 16,300–19,100. 3 clients: 21,100–26,100 | 8,500–8,800; 14,200–15,300; 14,600–22,600 | Not with the default fetch settings: see below |
+| NFR-PERF-03 | ≥ 10,000 jobs/s with one client whose fetch settings allow it, roughly linear to 3 (restated in part 4) | Default settings: 9,400–9,900, against their ceiling of 10,000. With the ceiling raised: 16,300–19,100. 3 clients: 21,100–26,100 | 8,500–8,800; 14,200–15,300; 14,600–22,600 | Met as restated: with a fetch setting raised (below) |
 | NFR-PERF-04 | LISTEN/NOTIFY pickup on an idle queue: p50 < 20 ms, p99 < 100 ms | p50 0.9–1.1 ms, p99 2.3–6.6 ms | p50 1.6–2.0 ms, p99 2.7–5.4 ms | Met |
 | NFR-PERF-04 | Poll only: bounded by the poll interval | 100 ms: max 101–106 ms. 1 s: max 964–983 ms | 100 ms: max 110–111 ms. 1 s: max 993–1,015 ms | Met |
 | NFR-PERF-06 | Idle: about 1 query a second per queue, plus maintenance | 1 queue: 1.47–1.48 a second. 5 queues: 5.48 | 1.43–1.45; 5.40–5.43 | Met |
@@ -68,7 +68,9 @@ With either setting raised, the same client went well past the target:
 
 **Three clients** with the default settings, each with its own pool as separate processes would have, worked 21,100–26,100 jobs/s on CI: 2.2 and 2.6 times one client, out of a ceiling of 30,000. The runner has 4 vCPUs for the server and the three clients, so CPU limits the scaling there. On the laptop, two runs gave 22,600 and 14,600: too noisy to judge scaling.
 
-**For the owner:** the target can be met by raising the defaults (`FetchBatchMax` 2,000, or `FetchCooldown` 50 ms), or the requirement can be restated for the defaults' ceiling. A larger batch holds more jobs per fetch and more rows per statement. A shorter cooldown means more fetches when a queue is busy, but not when it's idle. Nothing is changed here. The [configuration page](../wiki/Queues-and-Configuration.md#settings) now explains the ceiling.
+**Decided:** the owner kept the defaults and restated NFR-PERF-03 (2026-12-08, task 7.1 part 4). The target now asks for 10,000 jobs/s with fetch settings that allow it. With the defaults, one queue is capped at that rate on each client, and the [configuration page](../wiki/Queues-and-Configuration.md#settings) explains how to raise it. The alternative was to raise a default:
+- `FetchBatchMax` 2,000 holds more jobs per fetch and more rows per statement.
+- `FetchCooldown` 50 ms means more fetches when a queue is busy, but none extra when it's idle.
 
 ## Pickup latency (NFR-PERF-04)
 
@@ -95,4 +97,4 @@ Each queue polls once a second even with LISTEN/NOTIFY working, as a fallback fo
 
 - **The reference environment** (8 vCPU, 32 GB, a client on the same network) wasn't available.
 - **Server-side costs.** The steps don't read `pg_stat_statements`, which a server may not have.
-- **NFR-PERF-05** (allocation per job, with BenchmarkDotNet) and **SQL Server's M7 checks** (NFR-PERF-06 on SQL Server, NFR-PERF-07 on CI hardware) are the next parts of task 7.1.
+- **NFR-PERF-05** (allocation per job, with BenchmarkDotNet) and **SQL Server's M7 checks** (NFR-PERF-06 on SQL Server, NFR-PERF-07 on CI hardware) were later parts of task 7.1: see the [allocation](allocation-m7.md) and [SQL Server](sqlserver-m7.md) reports.
