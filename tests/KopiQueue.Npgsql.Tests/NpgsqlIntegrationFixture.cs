@@ -87,12 +87,14 @@ public sealed class NpgsqlIntegrationFixture : IntegrationFixture
         public override Task SetLeaderAsync(string leaderId, TimeSpan expiresIn, CancellationToken cancellationToken) => ExecuteAsync(
             $"INSERT INTO {name}.river_leader (leader_id, elected_at, expires_at) VALUES ($1, now(), now() + $2)", cancellationToken, leaderId, expiresIn);
 
+        // Expired rather than deleted, as a resignation does: an empty table is only won once the server has been up for a
+        // whole lease (design §5.5).
         public override Task DeleteLeaderAsync(CancellationToken cancellationToken) =>
-            ExecuteAsync($"DELETE FROM {name}.river_leader", cancellationToken);
+            ExecuteAsync($"UPDATE {name}.river_leader SET expires_at = now() - interval '1 second'", cancellationToken);
 
         public override async Task<string?> LeaderAsync(CancellationToken cancellationToken)
         {
-            await using var cmd = dataSource.CreateCommand($"SELECT leader_id FROM {name}.river_leader");
+            await using var cmd = dataSource.CreateCommand($"SELECT leader_id FROM {name}.river_leader WHERE expires_at > now()");
             return (string?)await cmd.ExecuteScalarAsync(cancellationToken);
         }
 
