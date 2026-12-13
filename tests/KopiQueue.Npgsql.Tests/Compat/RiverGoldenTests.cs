@@ -71,6 +71,14 @@ public sealed class RiverGoldenTests(PostgresFixture db) : IClassFixture<Postgre
         db.SkipIfUnavailable();
         await using var ds = db.CreateDataSource();
         var (driver, schema) = await MigratedAsync(ds);
+        // A past leader's expired lease: an empty table is won only once the server has been up for a whole lease (#240,
+        // design §5.5), and CI's servers are younger than that.
+        await using (var past = ds.CreateCommand(
+            $"INSERT INTO {schema}.river_leader (leader_id, elected_at, expires_at) VALUES ('past-leader', now() - interval '2 minutes', now() - interval '1 minute')"))
+        {
+            await past.ExecuteNonQueryAsync(Ct);
+        }
+
         await using var listener = await ListenAsync(ds, schema);
         var client = new KopiClient(driver, new KopiClientOptions
         {
