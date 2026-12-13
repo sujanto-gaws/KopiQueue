@@ -16,6 +16,12 @@ public abstract class DatabaseFixture : IAsyncLifetime
     /// <summary>Connection string for <see cref="DatabaseName"/>. Empty when the server is unavailable.</summary>
     public string ConnectionString { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// The server's admin connection string, for setup that the fixture database can't hold, such as PostgreSQL roles
+    /// and SQL Server logins. Empty when the server is unavailable. It holds a password: never print it.
+    /// </summary>
+    public string AdminConnectionString => _server is { IsAvailable: true } server ? server.AdminConnectionString! : string.Empty;
+
     /// <summary>Skips the calling test (locally) when no server could be found.</summary>
     public void SkipIfUnavailable()
     {

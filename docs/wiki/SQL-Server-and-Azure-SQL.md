@@ -66,7 +66,7 @@ RCSI affects everything that uses the database, not just KopiQueue. Talk to whoe
 
 Use separate database users for migrations and for your app, so the app can't change the schema.
 
-> These permissions come from reading the SQL that KopiQueue runs. **They haven't been tested with restricted users yet**, so try them in a test environment first. The examples use a `queue` schema, the `kopi_` prefix, and users named `kopi_migrator` and `kopi_app`.
+> KopiQueue's tests check these permissions on every change: they migrate as a user with only the migration user's permissions, and run every database operation, and a client that works jobs and leads, as a user with only the app's. The examples use a `queue` schema, the `kopi_` prefix, and users named `kopi_migrator` and `kopi_app`.
 
 **The migration user** creates the tables and records each migration:
 

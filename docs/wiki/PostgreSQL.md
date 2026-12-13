@@ -52,7 +52,7 @@ If you set `NotificationMode` to `PollOnly`, new jobs usually wait for the next 
 
 Use separate database users for migrations and for your app, so the app can't change the schema.
 
-> These permissions come from reading the SQL that KopiQueue runs. **They haven't been tested with restricted users yet**, so try them in a test environment first. The examples use a `queue` schema, the `river_` prefix, and users named `kopi_migrator` and `kopi_app`. Both users also need permission to connect to the database.
+> KopiQueue's tests check these permissions on every change: they migrate as a user with only the migration user's permissions, and run every database operation, and a client that works jobs and leads, as a user with only the app's. The examples use a `queue` schema, the `river_` prefix, and users named `kopi_migrator` and `kopi_app`. Both users also need permission to connect to the database.
 
 **The migration user** creates and owns the tables:
 

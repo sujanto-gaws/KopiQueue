@@ -26,12 +26,7 @@ public abstract class DriverConformanceFixture : IAsyncLifetime
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            if (_migrated is null)
-            {
-                var schema = await CreateSchemaAsync(cancellationToken);
-                await schema.Driver.CreateMigrator().MigrateAsync(MigrationDirection.Up, cancellationToken: cancellationToken);
-                _migrated = schema;
-            }
+            _migrated ??= await CreateMigratedSchemaAsync(cancellationToken);
 
             return _migrated;
         }
@@ -39,6 +34,23 @@ public abstract class DriverConformanceFixture : IAsyncLifetime
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>A new schema of the caller's own, migrated to the latest version. It is dropped with the fixture.</summary>
+    public async Task<ConformanceSchema> CreateMigratedSchemaAsync(CancellationToken cancellationToken)
+    {
+        var schema = await CreateSchemaAsync(cancellationToken);
+        await schema.Driver.CreateMigrator().MigrateAsync(MigrationDirection.Up, cancellationToken: cancellationToken);
+        var migrated = await AfterMigrationAsync(schema, cancellationToken);
+        if (!ReferenceEquals(migrated, schema))
+        {
+            lock (_schemas)
+            {
+                _schemas.Add(migrated);
+            }
+        }
+
+        return migrated;
     }
 
     /// <summary>A new, empty schema for a test that migrates it itself. It is dropped with the fixture.</summary>
@@ -55,6 +67,14 @@ public abstract class DriverConformanceFixture : IAsyncLifetime
 
     /// <summary>Creates an empty schema and a driver on it.</summary>
     protected abstract Task<ConformanceSchema> CreateSchemaCoreAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What the cases that need a migrated schema get, once <paramref name="migrated"/> is migrated: by default the same
+    /// schema. A fixture that migrates as one database user and works as another (NFR-SEC-04) returns a driver for the
+    /// other user here; the fixture disposes it.
+    /// </summary>
+    protected virtual Task<ConformanceSchema> AfterMigrationAsync(ConformanceSchema migrated, CancellationToken cancellationToken) =>
+        Task.FromResult(migrated);
 
     /// <inheritdoc />
     public abstract ValueTask InitializeAsync();
