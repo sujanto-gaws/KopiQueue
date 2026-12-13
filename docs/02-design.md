@@ -783,7 +783,7 @@ This spec is for the contributor who writes the scheduler (#35).
 - **Unique conflicts:** a due job conflicts when promotion would put it into the unique index (its states include `available` but not its current state) and another job holds the key, or an older due job of the same batch enters with the same key. The oldest due duplicate keeps a free slot.
 - **The error (open question 2):** the recommended default is followed. A discarded job gets one error in the executor's format: the attempt, the database's now, `JobScheduleParams.DefaultUniqueConflictError`, no trace.
 - **Not in the spec:** a conflicting job whose unique states include `discarded` would conflict as `discarded` too, so it stays `retryable` until the slot is free, and is not counted. A duplicate committed by another transaction while a batch runs makes that batch fail on the unique index; the maintenance host logs it and the next batch discards the job.
-- **FR-SCH-02 (open question 1):** not decided here. The default stays 5 s, so a job can wait up to 5.5 s plus the fetch.
+- **FR-SCH-02 (open question 1):** decided 2026-12-13 by the owner: the requirement now states the bound as `SchedulerInterval` + 10%. The default stays 5 s, so a job can wait up to 5.5 s, plus the pass itself, before it's available, and then the fetch.
 
 #### Rescuer: behaviour spec (plan task 3.4, FR-MNT-03, NFR-REL-02, UC-9)
 

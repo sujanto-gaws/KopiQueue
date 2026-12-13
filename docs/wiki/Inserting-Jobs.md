@@ -29,7 +29,7 @@ await client.InsertAsync(new SendEmailArgs("a@example.com", "welcome"), new Inse
 
 Letters and digits are ASCII only. Invalid options throw `ArgumentException`, and nothing is inserted.
 
-**Scheduled jobs** can start a little after their time. The leader makes due jobs available every 5 seconds by default (`SchedulerInterval`), and then a client has to fetch them.
+**Scheduled jobs** can start a little after their time. The leader makes due jobs available every 5 seconds by default (`SchedulerInterval`), give or take 10%, so a job can wait up to 5.5 seconds. Then a client has to fetch it.
 
 ## In your own transaction
 
