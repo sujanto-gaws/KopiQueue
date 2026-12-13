@@ -345,7 +345,7 @@ They are **initial targets to be validated in milestone M6**.
 
 ## 9. Acceptance criteria — 1.0 GA
 
-1. Every P0 and P1 requirement is implemented, has an integration test on **both drivers** (except PostgreSQL-only items), and is documented.
+1. Every P0 and P1 requirement is implemented, has an integration test on **both drivers** (except PostgreSQL-only items), and is documented. A client-only requirement, with no behaviour that depends on the database, counts as met with unit tests (owner, 2026-12-13): for example FR-DEF-*, FR-INS-09 and FR-OBS-02.
 2. Performance targets NFR-PERF-01..04 are met, or deviations are documented and accepted.
 3. The 72-hour soak test passes: 3 clients, mixed workload, random process kills, and an invariant checker confirms no lost or double-finalised jobs.
 4. The sample apps (ASP.NET Core minimal API with EF Core, and a Worker Service) run end to end on PostgreSQL and on SQL Server.
