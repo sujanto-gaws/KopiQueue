@@ -111,6 +111,85 @@ jobs:
           path: TestResults/
           if-no-files-found: error
 
+  # Trimming and Native AOT (task 7.5, NFR-COMP-06): an app published with PublishAot, checked for warnings, then run.
+  aot-postgres:
+    name: native aot postgres (${{ matrix.tfm }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tfm: [net10.0, net11.0]
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: kopi
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      KOPI_TEST_PG: Host=localhost;Port=5432;Username=postgres;Password=kopi;Database=postgres
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - name: Native AOT toolchain
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq clang zlib1g-dev
+      - name: publish as Native AOT
+        shell: bash # with pipefail, so a failed publish fails the step despite tee
+        run: >-
+          dotnet publish tests/KopiQueue.AotSmoke -c $CONFIGURATION -f ${{ matrix.tfm }} -r linux-x64
+          -p:AotDatabase=PostgreSql -o "$RUNNER_TEMP/aot" 2>&1 | tee "$RUNNER_TEMP/publish.log"
+      - name: no trim or AOT warning from KopiQueue
+        shell: bash
+        run: python3 -I -X utf8 tests/KopiQueue.AotSmoke/check-aot-warnings.py "$RUNNER_TEMP/publish.log" postgresql | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: run the published executable
+        run: '"$RUNNER_TEMP/aot/KopiQueue.AotSmoke" --require-aot'
+
+  aot-sqlserver:
+    name: native aot sqlserver (${{ matrix.tfm }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tfm: [net10.0, net11.0]
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Kopi_Test_Passw0rd!
+        ports: ["1433:1433"]
+    env:
+      KOPI_TEST_MSSQL: Server=localhost,1433;User Id=sa;Password=Kopi_Test_Passw0rd!;TrustServerCertificate=true;Encrypt=true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - name: Native AOT toolchain
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq clang zlib1g-dev
+      - name: publish as Native AOT
+        shell: bash # with pipefail, so a failed publish fails the step despite tee
+        run: >-
+          dotnet publish tests/KopiQueue.AotSmoke -c $CONFIGURATION -f ${{ matrix.tfm }} -r linux-x64
+          -p:AotDatabase=SqlServer -o "$RUNNER_TEMP/aot" 2>&1 | tee "$RUNNER_TEMP/publish.log"
+      - name: no trim or AOT warning from KopiQueue
+        shell: bash
+        run: python3 -I -X utf8 tests/KopiQueue.AotSmoke/check-aot-warnings.py "$RUNNER_TEMP/publish.log" sqlserver | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: run the published executable
+        run: '"$RUNNER_TEMP/aot/KopiQueue.AotSmoke" --require-aot'
+
   sqlserver:
     name: sqlserver ${{ matrix.mssql }}
     needs: build
