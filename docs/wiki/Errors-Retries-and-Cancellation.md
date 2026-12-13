@@ -138,4 +138,19 @@ Register it with `kq.UseErrorHandler<PermanentFailureHandler>()`.
 
 ## What's stored
 
-Each error is saved with the job: its time, attempt number and message, and sometimes a shortened stack trace. KopiQueue doesn't remove sensitive details from them, so **keep secrets out of exception messages**. Anyone who can read the job table can read its errors.
+Each error is saved with the job: its time, its attempt number, the exception's message and, usually, its stack trace (the exception's `ToString()`). Anyone who can read the job table can read its errors.
+
+- **Messages are cut to 2,000 characters, and stack traces to 8,000.** A cut one ends with `[truncated]`. A trace keeps its start, which has the exception and the frames where it was thrown.
+- **To remove sensitive details,** return a `JobErrorResult` with your own `Error` or `Trace`. An empty `Trace` stores none. The cuts still apply.
+
+```csharp
+public sealed class RedactingErrorHandler : IJobErrorHandler
+{
+    public ValueTask<JobErrorResult?> HandleErrorAsync(JobErrorContext context, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<JobErrorResult?>(context.Exception is DbException
+            ? new JobErrorResult { Error = "A database error occurred.", Trace = string.Empty }
+            : null);
+}
+```
+
+- **The handler only sees failures.** It isn't called for snoozes or cancels, so **keep secrets out of the reasons you pass to `JobControl.Cancel`**. The cancel's message, or the exception that ended a job cancelled from outside, is stored as it is, within the same limits.

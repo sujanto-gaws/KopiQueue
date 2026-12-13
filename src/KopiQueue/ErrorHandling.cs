@@ -74,7 +74,10 @@ public sealed class JobErrorContext
     /// <summary>The job as fetched for this attempt: running, with <see cref="JobRow.Attempt"/> counting it.</summary>
     public JobRow Job { get; }
 
-    /// <summary>What went wrong. Its message is the error recorded in the job's <c>errors</c>.</summary>
+    /// <summary>
+    /// What went wrong. Its message is the error recorded in the job's <c>errors</c>, and its <c>ToString()</c> the
+    /// trace, unless the handler replaces them (<see cref="JobErrorResult.Error"/>, <see cref="JobErrorResult.Trace"/>).
+    /// </summary>
     public Exception Exception { get; }
 
     /// <summary>Where it went wrong.</summary>
@@ -92,4 +95,22 @@ public sealed class JobErrorResult
     /// <c>false</c>.
     /// </summary>
     public bool Cancel { get; init; }
+
+    /// <summary>
+    /// The error message to record in the job's <c>errors</c> instead of the exception's, for example with secrets
+    /// removed (NFR-SEC-03). Default: <c>null</c>, which records the exception's message.
+    /// </summary>
+    /// <remarks>
+    /// Whatever is recorded is cut to <see cref="AttemptError.MaxErrorLength"/> characters. The handler doesn't run for
+    /// a cancel or snooze from a worker, or for an external cancel; their messages are recorded as they are, within the
+    /// same limit.
+    /// </remarks>
+    public string? Error { get; init; }
+
+    /// <summary>
+    /// The stack trace to record in the job's <c>errors</c> instead of the exception's <c>ToString()</c>; an empty
+    /// string records none (NFR-SEC-03). Default: <c>null</c>, which records the exception's.
+    /// </summary>
+    /// <remarks>Whatever is recorded is cut to <see cref="AttemptError.MaxTraceLength"/> characters.</remarks>
+    public string? Trace { get; init; }
 }

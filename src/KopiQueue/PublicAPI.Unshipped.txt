@@ -11,3 +11,9 @@ KopiQueue.QueueSettings.FetchPollInterval.get -> System.TimeSpan?
 KopiQueue.QueueSettings.FetchPollInterval.set -> void
 [KQ0001]KopiQueue.Drivers.JobSetStateParams.RanAttempt.get -> int?
 [KQ0001]KopiQueue.Drivers.JobSetStateParams.RanAttempt.init -> void
+const KopiQueue.AttemptError.MaxErrorLength = 2000 -> int
+const KopiQueue.AttemptError.MaxTraceLength = 8000 -> int
+KopiQueue.JobErrorResult.Error.get -> string?
+KopiQueue.JobErrorResult.Error.init -> void
+KopiQueue.JobErrorResult.Trace.get -> string?
+KopiQueue.JobErrorResult.Trace.init -> void
