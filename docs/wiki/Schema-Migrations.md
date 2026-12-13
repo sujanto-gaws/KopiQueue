@@ -11,6 +11,8 @@ The latest schema version is **8 on PostgreSQL** and **2 on SQL Server**. If you
 
 > **Migrating down to version 0 permanently deletes KopiQueue's tables and every job in them.** Other down migrations can lose data too, so make a backup first.
 
+To upgrade KopiQueue, and for what each schema version changes, see [Upgrading](Upgrading).
+
 ## The `kopi` tool
 
 ```bash
@@ -33,7 +35,7 @@ kopi validate --provider postgres --schema queue
 | `kopi validate` | Checks that the schema is up to date |
 
 - **`--provider`** is always required: `postgres` or `sqlserver`.
-- **`--schema` and `--table-prefix`** must match your [driver options](Home#start-here).
+- **`--schema` and `--table-prefix`** must match your driver options, for [PostgreSQL](PostgreSQL#options) or [SQL Server](SQL-Server-and-Azure-SQL#options).
 - **`--dry-run`** shows what `up` or `down` would do, without changing anything.
 - **`--lock-timeout`** is how many seconds `up` or `down` waits for another migration to finish. The default is 30.
 - **Exit codes** are 0 for success, 1 for a failure or an out-of-date schema, and 2 for an invalid command. You can use `kopi validate` as a deployment check.

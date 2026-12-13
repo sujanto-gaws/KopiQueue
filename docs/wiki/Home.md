@@ -27,6 +27,9 @@ KopiQueue is a background job queue for .NET that keeps its jobs in your **Postg
 | [Managing jobs](Managing-Jobs) | Finding, retrying, cancelling and deleting jobs |
 | [Middleware](Middleware) | Running code around every insert or attempt |
 | [Schema migrations](Schema-Migrations) | The `kopi` tool, EF Core, code and startup |
+| [Upgrading](Upgrading) | Upgrading KopiQueue, rolling deploys, and each schema version |
+| [Migrating from Hangfire](Migrating-from-Hangfire) | Hangfire's features in KopiQueue, and moving an app over |
+| [Migrating from Quartz.NET](Migrating-from-Quartz) | Quartz.NET's features in KopiQueue, and moving an app over |
 | [Observability](Observability) | Logs, metrics, traces, health checks and events |
 | [Testing](Testing) | Assertions, the worker harness and the fake client |
 | [API reference](API-Reference) | The main types in each package |

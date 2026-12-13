@@ -4,8 +4,17 @@ All notable changes to KopiQueue are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
+Milestone M7, so far: hardening and checks for 1.0. Benchmarks and tuning, a stress and chaos suite, River compatibility goldens, Native AOT validation, a security review, and the fixes they led to.
+
+**Upgrading from `0.6.0-beta.1`** (the user guide's [Upgrading](https://github.com/sujanto-gaws/KopiQueue/wiki/Upgrading) page has the details):
+
+- **Database:** SQL Server needs schema version 2, which blocks writes to the job table while it runs. A client from 0.6 can't run the rescuer or the job cleaner against it, so upgrade every client. PostgreSQL's schema hasn't changed.
+- **Settings:** several durations now have limits, and an app with a value over one doesn't start. They're listed under "Fixed" below.
+- **Stored errors** are cut to 2,000 characters for the message and 8,000 for the stack trace.
+
 ### Added
 
+- User guide pages for [upgrading](https://github.com/sujanto-gaws/KopiQueue/wiki/Upgrading), with each schema version and what it locks, and for moving from [Hangfire](https://github.com/sujanto-gaws/KopiQueue/wiki/Migrating-from-Hangfire) or [Quartz.NET](https://github.com/sujanto-gaws/KopiQueue/wiki/Migrating-from-Quartz) (NFR-API-03, NFR-OPS-03). CI now checks the links between the guide's pages. ([#71](https://github.com/sujanto-gaws/KopiQueue/issues/71))
 - Every package carries an SPDX 2.2 SBOM, at `_manifest/spdx_2.2/manifest.spdx.json`, and each release records build provenance for its packages (NFR-SEC-05). Check a package from the GitHub release with `gh attestation verify <file> --repo sujanto-gaws/KopiQueue`. nuget.org's copies carry its repository signature, which changes the file, so check the release's copy. The release now also has the symbol packages. ([#70](https://github.com/sujanto-gaws/KopiQueue/issues/70))
 - A [security review](docs/security-review.md) against NFR-SEC-01..05. ([#70](https://github.com/sujanto-gaws/KopiQueue/issues/70))
 - An error handler can replace the error message and stack trace stored for a failed attempt, for example to remove secrets (NFR-SEC-03): `JobErrorResult` has new `Error` and `Trace` properties. An empty `Trace` stores none. ([#70](https://github.com/sujanto-gaws/KopiQueue/issues/70))
