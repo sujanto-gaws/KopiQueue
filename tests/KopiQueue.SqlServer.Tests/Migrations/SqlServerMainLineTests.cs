@@ -377,7 +377,9 @@ public sealed class SqlServerMainLineTests(SqlServerFixture db) : IClassFixture<
         Assert.Equal(
             ["{}:1:1"],
             await db.StringsAsync($"SELECT CONCAT(metadata, ':', IIF(updated_at >= created_at, 1, 0), ':', IIF(paused_at IS NULL, 1, 0)) FROM [{schema}].kopi_queue"));
-        await Assert.ThrowsAsync<SqlException>(() => db.ExecuteAsync($"INSERT INTO [{schema}].kopi_queue (name, metadata) VALUES (N'q', N'nope')"));
+        // Since version 2, metadata isn't checked as JSON (plan task 7.8); the name's length still is.
+        var empty = await Assert.ThrowsAsync<SqlException>(() => db.ExecuteAsync($"INSERT INTO [{schema}].kopi_queue (name) VALUES (N'')"));
+        Assert.Equal(547, empty.Number);
     }
 
     [Fact]
