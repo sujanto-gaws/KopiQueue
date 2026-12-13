@@ -580,7 +580,8 @@ public sealed class KopiClientOptions
 
     /// <summary>
     /// How often the leader's scheduler makes due scheduled and retryable jobs available,
-    /// with ±10% jitter. A job is therefore eligible within about this long after its due time. A retry or snooze
+    /// with ±10% jitter. While a client leads, a job is therefore eligible within this interval plus 10% after its due
+    /// time, plus the time one pass takes (FR-SCH-02). A retry or snooze
     /// due within one interval is made available at once instead. Default: 5 s; at most 45 days.
     /// </summary>
     public TimeSpan SchedulerInterval { get; init; } = TimeSpan.FromSeconds(5);
