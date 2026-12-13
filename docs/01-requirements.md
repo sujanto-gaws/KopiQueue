@@ -165,7 +165,7 @@ Priority: **P0** = required for 1.0 MVP · **P1** = required for 1.0 GA · **P2*
 | ID | Requirement | Pri |
 |----|-------------|-----|
 | FR-SCH-01 | A job inserted with a future `ScheduledAt` is in state `scheduled`. The leader's scheduler moves due `scheduled` and `retryable` jobs to `available` | P0 |
-| FR-SCH-02 | Scheduled jobs become eligible within ≤ 5 s of their due time (default), configurable | P0 |
+| FR-SCH-02 | Scheduled jobs become eligible within `SchedulerInterval` + 10% of their due time, plus the time one scheduler pass takes, while a client leads. `SchedulerInterval` is configurable, 5 s by default (so 5.5 s). Restated in plan task 7.8 (owner, 2026-12-13): it had said "within ≤ 5 s", which the default interval's ±10% jitter can exceed | P0 |
 
 ### 6.7 Unique jobs — `FR-UNQ`
 
