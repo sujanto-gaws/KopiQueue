@@ -329,7 +329,7 @@ They are **initial targets to be validated in milestone M6**.
 
 | ID | Requirement |
 |----|-------------|
-| NFR-OPS-01 | Core package depends only on `Microsoft.Extensions.*.Abstractions` and `System.*`. Npgsql and Microsoft.Data.SqlClient are isolated in their driver packages |
+| NFR-OPS-01 | Core package depends only on `System.*`, `Microsoft.Extensions.*.Abstractions`, `Microsoft.Extensions.Options` (for `KopiQueueBuilder.Configure`) and Cronos (cron schedules, DQ-5). Npgsql and Microsoft.Data.SqlClient are isolated in their driver packages. Restated in plan task 7.8 (owner, 2026-12-13): it had allowed only the `*.Abstractions` packages and `System.*`, but the core has used Options and Cronos since M4 |
 | NFR-OPS-02 | Test coverage ≥ 85% line coverage on core. Every FR has at least one integration test |
 | NFR-OPS-03 | Semantic Versioning, with a CHANGELOG and documented upgrade and migration steps for each schema version |
 
