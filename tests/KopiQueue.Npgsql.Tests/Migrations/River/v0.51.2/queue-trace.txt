@@ -1,0 +1,14 @@
+# Queue rows and river_control notifications after pause, resume and update, River v0.51.2. See README.md.
+# Before the steps, queues alpha and beta exist, running, with empty metadata and updated_at an hour ago. After each step:
+# the error, the notifications on "<schema>.river_control" (canonical JSON: keys sorted, no spaces), and for each queue
+# whether it is paused, whether updated_at moved during the step, and its metadata.
+pause alpha: error none; notify [{"action":"pause","queue":"alpha"}]; alpha: paused, updated, {}; beta: running, unchanged, {}
+pause alpha again: error none; notify [{"action":"pause","queue":"alpha"}]; alpha: paused, unchanged, {}; beta: running, unchanged, {}
+pause missing: error not found; notify []; alpha: paused, unchanged, {}; beta: running, unchanged, {}
+pause *: error none; notify [{"action":"pause","queue":"*"}]; alpha: paused, unchanged, {}; beta: paused, updated, {}
+resume alpha: error none; notify [{"action":"resume","queue":"alpha"}]; alpha: running, updated, {}; beta: paused, unchanged, {}
+resume alpha again: error none; notify [{"action":"resume","queue":"alpha"}]; alpha: running, unchanged, {}; beta: paused, unchanged, {}
+resume missing: error not found; notify []; alpha: running, unchanged, {}; beta: paused, unchanged, {}
+resume *: error none; notify [{"action":"resume","queue":"*"}]; alpha: running, unchanged, {}; beta: running, updated, {}
+update alpha: error none; notify [{"action":"metadata_changed","metadata":{"k":"v","n":1},"queue":"alpha"}]; alpha: running, updated, {"k":"v","n":1}; beta: running, unchanged, {}
+update missing: error not found; notify []; alpha: running, unchanged, {"k":"v","n":1}; beta: running, unchanged, {}

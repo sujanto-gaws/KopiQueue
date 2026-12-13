@@ -1,6 +1,6 @@
 """Spike 0.8: clean-room model of River's unique key, derived only from black-box outputs.
 
-Checks every vector in river-v0.51.2-unique-keys.jsonl. Usage: python -I verify_unique_keys.py <vectors.jsonl>
+Checks every vector in tests/KopiQueue.Npgsql.Tests/Migrations/River/v0.51.2/unique-keys.jsonl. Usage: python -I verify_unique_keys.py <vectors.jsonl>
 The JSON canonicalisation variants are tried in turn; the report says which one matches each vector.
 """
 import datetime as dt

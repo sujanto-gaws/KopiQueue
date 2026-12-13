@@ -7,7 +7,8 @@ namespace KopiQueue.Tests;
 
 /// <summary>
 /// The unique key and unique states (plan task 4.1: FR-UNQ-01, FR-UNQ-04, FR-UNQ-06; design §5.6; DQ-8), against the 22
-/// keys River v0.51.2 computed in spike 0.8 (<c>spikes/RiverSchema/golden</c>, recorded black-box).
+/// keys River v0.51.2 computed in spike 0.8 (<c>tests/KopiQueue.Npgsql.Tests/Migrations/River/v0.51.2/unique-keys.jsonl</c>, recorded
+/// black-box).
 /// </summary>
 public sealed class UniqueKeyTests
 {

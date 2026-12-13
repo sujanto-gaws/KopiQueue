@@ -1,0 +1,10 @@
+# The job row each way an attempt can end, River v0.51.2. See README.md for how it was recorded.
+# Kind compat_task, args {"what": "<script>"}, max_attempts 25 (1 for fail-last), a worker whose next retry is in 10 minutes.
+# Normalised as the removed RiverInteropTests did: scheduled_at relative to attempted_at (now, +10m), finalized_at present
+# or not, metadata.snoozes, and each error's attempt and text. Ids, timestamps and the free-form trace are left out.
+# cancel: River's form. KopiQueue stores 'compat cancel', without the JobCancelError prefix (known difference).
+ok: state=Completed attempt=1/25 scheduled=now finalized=True snoozes=- errors=[]
+fail: state=Retryable attempt=1/25 scheduled=+10m finalized=False snoozes=- errors=[#1 'compat failure']
+fail-last: state=Discarded attempt=1/1 scheduled=now finalized=True snoozes=- errors=[#1 'compat failure']
+snooze: state=Scheduled attempt=0/25 scheduled=+10m finalized=False snoozes=1 errors=[]
+cancel: state=Cancelled attempt=1/25 scheduled=now finalized=True snoozes=- errors=[#1 'JobCancelError: compat cancel']

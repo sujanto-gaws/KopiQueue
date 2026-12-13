@@ -301,7 +301,7 @@ nuget.org's documentation does not say whether a trusted publishing policy cover
 | Driver conformance | Every PR: PG 14–18 and SQL Server 2019/2022/2025. Nightly: Azure SQL | Every executor operation; transaction rollback per test | < 3 min per database version |
 | Integration | Every PR (PG 18 + SQL Server 2022), nightly (full matrix) | Host with real producers, completer and elector | < 5 min per driver |
 | Stress/chaos | Nightly, plus 72 h per driver before GA | Multi-process clients, kill -9, killed sessions (`pg_terminate_backend` / `KILL`), DB restart; invariant checker | No invariant violations |
-| River compatibility | Every PR | Against recorded River v0.51.2 goldens (catalog per migration version, state bitmask; task 7.3 adds the rest). River itself is never run (ADR-008) | Pass |
+| River compatibility | Every PR | Against recorded River v0.51.2 goldens: the catalog per migration version, the state bitmask, the unique-key vectors, notification channels and payloads, the job row each outcome leaves, and queue rows (task 7.3). River itself is never run (ADR-008) | Pass |
 | Benchmarks | Weekly and before each release | BenchmarkDotNet plus `kopi bench`, per driver | Regressions > 10% fail the release checklist |
 
 **Local development:** tests read `KOPI_TEST_PG` / `KOPI_TEST_MSSQL` connection strings for existing local servers. When these are unset they start Testcontainers, which needs Docker.
