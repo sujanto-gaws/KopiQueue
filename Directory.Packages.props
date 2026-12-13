@@ -32,6 +32,9 @@
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
+    <!-- Pinned past 11.0.0, which has high-severity advisories (GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89). On net10.0,
+         Microsoft.Extensions.Hosting 11.0.0 brings it into the tests and samples; the libraries don't depend on it. -->
+    <PackageVersion Include="System.Text.Json" Version="11.0.1" />
     <PackageVersion Include="OpenTelemetry" Version="1.21.0" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageVersion Include="Testcontainers.MsSql" Version="4.17.0" />
