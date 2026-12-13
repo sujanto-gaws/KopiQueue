@@ -24,6 +24,7 @@
     <Project Path="tests/KopiQueue.SqlServer.Tests/KopiQueue.SqlServer.Tests.csproj" />
     <Project Path="tests/KopiQueue.StressTests/KopiQueue.StressTests.csproj" />
     <Project Path="tests/KopiQueue.TestNode/KopiQueue.TestNode.csproj" />
+    <Project Path="tests/KopiQueue.AotSmoke/KopiQueue.AotSmoke.csproj" />
   </Folder>
   <Folder Name="/bench/">
     <Project Path="bench/KopiQueue.Benchmarks/KopiQueue.Benchmarks.csproj" />

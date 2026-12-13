@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A Native AOT app that uses KopiQueue as an application would (plan task 7.5, NFR-COMP-06). Published with
+    PublishAot, it must produce no trim or AOT warning, and the published executable must pass its checks against a real
+    database. See README.md.
+
+    AotDatabase picks the driver: PostgreSql (the default) or SqlServer. Microsoft.Data.SqlClient itself has trim and AOT
+    warnings, so the SQL Server build can't be warning-free; check-aot-warnings.py checks that none of them is KopiQueue's.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AotDatabase Condition="'$(AotDatabase)' == ''">PostgreSql</AotDatabase>
+    <DefineConstants Condition="'$(AotDatabase)' == 'SqlServer'">$(DefineConstants);KOPI_AOT_SQLSERVER</DefineConstants>
+    <!-- Every warning names its own source: KopiQueue's project references are never collapsed into one IL2104. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(AotDatabase)' == 'SqlServer'">
+    <!-- SqlClient's own warnings; check-aot-warnings.py fails the build if any warning comes from KopiQueue. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <MSBuildTreatWarningsAsErrors>false</MSBuildTreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
+    <PackageReference Include="OpenTelemetry" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\KopiQueue.Hosting\KopiQueue.Hosting.csproj" />
+    <ProjectReference Include="..\..\src\KopiQueue.OpenTelemetry\KopiQueue.OpenTelemetry.csproj" />
+    <ProjectReference Include="..\..\src\KopiQueue.Npgsql\KopiQueue.Npgsql.csproj" Condition="'$(AotDatabase)' != 'SqlServer'" />
+    <ProjectReference Include="..\..\src\KopiQueue.SqlServer\KopiQueue.SqlServer.csproj" Condition="'$(AotDatabase)' == 'SqlServer'" />
+  </ItemGroup>
+
+</Project>
