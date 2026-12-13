@@ -26,6 +26,6 @@ For SQL Server, publish with `-p:AotDatabase=SqlServer`, check with `sqlserver`,
 ## Warnings
 
 - **PostgreSQL:** none at all. The build treats warnings as errors.
-- **SQL Server:** Microsoft.Data.SqlClient isn't trim- or AOT-safe and warns about itself, and about the System.Configuration code it uses. `check-aot-warnings.py` allows those, and fails on any other warning, including any from KopiQueue.
+- **SQL Server:** Microsoft.Data.SqlClient isn't trim- or AOT-safe and warns about itself, and about the System.Configuration code it uses. `check-aot-warnings.py` allows those, and fails on any other warning, including any from KopiQueue. SqlClient also refuses `InvariantGlobalization` ("Globalization Invariant Mode is not supported"), so the app keeps globalization on.
 
 Without the native toolchain, `dotnet publish` still runs the whole-program analysis (ILC) and reports every warning before the link step fails, so the warning check works on any machine.

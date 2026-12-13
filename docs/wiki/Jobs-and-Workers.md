@@ -120,7 +120,11 @@ builder.Services.AddKopiQueue(kq => kq.UseNpgsql()
 
 A client that works jobs won't start if a worker's args type is missing from the context. Register workers with `AddWorker<TArgs, TWorker>()`, because `AddWorker<TWorker>()` uses reflection to find the args type.
 
-Full trimming and Native AOT validation is planned before 1.0.
+KopiQueue's libraries are trim- and AOT-compatible. On every change, CI publishes an app with Native AOT on .NET 10 and 11, for each database, and runs it: workers, middleware, periodic jobs, health checks, OpenTelemetry, every way of inserting and the admin API.
+
+- **PostgreSQL:** the publish has no trim or AOT warnings.
+- **SQL Server:** Microsoft.Data.SqlClient reports trim and AOT warnings about its own code, which KopiQueue can't remove. The app still works, but SqlClient doesn't support Native AOT officially, so test the features you use. SqlClient also needs globalization, so don't set `InvariantGlobalization`.
+- **Not covered:** `KopiQueue.EntityFrameworkCore`, because EF Core's own Native AOT support is experimental.
 
 ## Without a host
 
