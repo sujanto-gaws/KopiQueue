@@ -35,8 +35,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Unique keys River v0.51.2 computed, recorded black-box in spike 0.8; see UniqueKeyTests. -->
-    <None Include="../../spikes/RiverSchema/golden/river-v0.51.2-unique-keys.jsonl" Link="Unique/river-v0.51.2-unique-keys.jsonl" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Unique keys River v0.51.2 computed, recorded black-box in spike 0.8: one of the River goldens (plan task 7.3). -->
+    <None Include="../KopiQueue.Npgsql.Tests/Migrations/River/v0.51.2/unique-keys.jsonl" Link="Unique/river-v0.51.2-unique-keys.jsonl" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

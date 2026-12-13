@@ -18,4 +18,4 @@ PostgreSQL spikes use `KOPI_SPIKE_PG`, falling back to `KOPI_TEST_PG`:
 - **0.7:** `dotnet run --project spikes/NpgsqlSpikes -c Release -- all` (or `latency`, `tx`, `payload`, `names`, `pool`, `terminate`, `blackhole`). It creates and drops `kopi_spike_notify`. `SPIKE_TRACE=1` prints probe traces.
 - **0.8:** the Go harness that ran River has been removed, because KopiQueue no longer runs River (ADR-008, CONTRIBUTING.md). What remains is its recorded output:
   - `spikes/RiverSchema/introspect.sql`: the catalog queries.
-  - `spikes/RiverSchema/golden/river-v0.51.2-unique-keys.jsonl`: River's unique-key vectors, the M4 acceptance data. Check them with `python -I -X utf8 spikes/RiverSchema/golden/verify_unique_keys.py spikes/RiverSchema/golden/river-v0.51.2-unique-keys.jsonl`.
+  - River's unique-key vectors, the M4 acceptance data, are now one of the River goldens, `tests/KopiQueue.Npgsql.Tests/Migrations/River/v0.51.2/unique-keys.jsonl` (plan task 7.3). Check them with `python -I -X utf8 spikes/RiverSchema/golden/verify_unique_keys.py tests/KopiQueue.Npgsql.Tests/Migrations/River/v0.51.2/unique-keys.jsonl`.

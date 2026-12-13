@@ -1,0 +1,27 @@
+# Notifications, River v0.51.2. See README.md for how they were recorded.
+# A section is a [name] line, then what was heard on "<schema>.river_insert", "<schema>.river_control" and
+# "<schema>.river_leadership", in order, one a line: the channel, then the payload as canonical JSON (keys sorted, no
+# spaces). Payloads are compared as JSON, never as text (design §4.3).
+
+[one insert into compat]
+<schema>.river_insert {"queue":"compat"}
+
+[insert many: 3 jobs into compat, one call]
+<schema>.river_insert {"queue":"compat"}
+
+# River only: an insert-only River client notifies at most once per queue for a burst of inserts. From the assertions of
+# the removed RiverInteropTests.An_insert_only_River_client_notifies_at_most_once_per_queue_in_a_burst. KopiQueue
+# notifies once for each insert call, so it sends more; for these sections the test compares the distinct notifications.
+[burst: 3 inserts into compat in quick succession]
+<schema>.river_insert {"queue":"compat"}
+
+[a later insert into compat]
+<schema>.river_insert {"queue":"compat"}
+
+[an insert into other]
+<schema>.river_insert {"queue":"other"}
+
+# A client that works queue compat and gets no jobs, from start to stop: it is elected, leads, and resigns. Nothing is sent
+# on election, on river_control or on river_insert. <client_id> is the client's id.
+[a client's life]
+<schema>.river_leadership {"action":"resigned","leader_id":"<client_id>"}
