@@ -87,6 +87,21 @@ Two runs ([48002232585](https://github.com/sujanto-gaws/KopiQueue/actions/runs/4
 - **Not done:** turning every check constraint off saved 20–27% more. Most of that is likely the three `ISJSON` checks, the only ones that parse anything, but they weren't measured apart from the others. The two indexes were measured together, and the fetch index is needed, so the kind index's own share is unknown. Dropping either is a schema change that gives something up: the checks guard rows written by other tools. So they're left for the owner to weigh, not made here.
 - **Done later (task 7.8):** SQL Server's schema version 2 drops the `ISJSON` checks, by the owner's decision. See [After the JSON checks](#after-the-json-checks).
 
+### After the JSON checks
+
+Task 7.8 drops the `ISJSON` checks in schema version 2 (owner's decision, 2026-12-13). The benchmark ran on the branch and on `main` at the same time ([49085770885](https://github.com/sujanto-gaws/KopiQueue/actions/runs/49085770885) and [49085773969](https://github.com/sujanto-gaws/KopiQueue/actions/runs/49085773969)). Server CPU per statement at the median block:
+
+| Version | Checks on `main` cost | Checks left on the branch cost |
+|---|---|---|
+| 2019 | 16.3 ms against 13.1 off: 20% | 16.5 against 15.8: 4% |
+| 2022 | 29.8 against 22.1: 26% | 14.2 against 13.3: 6% |
+| 2025 | 25.4 against 18.1: 29% | 19.6 against 18.2: 7% |
+
+- **The `ISJSON` checks were most of the checks' cost.** The checks left cost 4–7% of the statement.
+- **2025, the same processor in both runs (EPYC 9V74):** the driver's statement took 19.6 ms instead of 25.4, 23% less. The variants that the change can't affect cost the same in both runs, so the two machines compare: checks off 18.2 and 18.1 ms, parsing alone 4.7 and 4.7, without the secondary indexes 11.5 and 11.6.
+- **The other two versions** ran on different processors in the two runs, so only the shares within each run compare.
+- **The fast insert's own section** showed the same CPU per statement on 2025 in both runs, 23.3 ms, and 17,617 jobs/s on the branch. That section times a single run of 50 calls, and the branch's run was disturbed: its median call took 42.7 ms against 27.2 on `main`. The cost section alternates its variants block by block, so it's the one to compare.
+
 ## Pickup latency
 
 Another connection inserts one job at a time into a queue that a client polls. The jobs are 0.5–2 intervals apart, and the time is from the insert's commit to the worker starting. The target sits 30 ms above half the interval, because a job arrives at a random point of the poll cycle and waits for the next fetch.
