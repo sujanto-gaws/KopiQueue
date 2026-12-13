@@ -31,16 +31,28 @@ public enum JobState
 /// <summary>One failed attempt of a job, as recorded in <see cref="JobRow.Errors"/>.</summary>
 public sealed record AttemptError
 {
+    /// <summary>
+    /// The longest error message KopiQueue records, in characters (NFR-SEC-03). A longer one is cut, and ends with
+    /// <c>[truncated]</c>.
+    /// </summary>
+    public const int MaxErrorLength = 2_000;
+
+    /// <summary>
+    /// The longest stack trace KopiQueue records, in characters (NFR-SEC-03). A longer one keeps its start, where the
+    /// exception and its innermost frames are, and ends with <c>[truncated]</c>.
+    /// </summary>
+    public const int MaxTraceLength = 8_000;
+
     /// <summary>When the attempt failed.</summary>
     public required DateTimeOffset At { get; init; }
 
     /// <summary>The attempt number, from 1.</summary>
     public required int Attempt { get; init; }
 
-    /// <summary>The error message.</summary>
+    /// <summary>The error message, at most <see cref="MaxErrorLength"/> characters when KopiQueue recorded it.</summary>
     public required string Error { get; init; }
 
-    /// <summary>The stack trace, truncated, if one was recorded.</summary>
+    /// <summary>The stack trace, if one was recorded: at most <see cref="MaxTraceLength"/> characters when KopiQueue recorded it.</summary>
     public string? Trace { get; init; }
 }
 

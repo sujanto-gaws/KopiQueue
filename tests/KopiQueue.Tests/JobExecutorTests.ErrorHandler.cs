@@ -134,6 +134,64 @@ public sealed partial class JobExecutorTests
         Assert.Equal([JobState.Completed, JobState.Cancelled, JobState.Scheduled], completer.Completions.Select(c => c.State));
     }
 
+    [Fact]
+    public async Task An_error_handler_can_replace_the_recorded_error_and_trace()
+    {
+        var (completer, time) = (new RecordingCompleter(), new FakeTimeProvider());
+        var redact = new RecordingErrorHandler { Result = new JobErrorResult { Error = "login failed for [redacted]", Trace = "[redacted]" } };
+        var noTrace = new RecordingErrorHandler { Result = new JobErrorResult { Trace = string.Empty, Cancel = true } };
+        var failing = Throwing(new InvalidOperationException("login failed for password=hunter2"));
+
+        await WithErrorHandler(failing, completer, time, redact).ExecuteAsync(Row("ping"), Ct);
+        await WithErrorHandler(failing, completer, time, noTrace).ExecuteAsync(Row("ping"), Ct);
+
+        Assert.Equal(
+            [
+                (JobState.Available, "login failed for [redacted]", (string?)"[redacted]"), // retried at once: the first retry is due within seconds
+                (JobState.Cancelled, "login failed for password=hunter2", null), // only the trace replaced, by none
+            ],
+            completer.Completions.Select(c => (c.State, c.Error!.Error, c.Error.Trace)));
+    }
+
+    [Fact]
+    public async Task Long_errors_and_traces_are_cut_to_the_most_recorded()
+    {
+        var (completer, time) = (new RecordingCompleter(), new FakeTimeProvider());
+        var message = new string('m', AttemptError.MaxTraceLength); // so the exception's ToString() is too long as well
+        var handler = new RecordingErrorHandler { Result = new JobErrorResult { Trace = new string('t', AttemptError.MaxTraceLength * 2) } };
+        Exception? toThrow = null;
+        var workers = new WorkerRegistry().Add(new LambdaWorker<PingArgs>((_, _) => throw toThrow!));
+
+        toThrow = new InvalidOperationException(message);
+        await Executor(workers, completer, time).ExecuteAsync(Row("ping"), Ct);
+        await WithErrorHandler(workers, completer, time, handler).ExecuteAsync(Row("ping"), Ct);
+        toThrow = JobControl.Cancel(message);
+        await Executor(workers, completer, time).ExecuteAsync(Row("ping"), Ct);
+
+        Assert.All(completer.Completions, c =>
+        {
+            Assert.Equal(AttemptError.MaxErrorLength, c.Error!.Error.Length);
+            Assert.EndsWith(" [truncated]", c.Error.Error, StringComparison.Ordinal);
+            Assert.StartsWith("mmm", c.Error.Error, StringComparison.Ordinal);
+        });
+        var traces = completer.Completions.Take(2).Select(c => c.Error!.Trace!).ToList();
+        Assert.StartsWith("System.InvalidOperationException: mmm", traces[0], StringComparison.Ordinal); // the exception's ToString(), from its start
+        Assert.Equal(AttemptError.MaxTraceLength, traces[0].Length);
+        Assert.Equal(new string('t', AttemptError.MaxTraceLength - 12) + " [truncated]", traces[1]);
+    }
+
+    [Fact]
+    public void Cutting_never_splits_a_surrogate_pair_and_leaves_short_text_alone()
+    {
+        Assert.Equal("short", JobExecutor.Truncate("short", 20));
+        Assert.Equal(new string('x', 20), JobExecutor.Truncate(new string('x', 20), 20));
+        var emoji = new string('x', 7) + "\U0001F600" + new string('x', 20); // the pair is at 7 and 8; the cut is after 8 characters
+
+        var cut = JobExecutor.Truncate(emoji, 20);
+
+        Assert.Equal(new string('x', 7) + " [truncated]", cut);
+    }
+
     private static JobExecutor WithErrorHandler(
         WorkerRegistry workers, RecordingCompleter completer, FakeTimeProvider time, IJobErrorHandler handler, TimeSpan? timeout = null) =>
         new(

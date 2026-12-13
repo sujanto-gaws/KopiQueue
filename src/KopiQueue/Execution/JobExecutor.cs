@@ -144,6 +144,11 @@ internal sealed partial class JobExecutor
             Describe(span, outcome);
         }
 
+        if (outcome.Error is { } error)
+        {
+            outcome = outcome with { Error = Limit(error) };
+        }
+
         var completion = Classify(job, outcome, duration, completing: _time.GetTimestamp());
         await _completer.CompleteAsync(completion, CancellationToken.None).ConfigureAwait(false);
     }
@@ -163,6 +168,30 @@ internal sealed partial class JobExecutor
         {
             KopiTracing.Fail(span, exception);
         }
+    }
+
+    /// <summary>Cuts an error's message and trace to the most KopiQueue records (NFR-SEC-03).</summary>
+    internal static AttemptError Limit(AttemptError error) =>
+        error.Error.Length <= AttemptError.MaxErrorLength && (error.Trace is null || error.Trace.Length <= AttemptError.MaxTraceLength)
+            ? error
+            : error with { Error = Truncate(error.Error, AttemptError.MaxErrorLength), Trace = error.Trace is null ? null : Truncate(error.Trace, AttemptError.MaxTraceLength) };
+
+    /// <summary>The start of <paramref name="text"/> and a marker, in at most <paramref name="max"/> characters; a surrogate pair is never split.</summary>
+    internal static string Truncate(string text, int max)
+    {
+        const string Marker = " [truncated]";
+        if (text.Length <= max)
+        {
+            return text;
+        }
+
+        var keep = max - Marker.Length;
+        if (char.IsHighSurrogate(text[keep - 1]))
+        {
+            keep--;
+        }
+
+        return string.Concat(text.AsSpan(0, keep), Marker);
     }
 
     private static AttemptError Error(JobRow job, DateTimeOffset startedAt, Exception exception) =>
@@ -187,7 +216,24 @@ internal sealed partial class JobExecutor
             return outcome;
         }
 
-        if (result is { Cancel: true })
+        if (result is null)
+        {
+            return outcome;
+        }
+
+        if ((result.Error is not null || result.Trace is not null) && outcome.Error is { } error)
+        {
+            outcome = outcome with
+            {
+                Error = error with
+                {
+                    Error = result.Error ?? error.Error,
+                    Trace = result.Trace is null ? error.Trace : result.Trace.Length == 0 ? null : result.Trace,
+                },
+            };
+        }
+
+        if (result.Cancel)
         {
             LogCancelledByErrorHandler(job.Id, job.Kind);
             return outcome with { Kind = OutcomeKind.Cancelled };
