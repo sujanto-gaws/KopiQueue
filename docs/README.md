@@ -34,7 +34,7 @@ The design and the plan refer back to those IDs, so every requirement can be tra
 The pages in `docs/wiki/` are the source of the GitHub wiki. Wiki pages can be changed without a review, so change them here in a pull request, and publish them after it's merged.
 
 - **Each file is one page.** Its name is the page's title, with hyphens for spaces. `_Sidebar.md` is the menu on every page. Don't add other files, such as a README, because they would become pages too.
-- **Link to other pages by name, without `.md`**, as in `[PostgreSQL](PostgreSQL#permissions)`. These links only work in the wiki. Link to files in this repository with their full GitHub URL.
+- **Link to other pages by name, without `.md`**, as in `[PostgreSQL](PostgreSQL#permissions)`. These links only work in the wiki, so CI checks them with `tools/check-wiki-links.py`: every page and heading they name must exist. Link to files in this repository with their full GitHub URL.
 - **The wiki describes one version**, which `Home.md` names. Publish pages for a new version when that version is released.
 - **To publish,** clone `https://github.com/sujanto-gaws/KopiQueue.wiki.git`. Before copying anything, check the wiki for changes that aren't in `docs/wiki/`, so you don't overwrite them. Then copy the files from `main`, delete any pages that were removed, and push to its `master` branch.
 

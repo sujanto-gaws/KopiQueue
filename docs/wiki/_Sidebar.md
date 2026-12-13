@@ -11,6 +11,7 @@
 - [PostgreSQL](PostgreSQL)
 - [SQL Server and Azure SQL](SQL-Server-and-Azure-SQL)
 - [Schema migrations](Schema-Migrations)
+- [Upgrading](Upgrading)
 
 **Guides**
 
@@ -22,6 +23,11 @@
 - [Middleware](Middleware)
 - [Observability](Observability)
 - [Testing](Testing)
+
+**Moving to KopiQueue**
+
+- [From Hangfire](Migrating-from-Hangfire)
+- [From Quartz.NET](Migrating-from-Quartz)
 
 **Reference**
 
