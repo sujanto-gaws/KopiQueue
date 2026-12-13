@@ -85,6 +85,22 @@ Two runs ([48002232585](https://github.com/sujanto-gaws/KopiQueue/actions/runs/4
 - **The insert rate, `InsertManyFastAsync`,** sustained over 50 calls: 27,400, 28,000 and 23,100 jobs/s in the first run, 36,900, 35,400 and 37,800 in the second. Every report is above 20,000, including the two on EPYC 7763 runners, which were at the line before. Rates on shared runners swing widely, so CPU per statement is the steadier comparison: one run on this branch before the change had 11,800 jobs/s on SQL Server 2019.
 - **What's left is spread out.** Of 21–33 ms: the check constraints, mostly the three `ISJSON` checks, take 4–9 ms. The fetch and kind indexes take 6–9 ms. The clustered index, the sort and the parse take the remaining 11–16 ms, of which the parse is 4–7. Nothing stands out the way the sort did.
 - **Not done:** turning every check constraint off saved 20–27% more. Most of that is likely the three `ISJSON` checks, the only ones that parse anything, but they weren't measured apart from the others. The two indexes were measured together, and the fetch index is needed, so the kind index's own share is unknown. Dropping either is a schema change that gives something up: the checks guard rows written by other tools. So they're left for the owner to weigh, not made here.
+- **Done later (task 7.8):** SQL Server's schema version 2 drops the `ISJSON` checks, by the owner's decision. See [After the JSON checks](#after-the-json-checks).
+
+### After the JSON checks
+
+Task 7.8 drops the `ISJSON` checks in schema version 2 (owner's decision, 2026-12-13). The benchmark ran twice on the branch and on `main` at the same time: [49085770885](https://github.com/sujanto-gaws/KopiQueue/actions/runs/49085770885) and [49085773969](https://github.com/sujanto-gaws/KopiQueue/actions/runs/49085773969), then [49086579195](https://github.com/sujanto-gaws/KopiQueue/actions/runs/49086579195) and [49086582193](https://github.com/sujanto-gaws/KopiQueue/actions/runs/49086582193). Server CPU per statement at the median block, the driver's statement against the same with the check constraints off:
+
+| Version | Checks on `main` cost, first and second run | Checks left on the branch cost |
+|---|---|---|
+| 2019 | 16.3 ms against 13.1: 20%; 29.5 against 22.7: 23% | 16.5 against 15.8: 4%; 23.1 against 21.6: 6% |
+| 2022 | 29.8 against 22.1: 26%; 20.6 against 16.4: 20% | 14.2 against 13.3: 6%; 25.2 against 22.9: 9% |
+| 2025 | 25.4 against 18.1: 29%; 16.5 against 13.0: 21% | 19.6 against 18.2: 7%; 19.7 against 18.1: 8% |
+
+- **The `ISJSON` checks were most of the checks' cost.** All the checks cost 20–29% of the statement; the checks left cost 4–9%.
+- **2025, the same processor in both runs (EPYC 9V74):** the driver's statement took 19.6 ms instead of 25.4, 23% less. The variants that the change can't affect cost the same in both runs, so the two machines compare: checks off 18.2 and 18.1 ms, parsing alone 4.7 and 4.7, without the secondary indexes 11.5 and 11.6.
+- **The second run of the branch** got the same processor for 2025, and took 19.7 ms. Its other runs, and all of the second pair, ran on different processors from their counterpart, so only the shares within each run compare.
+- **The fast insert's own section** showed the same CPU per statement on 2025 in both runs, 23.3 ms, and 17,617 jobs/s on the branch. That section times a single run of 50 calls, and the branch's run was disturbed: its median call took 42.7 ms against 27.2 on `main`. The cost section alternates its variants block by block, so it's the one to compare. In the second run, the branch's fast insert reached 23,162, 25,801 and 35,216 jobs/s on 2019, 2022 and 2025, all above NFR-PERF-07's 20,000.
 
 ## Pickup latency
 

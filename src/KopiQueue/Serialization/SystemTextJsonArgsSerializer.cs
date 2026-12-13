@@ -11,7 +11,10 @@ public interface IJobArgsSerializer
     /// <summary>Serialises <paramref name="args"/> as <paramref name="argsType"/>.</summary>
     /// <param name="args">The args. Must be an instance of <paramref name="argsType"/>.</param>
     /// <param name="argsType">The type whose shape to write: the insert's type argument, or the args' runtime type in a bulk insert.</param>
-    /// <returns>A JSON value, normally an object.</returns>
+    /// <returns>
+    /// A valid JSON value, normally an object. PostgreSQL rejects invalid JSON at insert, but SQL Server stores it, and
+    /// the job then fails each attempt when its args are read.
+    /// </returns>
     string Serialize(IJobArgs args, Type argsType);
 
     /// <summary>Reads args of <paramref name="argsType"/> from <paramref name="json"/>.</summary>

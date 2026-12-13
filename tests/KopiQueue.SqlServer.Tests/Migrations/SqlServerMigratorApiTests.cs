@@ -23,12 +23,12 @@ public sealed class SqlServerMigratorApiTests(SqlServerFixture db) : IClassFixtu
         var started = DateTimeOffset.UtcNow.AddMinutes(-1);
         var result = await migrator.MigrateAsync(MigrationDirection.Up, cancellationToken: Ct);
         Assert.Equal((0, 2), (result.VersionBefore, result.VersionAfter));
-        Assert.Equal(["initial schema", "job index shards"], result.Steps.Select(s => s.Name));
+        Assert.Equal(["initial schema", "faster job writes"], result.Steps.Select(s => s.Name));
         Assert.Contains($"CREATE TABLE [{schema}].kopi_job (", result.Steps[0].Sql, StringComparison.Ordinal);
 
         Assert.True((await migrator.ValidateAsync(Ct)).IsCurrent);
         var versions = await migrator.GetVersionsAsync(Ct);
-        Assert.Equal([(1, "initial schema"), (2, "job index shards")], versions.Select(v => (v.Version, v.Name)));
+        Assert.Equal([(1, "initial schema"), (2, "faster job writes")], versions.Select(v => (v.Version, v.Name)));
         Assert.All(versions, version =>
         {
             Assert.InRange(version.AppliedAt!.Value, started, DateTimeOffset.UtcNow.AddMinutes(1));

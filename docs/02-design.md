@@ -381,7 +381,7 @@ Same logical model as §4.1. Mapping:
 | Job id | `bigserial` | `bigint IDENTITY`, clustered PK |
 | State | enum `river_job_state` | `varchar(16)` + `CHECK (state IN (...))` |
 | Timestamps | `timestamptz` | `datetime2(6)` holding **UTC**, set with `SYSUTCDATETIME()` |
-| args / metadata | `jsonb` | `nvarchar(max)` + `CHECK (ISJSON(x) = 1)`. Native `json` on SQL Server 2025 / Azure SQL behind a feature check (OQ-7) |
+| args / metadata | `jsonb` | `nvarchar(max)`, not checked by the database since version 2 (plan task 7.8). Native `json` on SQL Server 2025 / Azure SQL behind a feature check (OQ-7) |
 | tags / attempted_by / errors | arrays | `nvarchar(max)` holding a JSON array |
 | unique_states | `bit(8)` | `tinyint` bitmask (same bit mapping in code for both drivers) |
 | Leader table | `UNLOGGED` | Ordinary table. One row, written every 5 s, so write cost is negligible |
@@ -426,10 +426,8 @@ CREATE TABLE kopi_job (
   CONSTRAINT kopi_job_max_attempts_is_positive CHECK (max_attempts > 0),
   CONSTRAINT kopi_job_priority_in_range        CHECK (priority BETWEEN 1 AND 4),
   CONSTRAINT kopi_job_kind_length   CHECK (LEN(kind)  BETWEEN 1 AND 127),
-  CONSTRAINT kopi_job_queue_length  CHECK (LEN(queue) BETWEEN 1 AND 127),
-  CONSTRAINT kopi_job_args_json     CHECK (ISJSON(args) = 1),
-  CONSTRAINT kopi_job_metadata_json CHECK (ISJSON(metadata) = 1),
-  CONSTRAINT kopi_job_tags_json     CHECK (ISJSON(tags) = 1)
+  CONSTRAINT kopi_job_queue_length  CHECK (LEN(queue) BETWEEN 1 AND 127)
+  -- Version 1 also checked ISJSON(args), ISJSON(metadata) and ISJSON(tags); version 2 drops them (plan task 7.8)
 );
 
 -- Hot fetch path: filtered to available rows only, so it stays small
@@ -457,7 +455,7 @@ CREATE TABLE kopi_queue (
   created_at datetime2(6)  NOT NULL DEFAULT SYSUTCDATETIME(),
   updated_at datetime2(6)  NOT NULL DEFAULT SYSUTCDATETIME(),
   paused_at  datetime2(6)  NULL,
-  metadata   nvarchar(max) NOT NULL DEFAULT N'{}'                    -- CHECK (ISJSON(metadata) = 1)
+  metadata   nvarchar(max) NOT NULL DEFAULT N'{}'                    -- version 1's ISJSON check dropped in version 2
 );
 
 CREATE TABLE kopi_migration (
@@ -468,11 +466,11 @@ CREATE TABLE kopi_migration (
 );
 ```
 
-The DDL above is a summary of the main line at version 2. The authoritative definitions are `src/KopiQueue.SqlServer/Migrations/main/001_initial_schema.up.sql` (plan task 5.1) and `002_job_index_shards.up.sql` (#223), whose columns, indexes and constraints `SqlServerMainLineTests` checks against a real SQL Server.
+The DDL above is a summary of the main line at version 2. The authoritative definitions are `src/KopiQueue.SqlServer/Migrations/main/001_initial_schema.up.sql` (plan task 5.1) and `002_faster_job_writes.up.sql` (#223, plan task 7.8), whose columns, indexes and constraints `SqlServerMainLineTests` checks against a real SQL Server.
 
 SQL Server notes:
 
-- **Migration line.** The `main` line starts at version 1. It creates all four tables, and the migration table has the `(line, version)` shape from the start: SQL Server needs none of PostgreSQL's eight River versions. Until `0.5.0-beta` ships, M5 tasks may still change version 1; after that, a change needs a new version. Version 2 (#223) shards the running and finalised indexes.
+- **Migration line.** The `main` line starts at version 1. It creates all four tables, and the migration table has the `(line, version)` shape from the start: SQL Server needs none of PostgreSQL's eight River versions. Until `0.5.0-beta` ships, M5 tasks may still change version 1; after that, a change needs a new version. Version 2, "faster job writes", shards the running and finalised indexes (#223) and drops the `ISJSON` checks (plan task 7.8).
 - **Shards of the running and finalised indexes (version 2, #223).** Every fetch adds its jobs to the running index, keyed by `attempted_at`, and every completion adds them to the finalised index, keyed by `finalized_at`. Both times are "now", so all of them wrote to the last pages of these two indexes, and under concurrent load sessions queued on those pages' latches (`PAGELATCH_EX`). Throughput then stayed flat however many sessions fetched: about 4,000–4,600 jobs/s at 32 and 64 producers on the development laptop, on SQL Server 2019 and 2025, and 6,400–7,700 with version 2. Version 2 leads both keys with `shard`, a computed, non-persisted column: the block of 64 IDs, modulo 8. A fetch takes jobs inserted together, mostly with consecutive IDs, so it writes to one or two of the 8 ends, not to all of them, as `id % 8` would make it. The rescuer and the job cleaner seek each shard and merge the results, oldest first as before. The cleaner costs more: SQL Server maintains an index keyed on a non-persisted computed column outside the clustered delete, with spools, and under the benchmark's load the cleaner's single session deleted about 5,600–7,300 jobs/s at most. Persisting the column would avoid that, but its migration rewrites every row. Measurements: [`benchmarks/sqlserver-job-latches.md`](benchmarks/sqlserver-job-latches.md).
   - **Upgrading.** Rebuilding the two indexes reads every running and finalised job and blocks writes to the job table meanwhile. Earlier versions' statements name the old keys in `FORCESEEK` hints, which SQL Server refuses to compile against the new ones (error 362). So once version 2 is applied, a client of an earlier KopiQueue version still fetches, completes and inserts, but its rescuer and job cleaner fail. Upgrade every client, or migrate down to version 1 before going back to an earlier version.
 - **Schema and prefix.** The schema defaults to `dbo`. It can't be left unset, as PostgreSQL's can to use the `search_path`. The prefix defaults to `kopi_`. Both are validated before they are substituted (NFR-SEC-01), and the schema is quoted with `QUOTENAME` rules.
@@ -480,7 +478,10 @@ SQL Server notes:
 - **Binary collation.** `state`, `kind`, `queue`, the leader columns and the migration line use `Latin1_General_100_BIN2`. They then compare case-sensitively and ordinally, as on PostgreSQL, whatever the database's default collation is (usually case-insensitive). A parameter compares under the column's collation, so seeks still use the indexes.
 - **Parity with PostgreSQL.** `max_attempts DEFAULT 25` and `kopi_queue.updated_at DEFAULT SYSUTCDATETIME()` match PostgreSQL's version 7. The length checks allow 1-127 characters, as `JobValidation` and PostgreSQL's `char_length < 128` do.
 - **The server's clock is coarse under load.** On a loaded CI runner, SQL Server 2025 on Linux returned the same `SYSUTCDATETIME()` to statements 60 ms apart, and was up to 120 ms behind the client's clock, but never went back; 2022 on the same runners stayed within 10 ms (#158). Nothing in KopiQueue needs two statements' times to differ: intervals, leases and retention are seconds or longer. The conformance tests wait for the database's clock to pass a stored time (`WaitForDatabaseClockPastAsync`) instead of sleeping a fixed time.
-- **JSON checks.** `args`, `metadata` and `tags` must be valid JSON. Before SQL Server 2022, `ISJSON` accepts only objects and arrays, but KopiQueue never stores a scalar in these columns. `attempted_by` and `errors` are not checked, which keeps fetch and complete cheap.
+- **No JSON checks (version 2, plan task 7.8).** Version 1 checked that `args`, `metadata` and `tags` on the job table, and `metadata` on the queue table, were valid JSON (`ISJSON`). The M7 benchmarks found that the check constraints took 20–27% of a bulk insert's server CPU, and the `ISJSON` checks are the only ones that parse anything ([`benchmarks/sqlserver-m7.md`](benchmarks/sqlserver-m7.md)). Version 2 drops them, by the owner's decision (2026-12-13). `attempted_by` and `errors` were never checked.
+  - **What still guarantees valid JSON:** KopiQueue writes metadata from a `JsonObject` and tags from a list, so those are always valid. Args come from the args serializer: the built-in one always writes valid JSON, and a custom `IJobArgsSerializer` must too.
+  - **What's lost:** invalid JSON written by a custom serializer or by another tool is stored. It fails when it's read: a job's attempt fails when its args can't be deserialised, and the admin API's metadata filter fails on a row whose metadata isn't JSON. PostgreSQL's `jsonb` still rejects it at insert. The client doesn't check args JSON either, by the owner's decision (2026-12-13): it would spend some of the saved CPU in every app, for a fault only a custom serializer can make, so the requirement is documented on `IJobArgsSerializer` instead.
+  - **Down to version 1** adds the checks back `WITH CHECK`, so it reads every job and queue and fails if a row isn't JSON.
 - **Session options.** Filtered indexes and indexed computed columns need `ANSI_NULLS`, `QUOTED_IDENTIFIER`, `ANSI_PADDING`, `ANSI_WARNINGS`, `ARITHABORT` and `CONCAT_NULL_YIELDS_NULL` ON, and `NUMERIC_ROUNDABORT` OFF, in every session that writes the table. SqlClient's defaults satisfy this, with one subtlety verified in M0: SqlClient leaves `ARITHABORT` **OFF**, but at compatibility level ≥ 90 `ANSI_WARNINGS ON` implies it.
   - `SqlServerSessionCheck` reads the session's options and the database's compatibility level, which must be at least 150 (NFR-COMP-02a).
   - When a session would break writes, it throws `KopiQueueConfigurationException`, naming each wrong setting. Such a session usually comes from other code, for example code that ran `SET ANSI_WARNINGS OFF`.
@@ -1831,7 +1832,7 @@ IReadOnlyList<FakeInsertedJob> Inserted { get; }   // each has a Job and a Trans
 | ADR-010 | SQL Server: poll-only across processes, plus LocalWaker in-process. Service Broker is deferred (FR-DB-07) | Service Broker needs `ENABLE_BROKER` (exclusive database access to turn on), extra permissions and conversation clean-up. It is often disabled or unavailable in hosted setups. Polling an available-only filtered index is cheap | Service Broker, `SqlDependency`, Change Tracking polling |
 | ADR-011 | SQL Server uniqueness through a persisted computed `unique_slot` and a composite unique index. **Revised after spike 0.10:** inserts are guarded by a transaction-owned `sp_getapplock` on the key, plus `READCOMMITTEDLOCK` checks | Filtered index predicates cannot call functions or reference computed columns. There is no `ON CONFLICT`. Detecting duplicates through a unique-violation error is unsafe with `XACT_ABORT ON`. Measured: `UPDLOCK, HOLDLOCK` was correct, but its key-range locks made unrelated keys block each other inside caller transactions (p95 2.7 s vs 67 ms for the applock) | `UPDLOCK, HOLDLOCK` (the first choice), `MERGE`, catching error 2601, an indexed view |
 | ADR-012 | One driver conformance test suite shared by all drivers | Keeps semantics the same across databases (FR-DB-03, FR-DB-06). Adding a driver means making the suite pass | Separate per-driver tests: they drift |
-| ADR-013 | SQL Server stores JSON in `nvarchar(max)` with `ISJSON` checks, and arrays as JSON arrays | Works on 2019+. The native `json` type exists only on 2025 and Azure SQL | The `json` type only: drops 2019 and 2022 |
+| ADR-013 | SQL Server stores JSON in `nvarchar(max)`, and arrays as JSON arrays. Version 1 had `ISJSON` checks; version 2 drops them for insert throughput (plan task 7.8) | Works on 2019+. The native `json` type exists only on 2025 and Azure SQL | The `json` type only: drops 2019 and 2022 |
 | ADR-014 | SQL Server bulk insert uses batched OPENJSON `INSERT ... SELECT`, not `SqlBulkCopy` | Spike 0.10: SqlBulkCopy inside a caller transaction took page and extent X locks and blocked fetchers on unrelated queues until commit, even at 4,000 rows and with lock escalation disabled. Without `CheckConstraints` it also left every CHECK constraint untrusted. OPENJSON batches were as fast (about 42k vs 38k rows/s) and held only row locks | SqlBulkCopy (rejected for 1.0; possible post-1.0 offline-import mode), table-valued parameters (DQ-6) |
 
 ## 13. Open design questions

@@ -18,7 +18,7 @@ public sealed partial class SqlServerDriverUnitTests
         var migrations = SqlServerMigrationDriver.MainLine;
 
         Assert.Equal(
-            [("main", 1, "initial schema"), ("main", 2, "job index shards")],
+            [("main", 1, "initial schema"), ("main", 2, "faster job writes")],
             migrations.Select(m => (m.Line, m.Version, m.Name)));
         Assert.All(migrations, m => Assert.True(m.Up.InTransaction && m.Down.InTransaction, $"version {m.Version}"));
     }

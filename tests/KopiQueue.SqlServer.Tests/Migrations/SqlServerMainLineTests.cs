@@ -147,6 +147,53 @@ public sealed class SqlServerMainLineTests(SqlServerFixture db) : IClassFixture<
             await db.StringsAsync($"SELECT CONCAT(id, ':', shard) FROM {table} ORDER BY id"));
     }
 
+    [Fact]
+    public async Task Version_2_removes_the_JSON_checks_and_its_down_puts_them_back()
+    {
+        db.SkipIfUnavailable();
+        var schema = await db.CreateSchemaAsync();
+        var runner = new MigrationRunner(db.MigrationDriver(schema));
+        await runner.RunAsync(Up() with { TargetVersion = 1 }, Ct);
+        var version1 = await ChecksAsync(schema);
+        string[] json =
+        [
+            "kopi_job.kopi_job_args_json (isjson([args])=(1))",
+            "kopi_job.kopi_job_metadata_json (isjson([metadata])=(1))",
+            "kopi_job.kopi_job_tags_json (isjson([tags])=(1))",
+            "kopi_queue.kopi_queue_metadata_json (isjson([metadata])=(1))",
+        ];
+        Assert.Subset(version1.ToHashSet(), json.ToHashSet()); // checked and trusted
+        var version2 = version1.Except(json).ToList();
+
+        // Version 2 has every other check, and stores text that isn't JSON (plan task 7.8).
+        await runner.RunAsync(Up(), Ct);
+        Assert.Equal(version2, await ChecksAsync(schema));
+        await db.ExecuteAsync(
+            $"INSERT INTO [{schema}].kopi_job (args, kind, metadata, tags) VALUES (N'not json', N'k', N'not json', N'not json'); " +
+            $"INSERT INTO [{schema}].kopi_queue (name, metadata) VALUES (N'q', N'not json')");
+
+        // Down puts them back, checked and trusted, so it fails while a row isn't JSON, and its transaction leaves
+        // version 2 as it was.
+        var down = new MigrationRequest(SqlServerMigrationDriver.MainLine, "main", MigrationDirection.Down, TargetVersion: 1);
+        await Assert.ThrowsAnyAsync<Exception>(() => runner.RunAsync(down, Ct));
+        Assert.Equal(version2, await ChecksAsync(schema));
+        Assert.Equal([1L, 2L], await db.RecordedAsync(db.MigrationDriver(schema)));
+
+        await db.ExecuteAsync($"DELETE FROM [{schema}].kopi_job; DELETE FROM [{schema}].kopi_queue");
+        await runner.RunAsync(down, Ct);
+        Assert.Equal(version1, await ChecksAsync(schema));
+    }
+
+    /// <summary>The check constraints of the job and queue tables: table, name, columns, definition and whether trusted.</summary>
+    private Task<List<string>> ChecksAsync(string schema) => db.StringsAsync(
+        """
+        SELECT CONCAT(OBJECT_NAME(k.parent_object_id), '.', k.name, ' ', k.definition, IIF(k.is_not_trusted = 1, ' NOT TRUSTED', ''))
+        FROM sys.check_constraints k
+        WHERE k.schema_id = SCHEMA_ID(@schema)
+        ORDER BY OBJECT_NAME(k.parent_object_id), k.name
+        """,
+        new SqlParameter("@schema", schema));
+
     private Task<List<string>> IndexesAndColumnsAsync(string schema) => db.StringsAsync(
         """
         SELECT x.line FROM (
@@ -198,7 +245,6 @@ public sealed class SqlServerMainLineTests(SqlServerFixture db) : IClassFixture<
     [InlineData("finalized_at with a live state", "N'{}', N'k', 'available', SYSUTCDATETIME(), 1, N'default'")]
     [InlineData("a finalised state without finalized_at", "N'{}', N'k', 'completed', NULL, 1, N'default'")]
     [InlineData("priority", "N'{}', N'k', 'available', NULL, 5, N'default'")]
-    [InlineData("args JSON", "N'not json', N'k', 'available', NULL, 1, N'default'")]
     [InlineData("empty kind", "N'{}', N'', 'available', NULL, 1, N'default'")]
     [InlineData("long kind", "N'{}', REPLICATE(N'k', 128), 'available', NULL, 1, N'default'")]
     [InlineData("empty queue", "N'{}', N'k', 'available', NULL, 1, N''")]
@@ -331,7 +377,9 @@ public sealed class SqlServerMainLineTests(SqlServerFixture db) : IClassFixture<
         Assert.Equal(
             ["{}:1:1"],
             await db.StringsAsync($"SELECT CONCAT(metadata, ':', IIF(updated_at >= created_at, 1, 0), ':', IIF(paused_at IS NULL, 1, 0)) FROM [{schema}].kopi_queue"));
-        await Assert.ThrowsAsync<SqlException>(() => db.ExecuteAsync($"INSERT INTO [{schema}].kopi_queue (name, metadata) VALUES (N'q', N'nope')"));
+        // Since version 2, metadata isn't checked as JSON (plan task 7.8); the name's length still is.
+        var empty = await Assert.ThrowsAsync<SqlException>(() => db.ExecuteAsync($"INSERT INTO [{schema}].kopi_queue (name) VALUES (N'')"));
+        Assert.Equal(547, empty.Number);
     }
 
     [Fact]
