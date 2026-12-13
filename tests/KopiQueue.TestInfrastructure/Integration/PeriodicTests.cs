@@ -117,7 +117,10 @@ public abstract class PeriodicTests<TFixture>(TFixture db)
     {
         await using var schema = await db.CreateSchemaAsync(Ct);
         await schema.SetLeaderAsync("past-leader", TimeSpan.FromSeconds(-1), Ct); // see the test above
-        var client = await StartedAsync(schema.Driver, "node-a", PeriodicJob.Create(PeriodicSchedule.Every(TimeSpan.FromHours(1)), () => new IdleArgs()));
+        // A long lease: a client that loses its lease and wins it back starts a new leadership, which inserts every
+        // RunOnStart job again, as documented. With a 1 s lease, a late renewal on a loaded server can do that (#158).
+        var client = await StartedAsync(
+            schema.Driver, "node-a", PeriodicJob.Create(PeriodicSchedule.Every(TimeSpan.FromHours(1)), () => new IdleArgs()), leaderTtl: TimeSpan.FromMinutes(1));
         try
         {
             Assert.Equal("node-a", await schema.WaitForLeaderAsync(l => l == "node-a", TimeSpan.FromSeconds(20), Ct));
