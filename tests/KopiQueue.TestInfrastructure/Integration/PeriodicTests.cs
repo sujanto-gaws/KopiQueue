@@ -118,7 +118,7 @@ public abstract class PeriodicTests<TFixture>(TFixture db)
         await using var schema = await db.CreateSchemaAsync(Ct);
         await schema.SetLeaderAsync("past-leader", TimeSpan.FromSeconds(-1), Ct); // see the test above
         // A long lease: a client that loses its lease and wins it back starts a new leadership, which inserts every
-        // RunOnStart job again, as documented. With a 1 s lease, a late renewal on a loaded server can do that (#158).
+        // RunOnStart job again, as documented. With a 1 s lease, a late renewal on a loaded server could do that (#158).
         var client = await StartedAsync(
             schema.Driver, "node-a", PeriodicJob.Create(PeriodicSchedule.Every(TimeSpan.FromHours(1)), () => new IdleArgs()), leaderTtl: TimeSpan.FromMinutes(1));
         try
@@ -137,7 +137,17 @@ public abstract class PeriodicTests<TFixture>(TFixture db)
 
             // A tick the enqueuer had already taken when the job was removed can still land, but no later one.
             Assert.InRange(await schema.CountAsync(j => j.Kind == "every_second", Ct), atRemoval, atRemoval + 1);
-            Assert.Equal(1, await schema.CountAsync(j => j.Kind == "periodic_added", Ct));
+            // One insert for RunOnStart, which has no unique key. If the client became leader after the jobs were added,
+            // that new leadership also caught up the hourly job's latest tick, at the top of the hour, when it fell
+            // within the catch-up window (the lease plus the election interval). That job is unique for its tick.
+            var added = (await schema.JobsAsync(Ct)).Where(j => j.Kind == "periodic_added").ToList();
+            var withoutKey = 0;
+            foreach (var job in added)
+            {
+                withoutKey += (await schema.UniqueAsync(job.Id, Ct)).Key is null ? 1 : 0;
+            }
+
+            Assert.True(withoutKey == 1 && added.Count <= 2, $"{added.Count} jobs, {withoutKey} of them without a tick key");
         }
         finally
         {
