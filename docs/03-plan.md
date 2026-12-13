@@ -410,7 +410,7 @@ nuget.org's documentation does not say whether a trusted publishing policy cover
      - NFR-PERF-03 is restated (owner, 2026-12-08): 10,000 jobs/s needs a fetch setting raised, because the defaults cap one queue at that rate on each client. The defaults stay.
      - NFR-PERF-05: allocation per job is down about a third, to 1.2–1.5 KB.
      - NFR-PERF-07: SQL Server's batched insert reads bounded text when it fits. It takes 25–34% less server CPU, and meets its 20,000 jobs/s on every CI runner measured.
-     - Left for the owner: SQL Server's check constraints take 20–27% of the insert's remaining CPU, likely most of it in the three `ISJSON` checks. Dropping them, or the kind index, would be a schema change. Decided 2026-12-13 by the owner: SQL Server's schema version 2, unreleased, drops the `ISJSON` checks (task 7.8). The kind index stays.
+     - Left for the owner: SQL Server's check constraints take 20–27% of the insert's remaining CPU, likely most of it in the three `ISJSON` checks. Dropping them, or the kind index, would be a schema change. Decided 2026-12-13 by the owner: SQL Server's schema version 2, unreleased, drops the `ISJSON` checks (task 7.8). The kind index stays. The client doesn't check args JSON in their place: a custom `IJobArgsSerializer` must write valid JSON, as its docs say.
    - Decided 2026-12-08 by the owner, for 7.2 ([#66](https://github.com/sujanto-gaws/KopiQueue/issues/66)):
      - The 72 h soak per driver runs the stress suite on a machine with Docker, since a hosted CI job stops after 6 hours. Nightly CI runs the same suite for 20 minutes per driver.
      - SQL Server failover is covered by restarting the server under load. A real failover, of Azure SQL Database or Managed Instance, is tested in task 7.4.
