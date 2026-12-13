@@ -14,6 +14,7 @@ Milestone M7, so far: hardening and checks for 1.0. Benchmarks and tuning, a str
 
 ### Added
 
+- Inserting jobs in an EF Core context's transaction is tested with the SQL Server provider too, and adding and removing periodic jobs while a client runs is tested on both databases (FR-INS-03, FR-PER-03). These were the gaps a check of acceptance criterion 1 found. ([#72](https://github.com/sujanto-gaws/KopiQueue/issues/72))
 - User guide pages for [upgrading](https://github.com/sujanto-gaws/KopiQueue/wiki/Upgrading), with each schema version and what it locks, and for moving from [Hangfire](https://github.com/sujanto-gaws/KopiQueue/wiki/Migrating-from-Hangfire) or [Quartz.NET](https://github.com/sujanto-gaws/KopiQueue/wiki/Migrating-from-Quartz) (NFR-API-03, NFR-OPS-03). CI now checks the links between the guide's pages. ([#71](https://github.com/sujanto-gaws/KopiQueue/issues/71))
 - Every package carries an SPDX 2.2 SBOM, at `_manifest/spdx_2.2/manifest.spdx.json`, and each release records build provenance for its packages (NFR-SEC-05). Check a package from the GitHub release with `gh attestation verify <file> --repo sujanto-gaws/KopiQueue`. nuget.org's copies carry its repository signature, which changes the file, so check the release's copy. The release now also has the symbol packages. ([#70](https://github.com/sujanto-gaws/KopiQueue/issues/70))
 - A [security review](docs/security-review.md) against NFR-SEC-01..05. ([#70](https://github.com/sujanto-gaws/KopiQueue/issues/70))
