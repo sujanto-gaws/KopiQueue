@@ -14,10 +14,16 @@
     <PackageTags>job-queue;background-jobs;postgresql;sqlserver;river;queue</PackageTags>
     <MinVerTagPrefix>v</MinVerTagPrefix>
     <MinVerDefaultPreReleaseIdentifiers>alpha.0</MinVerDefaultPreReleaseIdentifiers>
+    <!-- NFR-SEC-05: an SBOM in each package (Microsoft.Sbom.Targets), listing the package's files and dependencies. -->
+    <GenerateSBOM>true</GenerateSBOM>
+    <SbomGenerationPackageSupplier>KopiQueue contributors</SbomGenerationPackageSupplier>
+    <!-- Scan the restore graph in obj, not the project folder, whose bin can hold packages of earlier builds. -->
+    <SbomGenerationBuildComponentPath>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)</SbomGenerationBuildComponentPath>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="MinVer" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Sbom.Targets" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     <AdditionalFiles Include="PublicAPI.Shipped.txt" />
     <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
@@ -27,6 +33,13 @@
   <ItemGroup>
     <InternalsVisibleTo Include="$(AssemblyName).Tests" />
   </ItemGroup>
+
+  <!-- The SBOM's version is read when the project loads, before MinVer sets the package's version: set it from MinVer's. -->
+  <Target Name="KopiSbomVersion" AfterTargets="MinVer" BeforeTargets="GenerateSbomTarget">
+    <PropertyGroup>
+      <SbomGenerationPackageVersion>$(PackageVersion)</SbomGenerationPackageVersion>
+    </PropertyGroup>
+  </Target>
 
   <PropertyGroup>
     <!-- KopiQueue's own projects may use the experimental driver API (KopiQueue.Drivers, KQ0001). -->

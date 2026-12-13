@@ -263,9 +263,10 @@ Releases are published by [`.github/workflows/publish.yml`](../.github/workflows
 2. **Checks:** the workflow runs the full CI ([`ci.yml`](../.github/workflows/ci.yml): build, pack, API reference, PostgreSQL 14–18, SQL Server 2019–2025) as a reusable workflow. It then publishes **the exact `.nupkg` files CI built and tested**; nothing is rebuilt. Two guards run before the push:
    - the tag must be on `main`;
    - all 8 package IDs must exist at the tag's version.
-3. **Push:** to nuget.org, with symbol packages, using `--skip-duplicate`, so a re-run after a partial failure is safe. Then a GitHub release is created, with generated notes and the packages attached. A tag containing `-` is marked as a prerelease.
-4. **Gate:** the `publish` job runs in the GitHub environment `nuget`. Required reviewers on that environment turn every release into a one-click approval.
-5. **API reference:** [`api-reference.yml`](../.github/workflows/api-reference.yml) builds the reference from the release's packages and publishes it to GitHub Pages, if this is the latest release. If that fails, the packages are already published, so run the workflow by hand. See [The API reference](README.md#the-api-reference).
+3. **Provenance (NFR-SEC-05, task 7.6):** `actions/attest-build-provenance` records, for each `.nupkg` and `.snupkg`, a statement signed with the workflow's GitHub identity through Sigstore: these bytes came from this repository, workflow and commit. No key or certificate is involved. Each package also carries an SPDX 2.2 SBOM at `_manifest/spdx_2.2/manifest.spdx.json`, made at pack time by `Microsoft.Sbom.Targets`; CI checks that every package has one that names it (`tools/check-sbom.py`).
+4. **Push:** to nuget.org, with symbol packages, using `--skip-duplicate`, so a re-run after a partial failure is safe. Then a GitHub release is created, with generated notes and the packages and symbol packages attached. A tag containing `-` is marked as a prerelease.
+5. **Gate:** the `publish` job runs in the GitHub environment `nuget`. Required reviewers on that environment turn every release into a one-click approval.
+6. **API reference:** [`api-reference.yml`](../.github/workflows/api-reference.yml) builds the reference from the release's packages and publishes it to GitHub Pages, if this is the latest release. If that fails, the packages are already published, so run the workflow by hand. See [The API reference](README.md#the-api-reference).
 
 **GitHub Pages, one-time setup.** Until this is done, publishing the API reference fails, but the packages aren't affected:
 
@@ -287,7 +288,8 @@ nuget.org's documentation does not say whether a trusted publishing policy cover
 2. Tag and push: `git tag v0.1.0-alpha.1 && git push origin v0.1.0-alpha.1`.
 3. If the environment has reviewers, approve the `publish` run.
 4. Check the packages on nuget.org. Validation and indexing take a few minutes.
-5. Check that the [API reference](https://sujanto-gaws.github.io/KopiQueue/) shows the new version. If it doesn't, publish it again (see [The API reference](README.md#the-api-reference)).
+5. Check the provenance: download a package from the GitHub release and run `gh attestation verify KopiQueue.<version>.nupkg --repo sujanto-gaws/KopiQueue`. Use the release's file: nuget.org adds its repository signature to each package, which changes its bytes, so a package downloaded from nuget.org won't match.
+6. Check that the [API reference](https://sujanto-gaws.github.io/KopiQueue/) shows the new version. If it doesn't, publish it again (see [The API reference](README.md#the-api-reference)).
 
 **Versions are permanent.** A published version cannot be deleted, only unlisted, and its number can never be reused. A broken release is fixed by publishing the next version.
 
@@ -412,3 +414,8 @@ nuget.org's documentation does not say whether a trusted publishing policy cover
    - Decided 2026-12-08 by the owner, for 7.2 ([#66](https://github.com/sujanto-gaws/KopiQueue/issues/66)):
      - The 72 h soak per driver runs the stress suite on a machine with Docker, since a hosted CI job stops after 6 hours. Nightly CI runs the same suite for 20 minutes per driver.
      - SQL Server failover is covered by restarting the server under load. A real failover, of Azure SQL Database or Managed Instance, is tested in task 7.4.
+   - Done 2026-12-13: 7.6 security review on both drivers ([#70](https://github.com/sujanto-gaws/KopiQueue/issues/70)), in three parts. The report is [`security-review.md`](security-review.md).
+     - NFR-SEC-04: the guide's permissions are tested: the conformance suite runs as a migration user and an app user with only those grants ([#247](https://github.com/sujanto-gaws/KopiQueue/pull/247)).
+     - NFR-SEC-03 was not met: stored errors had no hook and no size limit. The error handler can now replace them, and they are cut to 2,000 and 8,000 characters (owner's choice, [#248](https://github.com/sujanto-gaws/KopiQueue/pull/248)).
+     - NFR-SEC-05: each package has an SBOM, and each release records build provenance. Decided by the owner on 2026-12-13: provenance attestations instead of author signing, which would need a code-signing certificate.
+     - Left for the owner: NFR-OPS-01 says the core depends only on `*.Abstractions` packages, but it also uses `Microsoft.Extensions.Options` and Cronos.

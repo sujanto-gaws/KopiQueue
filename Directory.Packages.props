@@ -21,6 +21,8 @@
   <ItemGroup Label="Build">
     <PackageVersion Include="MinVer" Version="8.0.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="5.6.0" />
+    <!-- An SPDX 2.2 SBOM in every package, at _manifest/spdx_2.2/manifest.spdx.json (NFR-SEC-05). -->
+    <PackageVersion Include="Microsoft.Sbom.Targets" Version="4.1.13" />
   </ItemGroup>
   <ItemGroup Label="Test">
     <!-- Tests run on Microsoft.Testing.Platform (opted in via global.json), not VSTest. -->

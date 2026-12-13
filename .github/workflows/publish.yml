@@ -25,7 +25,8 @@ jobs:
     environment: nuget # add required reviewers in Settings → Environments to gate every release
     permissions:
       contents: write # create the GitHub release
-      id-token: write # NuGet trusted publishing (OIDC)
+      id-token: write # NuGet trusted publishing (OIDC), and signing the provenance attestation
+      attestations: write # store the provenance attestation
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
@@ -62,6 +63,18 @@ jobs:
           count=$(ls -1 *.nupkg | wc -l)
           [ "$count" -eq "${#expected[@]}" ] || { echo "::error::expected ${#expected[@]} packages, found $count"; exit 1; }
 
+      # Build provenance (NFR-SEC-05): a statement, signed with this workflow's GitHub identity through Sigstore, that
+      # these exact files came from this repository, this workflow and this commit. Verify a file from the GitHub release
+      # with: gh attestation verify <file> --repo sujanto-gaws/KopiQueue
+      # nuget.org adds its repository signature to each package, which changes the file, so a package downloaded from
+      # nuget.org doesn't match; the release has the files as attested.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            artifacts/packages/*.nupkg
+            artifacts/packages/*.snupkg
+
       # Preferred: trusted publishing, no long-lived key. Set the repository variable NUGET_USER to the
       # nuget.org profile name that owns the policy (workflow file: publish.yml, environment: nuget).
       - name: NuGet login (trusted publishing)
@@ -87,7 +100,7 @@ jobs:
         run: |
           flags=(--verify-tag --generate-notes --title "$GITHUB_REF_NAME")
           [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" artifacts/packages/*.nupkg "${flags[@]}"
+          gh release create "$GITHUB_REF_NAME" artifacts/packages/*.nupkg artifacts/packages/*.snupkg "${flags[@]}"
 
   # If this fails, the packages are already published. Run api-reference.yml by hand, from the release's tag.
   api-reference:
