@@ -86,7 +86,7 @@ The listed permissions were enough on both databases, so the guide's grants didn
 
 **For the owner:**
 
-- **NFR-OPS-01's wording.** The core depends on `Microsoft.Extensions.Options`, not only on `*.Abstractions` packages: `KopiQueueBuilder.Configure` calls `services.Configure`. It also depends on Cronos, by DQ-5's decision. Either the requirement's wording or the dependencies need to change.
+- **NFR-OPS-01's wording.** The core depends on `Microsoft.Extensions.Options`, not only on `*.Abstractions` packages: `KopiQueueBuilder.Configure` calls `services.Configure`. It also depends on Cronos, by DQ-5's decision. Either the requirement's wording or the dependencies need to change. **Decided 2026-12-13:** the requirement now allows both, and `CoreDependencyTests` checks the core's references.
 - **Build-only tools in the SBOM.** The SBOMs also list build-time packages that aren't shipped as dependencies: MinVer, the analyzers, ILLink and the SBOM tool itself. The SBOM tool reads them from the restore graph.
 
 ## Not in scope
