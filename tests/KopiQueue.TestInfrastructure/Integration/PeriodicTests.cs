@@ -4,8 +4,9 @@ using Xunit;
 namespace KopiQueue.TestInfrastructure.Integration;
 
 /// <summary>
-/// Periodic jobs on a real database (plan task 4.3: FR-PER-02, FR-PER-04; UC-3): a cluster inserts each tick once,
-/// whichever client leads, and a change of leader neither repeats a tick nor skips more than one.
+/// Periodic jobs on a real database (plan task 4.3: FR-PER-02, FR-PER-03, FR-PER-04; UC-3): a cluster inserts each tick
+/// once, whichever client leads, and a change of leader neither repeats a tick nor skips more than one. Jobs added to the
+/// leader while it runs take effect at once, and removed ones stop.
 /// </summary>
 public abstract class PeriodicTests<TFixture>(TFixture db)
     where TFixture : IntegrationFixture
@@ -111,6 +112,36 @@ public abstract class PeriodicTests<TFixture>(TFixture db)
         Assert.Equal(expected, await schema.CountAsync(j => j.Kind == "every_second", Ct));
     }
 
+    [Fact]
+    public async Task A_leader_runs_periodic_jobs_added_while_it_runs_and_stops_those_removed()
+    {
+        await using var schema = await db.CreateSchemaAsync(Ct);
+        await schema.SetLeaderAsync("past-leader", TimeSpan.FromSeconds(-1), Ct); // see the test above
+        var client = await StartedAsync(schema.Driver, "node-a", PeriodicJob.Create(PeriodicSchedule.Every(TimeSpan.FromHours(1)), () => new IdleArgs()));
+        try
+        {
+            Assert.Equal("node-a", await schema.WaitForLeaderAsync(l => l == "node-a", TimeSpan.FromSeconds(20), Ct));
+
+            // Added at runtime: one that runs on start, with an hourly schedule so only that insert happens, and one every second.
+            client.PeriodicJobs.Add(new PeriodicJob(PeriodicSchedule.Every(TimeSpan.FromHours(1)), () => new InsertRequest(new AddedArgs())) { RunOnStart = true });
+            client.PeriodicJobs.Add(new PeriodicJob(PeriodicSchedule.Cron("* * * * * *"), () => new InsertRequest(new EverySecondArgs())) { Id = "every-second" });
+            await schema.WaitForCountAsync(j => j.Kind == "periodic_added", 1, TimeSpan.FromSeconds(10), Ct);
+            await WaitForAsync(schema, 2);
+
+            Assert.True(client.PeriodicJobs.RemoveById("every-second"));
+            var atRemoval = await schema.CountAsync(j => j.Kind == "every_second", Ct);
+            await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
+
+            // A tick the enqueuer had already taken when the job was removed can still land, but no later one.
+            Assert.InRange(await schema.CountAsync(j => j.Kind == "every_second", Ct), atRemoval, atRemoval + 1);
+            Assert.Equal(1, await schema.CountAsync(j => j.Kind == "periodic_added", Ct));
+        }
+        finally
+        {
+            await client.StopAsync(Ct);
+        }
+    }
+
     private static async Task<KopiClient> StartedAsync(IKopiDriver driver, string clientId, PeriodicJob? job = null, TimeSpan? leaderTtl = null)
     {
         var client = new KopiClient(driver, new KopiClientOptions
@@ -143,6 +174,10 @@ public abstract class PeriodicTests<TFixture>(TFixture db)
     /// <summary>Inserted into the default queue, which no client works, so every inserted job stays to be counted.</summary>
     [JobKind("every_second")]
     public sealed record EverySecondArgs : IJobArgs;
+
+    /// <summary>Inserted by a periodic job added at runtime, into the default queue.</summary>
+    [JobKind("periodic_added")]
+    public sealed record AddedArgs : IJobArgs;
 
     [JobKind("periodic_idle")]
     public sealed record IdleArgs : IJobArgs;
