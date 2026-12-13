@@ -1,5 +1,4 @@
 using KopiQueue.Drivers;
-using KopiQueue.Migrations;
 using Xunit;
 
 namespace KopiQueue.TestInfrastructure.Conformance;
@@ -240,9 +239,7 @@ public abstract partial class DriverConformanceTests<TFixture>
     private async Task<ConformanceSchema> IsolatedSchemaAsync()
     {
         Fixture.SkipIfUnavailable();
-        var schema = await Fixture.CreateSchemaAsync(Ct);
-        await schema.Driver.CreateMigrator().MigrateAsync(MigrationDirection.Up, cancellationToken: Ct);
-        return schema;
+        return await Fixture.CreateMigratedSchemaAsync(Ct);
     }
 
     private static JobInsertParams At(string kind, string queue, JobState state, DateTimeOffset scheduledAt, int priority = 1, string metadata = "{}") => new()
