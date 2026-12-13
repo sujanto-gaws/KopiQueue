@@ -85,6 +85,7 @@ Two runs ([48002232585](https://github.com/sujanto-gaws/KopiQueue/actions/runs/4
 - **The insert rate, `InsertManyFastAsync`,** sustained over 50 calls: 27,400, 28,000 and 23,100 jobs/s in the first run, 36,900, 35,400 and 37,800 in the second. Every report is above 20,000, including the two on EPYC 7763 runners, which were at the line before. Rates on shared runners swing widely, so CPU per statement is the steadier comparison: one run on this branch before the change had 11,800 jobs/s on SQL Server 2019.
 - **What's left is spread out.** Of 21–33 ms: the check constraints, mostly the three `ISJSON` checks, take 4–9 ms. The fetch and kind indexes take 6–9 ms. The clustered index, the sort and the parse take the remaining 11–16 ms, of which the parse is 4–7. Nothing stands out the way the sort did.
 - **Not done:** turning every check constraint off saved 20–27% more. Most of that is likely the three `ISJSON` checks, the only ones that parse anything, but they weren't measured apart from the others. The two indexes were measured together, and the fetch index is needed, so the kind index's own share is unknown. Dropping either is a schema change that gives something up: the checks guard rows written by other tools. So they're left for the owner to weigh, not made here.
+- **Done later (task 7.8):** SQL Server's schema version 2 drops the `ISJSON` checks, by the owner's decision. See [After the JSON checks](#after-the-json-checks).
 
 ## Pickup latency
 

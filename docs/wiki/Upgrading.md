@@ -33,9 +33,9 @@ With [`MigrateOnStartup`](Schema-Migrations#when-the-app-starts), an app whose s
 | Version | Since | What it changes | While it runs |
 |---|---|---|---|
 | 1 | 0.5.0-beta.1 | Creates the job, leader, queue and migration tables | — |
-| 2 | 1.0 | Spreads two of the job table's indexes over 8 shards, so that fetching and completing jobs scale with more sessions | Rebuilds the two indexes. This reads every running and finished job, and **blocks writes to the job table** until it's done |
+| 2 | 1.0 | Spreads two of the job table's indexes over 8 shards, so that fetching and completing jobs scale with more sessions. Removes the checks that JSON columns hold valid JSON, which makes inserts cheaper | Rebuilds the two indexes. This reads every running and finished job, and **blocks writes to the job table** until it's done. Removing the checks is quick |
 
-**Version 2 and older clients:** a client older than 1.0 still fetches, completes and inserts jobs, but if it's the leader, its rescuer and job cleaner fail. Upgrade every client soon after migrating. To go back to 0.6, migrate down to version 1 first.
+**Version 2 and older clients:** a client older than 1.0 still fetches, completes and inserts jobs, but if it's the leader, its rescuer and job cleaner fail. Upgrade every client soon after migrating. To go back to 0.6, migrate down to version 1 first. That adds the JSON checks back, so it fails if another tool has stored invalid JSON in the job or queue tables.
 
 ### PostgreSQL
 
