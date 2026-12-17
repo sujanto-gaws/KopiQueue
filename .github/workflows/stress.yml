@@ -125,3 +125,30 @@ jobs:
           name: stress-sqlserver-2022-rcsi-${{ matrix.rcsi }}
           path: report.md
           if-no-files-found: ignore
+
+  soak-script:
+    # soak.sh itself, which starts its own container: a short run must get through its server restarts.
+    name: soak.sh ${{ matrix.database }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [postgres, sqlserver]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - name: Run
+        run: tests/KopiQueue.StressTests/soak.sh ${{ matrix.database }} --duration 4m --restart-every 60s --check-every 1m --retention 8m
+      - name: The server restarted, and the report names the commit
+        run: |
+          grep -E '^\| Server restarts \| [1-9]' soak-*.md
+          grep -F -- "- **Commit:** \`$GITHUB_SHA\`" soak-*.md
+      - name: Report
+        if: always()
+        run: if ls soak-*.md > /dev/null 2>&1; then cat soak-*.md >> "$GITHUB_STEP_SUMMARY"; fi

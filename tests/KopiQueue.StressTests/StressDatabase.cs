@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using KopiQueue.Migrations;
 using Microsoft.Data.SqlClient;
@@ -86,9 +87,17 @@ internal sealed class StressDatabase : IAsyncDisposable
         }
 
         await using var server = StressTests.Dialect.For(_settings.Driver, StressTests.Dialect.WithApplicationName(_settings.Driver, _serverConnectionString, $"kopi-admin-{RunId}"), Schema);
-        await Sql.ExecAsync(server, _settings.Driver == StressDriver.Postgres
-            ? $"DROP SCHEMA {Schema} CASCADE"
-            : $"ALTER DATABASE [{Database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{Database}];");
+        try
+        {
+            await Sql.ExecAsync(server, _settings.Driver == StressDriver.Postgres
+                ? $"DROP SCHEMA {Schema} CASCADE"
+                : $"ALTER DATABASE [{Database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{Database}];");
+        }
+        catch (DbException e)
+        {
+            // Said, not thrown: an exception here would hide how the run ended, as when the server is gone.
+            await Console.Error.WriteLineAsync($"Couldn't drop {Database ?? Schema}, so drop it yourself: {e.Message}");
+        }
     }
 
     private async Task CreateAsync()

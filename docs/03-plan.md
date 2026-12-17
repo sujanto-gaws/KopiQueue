@@ -414,6 +414,7 @@ nuget.org's documentation does not say whether a trusted publishing policy cover
    - Decided 2026-12-08 by the owner, for 7.2 ([#66](https://github.com/sujanto-gaws/KopiQueue/issues/66)):
      - The 72 h soak per driver runs the stress suite on a machine with Docker, since a hosted CI job stops after 6 hours. Nightly CI runs the same suite for 20 minutes per driver.
      - SQL Server failover is covered by restarting the server under load. A real failover, of Azure SQL Database or Managed Instance, is tested in task 7.4.
+     - The first soaks, started 2026-12-14, don't count: each stopped checking at its first server restart, because `soak.sh` let Docker pick the container's port, and Docker picks a new one at each start. The port is now fixed, a run whose server doesn't come back stops, and the report names the commit tested. Both soaks are to be run again.
    - Done 2026-12-13: 7.6 security review on both drivers ([#70](https://github.com/sujanto-gaws/KopiQueue/issues/70)), in three parts. The report is [`security-review.md`](security-review.md).
      - NFR-SEC-04: the guide's permissions are tested: the conformance suite runs as a migration user and an app user with only those grants ([#247](https://github.com/sujanto-gaws/KopiQueue/pull/247)).
      - NFR-SEC-03 was not met: stored errors had no hook and no size limit. The error handler can now replace them, and they are cut to 2,000 and 8,000 characters (owner's choice, [#248](https://github.com/sujanto-gaws/KopiQueue/pull/248)).
