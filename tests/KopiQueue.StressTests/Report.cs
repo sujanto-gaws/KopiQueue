@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -6,9 +7,10 @@ namespace KopiQueue.StressTests;
 
 /// <summary>What a report shows.</summary>
 /// <param name="Final">The run has ended; otherwise this is the report so far, which a long run rewrites at each check.</param>
+/// <param name="Aborted">Why the run stopped early, without a drain or a last check.</param>
 internal sealed record ReportInput(
     StressSettings Settings, string Version, StressDatabase Db, Tracking Tracking, IReadOnlyList<NodeProcess> Nodes, IReadOnlyList<Check> Checks,
-    IReadOnlyList<Progress> Progress, TimeSpan Elapsed, bool Final, TimeSpan? Drained, bool Stopped);
+    IReadOnlyList<Progress> Progress, TimeSpan Elapsed, bool Final, TimeSpan? Drained, bool Stopped, string? Aborted = null);
 
 /// <summary>The run's Markdown report.</summary>
 internal static class Report
@@ -22,14 +24,19 @@ internal static class Report
         var (elapsed, drained, stopped) = (input.Elapsed, input.Drained, input.Stopped);
         var passed = checks.All(c => c.Passed) && drained is not null && stopped;
         var result = !input.Final ? $"in progress, {(int)elapsed.TotalHours}:{elapsed:mm\\:ss} in{(checks.All(c => c.Passed) ? "" : ", **violations found**")}"
-            : passed ? "passed" : "**FAILED**";
+            : passed ? "passed" : input.Aborted is null ? "**FAILED**" : "**FAILED**, stopped early";
         Line(report, $"# KopiQueue stress run: {(settings.Driver == StressDriver.Postgres ? "PostgreSQL" : "SQL Server")} — {result}");
         Line(report, "");
+        Line(report, $"- **Commit:** {Commit()}");
         Line(report, $"- **Server:** {version}{(settings.Driver == StressDriver.SqlServer ? $"; READ_COMMITTED_SNAPSHOT {(settings.ReadCommittedSnapshot ? "on" : "off")}" : "")}");
         Line(report, $"- **Run:** {Hours(settings.Duration)} of load and faults, {settings.Nodes} nodes{(settings.Steady > 0 ? $" ({settings.Steady} never killed)" : "")}, about {settings.Rate:N0} jobs/s, a fault every {settings.FaultEvery.TotalSeconds:N1} s on average, seed {settings.Seed}, run {db.RunId}");
         Line(report, $"- **Checks:** every {Hours(settings.CheckEvery)}; finished jobs kept {Hours(settings.Retention)}, then deleted by the job cleaner");
         Line(report, $"- **Machine:** {Environment.ProcessorCount} logical processors, {RuntimeInformation.OSDescription}, .NET {Environment.Version}");
-        if (input.Final)
+        if (input.Aborted is { } reason)
+        {
+            Line(report, $"- **Stopped early,** after {Hours(elapsed)}, with no drain and no last check: {reason.ReplaceLineEndings(" ")}");
+        }
+        else if (input.Final)
         {
             Line(report, $"- **Took:** {Hours(elapsed)} in all; the drain {(drained is { } d ? $"{d.TotalSeconds:N0} s" : "**timed out**")}; every node stopped by itself at the end: {(stopped ? "yes" : "**no**")}");
         }
@@ -108,6 +115,15 @@ internal static class Report
             Line(report, "</details>");
         }
     }
+
+    /// <summary>
+    /// The commit this suite, and KopiQueue with it, was built from: the SDK puts it in the assembly's version, and the
+    /// project file adds <c>-dirty</c> if tracked files had changes that weren't committed.
+    /// </summary>
+    private static string Commit() =>
+        typeof(Report).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+', 2) is [_, var commit]
+            ? $"`{commit}`"
+            : "unknown";
 
     /// <summary>
     /// The run's progress at each check, or for a long run at the first check of each hour, and the last: the jobs

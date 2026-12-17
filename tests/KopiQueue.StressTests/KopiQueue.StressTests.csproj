@@ -10,6 +10,16 @@
     <TargetFrameworks>net10.0</TargetFrameworks>
   </PropertyGroup>
 
+  <!-- The report gives the commit in the assembly's version. This marks it when tracked files differ from that commit. -->
+  <Target Name="MarkUncommittedChanges" AfterTargets="InitializeSourceControlInformation" BeforeTargets="AddSourceRevisionToInformationalVersion" Condition="'$(SourceRevisionId)' != ''">
+    <Exec Command="git status --porcelain --untracked-files=no" WorkingDirectory="$(MSBuildProjectDirectory)" ConsoleToMSBuild="true" StandardOutputImportance="low" ContinueOnError="true" IgnoreExitCode="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_UncommittedChanges" />
+    </Exec>
+    <PropertyGroup Condition="'$(_UncommittedChanges)' != ''">
+      <SourceRevisionId>$(SourceRevisionId)-dirty</SourceRevisionId>
+    </PropertyGroup>
+  </Target>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\KopiQueue\KopiQueue.csproj" />
     <ProjectReference Include="..\..\src\KopiQueue.Npgsql\KopiQueue.Npgsql.csproj" />

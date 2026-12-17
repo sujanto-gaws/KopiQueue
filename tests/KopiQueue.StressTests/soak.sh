@@ -6,7 +6,8 @@
 #
 # Needs Docker and the .NET SDK; runs in Git Bash on Windows too. Touches no other database or container. The report is
 # soak-<database>-<date>.md in the current folder, rewritten at every check, so it shows the progress so far. Progress
-# lines go to standard error. Ends with the runner's exit code: 0 if every invariant held.
+# lines go to standard error. Ends with the runner's exit code: 0 if every invariant held. Commit first: the report names
+# the commit it was built from, with "-dirty" if tracked files had other changes.
 set -euo pipefail
 
 db=${1:-}
@@ -23,14 +24,32 @@ report="soak-$db-$(date +%Y-%m-%d).md"
 cleanup() { docker rm -f "$name" > /dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-# A free port, so a soak of each database can run at once.
+# Starts the container on a free port: start_container <port in the container> <docker create's arguments...>. The port is
+# chosen here, not by Docker (-p 127.0.0.1::5432), because Docker picks a new one each time the container starts, and the
+# run restarts it. It is below the ports that systems give outgoing connections (32768 and up on Linux, 49152 on Windows
+# and macOS), so that none takes it while the container is down. A port in use is tried again with another one.
+start_container() {
+  local inner=$1 error attempt
+  shift
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    port=$((20000 + RANDOM % 10000))
+    docker create --name "$name" -p "127.0.0.1:$port:$inner" "$@" > /dev/null
+    if error=$(docker start "$name" 2>&1); then return 0; fi
+    docker rm -f "$name" > /dev/null
+    case $error in
+      *"port is already allocated"* | *"address already in use"* | *[Pp]"orts are not available"*) ;;
+      *) break ;;
+    esac
+  done
+  echo "Couldn't start the container: $error" >&2
+  return 1
+}
+
 if [ "$db" = postgres ]; then
-  docker run -d --name "$name" -e POSTGRES_PASSWORD="$password" -p 127.0.0.1::5432 postgres:18 -c max_connections=400 > /dev/null
-  port=$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')
+  start_container 5432 -e POSTGRES_PASSWORD="$password" postgres:18 -c max_connections=400
   export KOPI_TEST_PG="Host=127.0.0.1;Port=$port;Username=postgres;Password=$password;Database=postgres"
 else
-  docker run -d --name "$name" -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=$password" -p 127.0.0.1::1433 mcr.microsoft.com/mssql/server:2022-latest > /dev/null
-  port=$(docker port "$name" 1433/tcp | head -1 | sed 's/.*://')
+  start_container 1433 -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=$password" mcr.microsoft.com/mssql/server:2022-latest
   export KOPI_TEST_MSSQL="Server=127.0.0.1,$port;User Id=sa;Password=$password;TrustServerCertificate=true;Encrypt=true"
 fi
 

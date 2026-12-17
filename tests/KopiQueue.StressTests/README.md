@@ -14,7 +14,7 @@ dotnet tests/KopiQueue.StressTests/bin/Release/net10.0/KopiQueue.StressTests.dll
 
 - **The server:** the run uses the test server in `KOPI_TEST_PG` or `KOPI_TEST_MSSQL`, the same variables as the tests. On PostgreSQL it makes a schema of its own, `kopi_stress_<run>`; on SQL Server, a database. Either is dropped afterwards unless you pass `--keep`.
 - **Sessions it kills:** only its own. Each of its connections has an application name starting `kopi-stress-<run>-`, and only sessions with such a name are killed.
-- **The report:** Markdown, on standard output and in `--report`. With `--report`, the file is rewritten at each check during the run, so a long run's report shows its progress so far. A line on standard error sums up each check.
+- **The report:** Markdown, on standard output and in `--report`. With `--report`, the file is rewritten at each check during the run, so a long run's report shows its progress so far. A line on standard error sums up each check. The report names the commit the suite was built from, with `-dirty` if tracked files had changes that weren't committed.
 
 | Option | Default | |
 |---|---|---|
@@ -61,7 +61,7 @@ PostgreSQL needs about 30 connections per node. Its default of 100 is enough for
   | Kill a node's process outright (`kill -9`), half the time the leader's | 35% |
   | Kill one random session of the run (`pg_terminate_backend`, `KILL`) | 40% |
   | Kill every session of one node at once, as a network failure would | 25% |
-- **Server restarts,** with `--docker` or `--restart`: the runner restarts the server, then waits until the run's database answers again. Meanwhile, and for 15 s after, there are no other faults, and killed nodes wait to restart. The inserters go on, and their failures count as inserts that may or may not have committed. CI and the soak use `--docker`, which alternates a clean stop (`docker stop`) and a crash (`docker kill`), each followed by 3 s down and `docker start`. For SQL Server, a restart stands in for a failover; task 7.4 tests a real one on Azure.
+- **Server restarts,** with `--docker` or `--restart`: the runner restarts the server, then waits until the run's database answers again. Meanwhile, and for 15 s after, there are no other faults, and killed nodes wait to restart. The inserters go on, and their failures count as inserts that may or may not have committed. CI and the soak use `--docker`, which alternates a clean stop (`docker stop`) and a crash (`docker kill`), each followed by 3 s down and `docker start`. If the server doesn't answer within 5 minutes of a restart, the run stops there: it writes its report, with the reason, and exits 1. The container must therefore publish a fixed port (`-p 5432:5432`). With `-p 127.0.0.1::5432`, Docker picks a new port each time the container starts, and the run can't find the server again. For SQL Server, a restart stands in for a failover; task 7.4 tests a real one on Azure.
 - **The checks, as the run goes:** every `--check-every`, the run checks each job that finished at least a minute before and hasn't been checked, with all its runs. It then deletes those runs from `stress_run`. A job one of whose runs a live node hasn't recorded the end of yet waits for the next check, for up to 10 minutes. So a run of any length holds only a few minutes of jobs, in memory and in `stress_run`, and the nodes' job cleaner deletes checked jobs from KopiQueue's table. The run keeps a byte for each job number, about 40 MB for a 72-hour soak. A check that fails, as during a restart, is tried again 30 s later.
 - **The drain:** when the time is up, the faults and inserts stop. Killed nodes are restarted, and the run waits until every job is finalised. It gives up after 3.5 minutes, which fails the run. The nodes are then stopped, and must stop by themselves. A last check then covers every job left.
 
@@ -85,6 +85,7 @@ CI checks this after every run, on each database, with a run of 3 minutes that c
 ## In CI, and the soak
 
 - **CI:** `.github/workflows/stress.yml` runs nightly for 20 minutes on PostgreSQL 18, and on SQL Server 2022 with READ_COMMITTED_SNAPSHOT off and on. It restarts the server about every 4 minutes. It also runs on demand, and for 4 minutes on pull requests that change the suite, with a restart about every 90 s.
+  It also runs `soak.sh` itself on each database, for 4 minutes with a restart about every minute, to test the script.
   It checks every minute on pull requests and every 2 minutes nightly. Nightly, the nodes keep finished jobs 10 minutes, so their job cleaner deletes them during the run, and the checks run against it.
 - **The soak:** the 72 h soak per driver before GA (plan task 7.2, NFR-REL acceptance: "3 clients, mixed workload, random process kills") runs on a machine with Docker, because a hosted job stops after 6 hours. The owner decided this on 2026-12-08. Its reports go in `docs/`.
 
@@ -93,4 +94,6 @@ CI checks this after every run, on each database, with a run of 3 minutes that c
   tests/KopiQueue.StressTests/soak.sh sqlserver
   ```
 
-  The script starts a throwaway container on a free port, runs the suite for 72 hours with 3 nodes, one of them never killed, and a restart about every 20 minutes, then removes the container. It touches no other database. More options go to the runner and win over the script's, such as `--rcsi on` or `--duration 1h` for a trial. The two can run at once. SQL Server's container needs at least 2 GB of memory.
+  Commit first, so that the report names the commit tested, and try `--duration 1h` before the 72 hours: it goes through about three restarts. The report counts only if its title says `passed`; while the run goes on, it says `in progress`.
+
+  The script starts a throwaway container on a free port, which the container keeps through restarts, runs the suite for 72 hours with 3 nodes, one of them never killed, and a restart about every 20 minutes, then removes the container. It touches no other database. More options go to the runner and win over the script's, such as `--rcsi on` or `--duration 1h` for a trial. The two can run at once. SQL Server's container needs at least 2 GB of memory.

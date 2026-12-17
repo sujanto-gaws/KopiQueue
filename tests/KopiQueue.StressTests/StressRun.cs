@@ -19,6 +19,9 @@ internal sealed class StressRun(StressSettings settings)
     /// <summary>Above this many unfinished jobs, the inserters wait, so a slow server isn't buried.</summary>
     private const long MaxBacklog = 5_000;
 
+    /// <summary>How long after a restart the server may take to answer. If it takes longer, the run stops.</summary>
+    private static readonly TimeSpan ServerBackWithin = TimeSpan.FromMinutes(5);
+
     private readonly Random _faults = new(settings.Seed);
     private readonly List<NodeProcess> _everyNode = [];
     private readonly List<Progress> _progress = [];
@@ -36,6 +39,9 @@ internal sealed class StressRun(StressSettings settings)
 
     /// <summary>Until when, in Unix milliseconds, the other faults wait after a restart, while the nodes recover.</summary>
     private long _quietUntil;
+
+    /// <summary>Why the run stopped early, when the server didn't answer after a restart; set before <see cref="_serverUp"/> completes.</summary>
+    private volatile string? _aborted;
 
     /// <summary>What the inserters did and the faults injected; the checks read it too.</summary>
     public Tracking Tracking { get; } = new();
@@ -67,9 +73,19 @@ internal sealed class StressRun(StressSettings settings)
                         .. Enumerable.Range(0, Inserters).Select(i => InsertLoopAsync(i, stop.Token)),
                         FaultLoopAsync(stop.Token),
                         MonitorLoopAsync(stop.Token),
-                        RestartLoopAsync(stop.Token),
+                        RestartLoopAsync(stop),
                         CheckLoopAsync(version, stop.Token),
                     ]);
+                }
+
+                if (_aborted is { } reason)
+                {
+                    // Without the server there is nothing to drain or check: report what the checks so far found, and fail.
+                    await Task.WhenAll(_restarts).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing); // so that no node starts after the others are killed
+                    AddProgress();
+                    Report.Write(report, new ReportInput(settings, version, _db, Tracking, EveryNode(), _checks.Results(), _progress, _watch.Elapsed, Final: true, null, false, reason));
+                    Emit(report);
+                    return 1;
                 }
 
                 var drained = await DrainAsync();
@@ -108,6 +124,11 @@ internal sealed class StressRun(StressSettings settings)
         for (var attempt = 1; ; attempt++)
         {
             await ServerUpAsync();
+            if (_aborted is not null)
+            {
+                return;
+            }
+
             string clientId;
             lock (_slotsLock)
             {
@@ -225,6 +246,11 @@ internal sealed class StressRun(StressSettings settings)
         while (await DelayAsync(wait, stop))
         {
             await ServerUpAsync();
+            if (_aborted is not null)
+            {
+                return;
+            }
+
             try
             {
                 await _checks.CheckpointAsync(final: false, CancellationToken.None); // a check begun is finished
@@ -410,7 +436,8 @@ internal sealed class StressRun(StressSettings settings)
         return (code, code == 0 ? output : $"docker start: {output}");
     }
 
-    private async Task RestartLoopAsync(CancellationToken stop)
+    /// <summary>Restarts the server every <see cref="StressSettings.RestartEvery"/>. Ends the run if the server doesn't come back.</summary>
+    private async Task RestartLoopAsync(CancellationTokenSource stop)
     {
         var restarts = Restarts();
         if (restarts.Count == 0)
@@ -421,7 +448,7 @@ internal sealed class StressRun(StressSettings settings)
         var random = new Random(unchecked((settings.Seed * 31) + 99));
         for (var i = 0; ; i++)
         {
-            if (!await DelayAsync(settings.RestartEvery * (0.75 + (0.5 * random.NextDouble())), stop))
+            if (!await DelayAsync(settings.RestartEvery * (0.75 + (0.5 * random.NextDouble())), stop.Token))
             {
                 return;
             }
@@ -429,10 +456,19 @@ internal sealed class StressRun(StressSettings settings)
             // Not cancelled by the end of the run: a restart begun is seen through.
             var (command, run) = restarts[i % restarts.Count];
             await RestartServerAsync(i + 1, command, run);
+            if (_aborted is { } reason)
+            {
+                await Console.Error.WriteLineAsync($"Stopping the run: {reason}");
+                await stop.CancelAsync();
+                return;
+            }
         }
     }
 
-    /// <summary>Runs a restart, then waits until the run's database answers again: an outage, as the runner sees it.</summary>
+    /// <summary>
+    /// Runs a restart, then waits until the run's database answers again: an outage, as the runner sees it. A command that
+    /// fails is reported, and fails the run at its end; a server that doesn't answer again stops the run.
+    /// </summary>
     private async Task RestartServerAsync(int number, string command, Func<Task<(int Code, string Output)>> restart)
     {
         var up = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -445,34 +481,56 @@ internal sealed class StressRun(StressSettings settings)
             if (code != 0)
             {
                 outage.Error = $"the command exited with code {code}: {output}";
-                return;
-            }
-
-            var waiting = Stopwatch.StartNew();
-            while (true)
-            {
-                try
-                {
-                    await Sql.CountAsync(_db.Admin, _db.Admin.UnfinishedSql);
-                    outage.UpAt = RunLog.Now();
-                    return;
-                }
-                catch (DbException) when (waiting.Elapsed < TimeSpan.FromMinutes(5))
-                {
-                    await Task.Delay(TimeSpan.FromMilliseconds(250));
-                }
             }
         }
 #pragma warning disable CA1031 // A restart that fails is reported, and fails the run.
         catch (Exception e)
 #pragma warning restore CA1031
         {
-            outage.Error ??= $"{e.GetType().Name}: {e.Message}";
+            outage.Error = $"{e.GetType().Name}: {e.Message}";
         }
-        finally
+
+        // Even after a command that failed: it may have left the server down.
+        var noAnswer = await WaitForServerAsync();
+        if (noAnswer is null)
         {
-            Interlocked.Exchange(ref _quietUntil, RunLog.Now() + 15_000);
-            up.TrySetResult();
+            if (outage.Error is null)
+            {
+                outage.UpAt = RunLog.Now();
+            }
+        }
+        else
+        {
+            outage.Error = $"{(outage.Error is { } error ? $"{error}; " : "")}the server didn't answer within {ServerBackWithin.TotalMinutes:N0} minutes: {noAnswer}";
+            _aborted = $"restart {number} (`{command}`) failed: {outage.Error}";
+        }
+
+        Interlocked.Exchange(ref _quietUntil, RunLog.Now() + 15_000);
+        up.TrySetResult();
+    }
+
+    /// <summary>Waits until the run's database answers. Returns null, or the last error if it took longer than <see cref="ServerBackWithin"/>.</summary>
+    private async Task<string?> WaitForServerAsync()
+    {
+        var waiting = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                await Sql.CountAsync(_db.Admin, _db.Admin.UnfinishedSql);
+                return null;
+            }
+#pragma warning disable CA1031 // Whatever the error, the server hasn't answered.
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                if (waiting.Elapsed >= ServerBackWithin)
+                {
+                    return $"{e.GetType().Name}: {e.Message}";
+                }
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(250));
         }
     }
 
