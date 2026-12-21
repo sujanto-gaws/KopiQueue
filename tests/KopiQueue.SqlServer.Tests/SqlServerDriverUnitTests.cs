@@ -350,9 +350,10 @@ public sealed partial class SqlServerDriverUnitTests
             [
                 new JobSetStateParams { Id = 7, State = JobState.Completed, FinalizedAt = at },
                 new JobSetStateParams { Id = 8, State = JobState.Retryable, Attempt = 2, Error = new AttemptError { At = at, Attempt = 2, Error = "x" }, ScheduledAt = at, MetadataUpdates = "{}" },
+                new JobSetStateParams { Id = 9, State = JobState.Available, Attempt = 0, RanAttempt = 1, RanAttemptedAt = at.AddTicks(1_234_560) },
             ],
             0,
-            2);
+            3);
 
         var rows = JsonElement.Parse(json).EnumerateArray().ToList();
         Assert.Equal(["i", "f", "st"], rows[0].EnumerateObject().Select(p => p.Name));
@@ -361,6 +362,10 @@ public sealed partial class SqlServerDriverUnitTests
         Assert.Equal(
             (2, """{"at":"2026-06-01T02:30:00Z","attempt":2,"error":"x","trace":""}""", "{}", "2026-06-01T02:30:00.0000000"),
             (rows[1].GetProperty("at").GetInt32(), rows[1].GetProperty("e").GetString(), rows[1].GetProperty("d").GetString(), rows[1].GetProperty("s").GetString()));
+
+        // The run that finished: its attempt, and its attempted_at to the microsecond, as the column stores it.
+        Assert.Equal(["i", "at", "ra", "rt", "st"], rows[2].EnumerateObject().Select(p => p.Name));
+        Assert.Equal((0, 1, "2026-06-01T02:30:00.1234560"), (rows[2].GetProperty("at").GetInt32(), rows[2].GetProperty("ra").GetInt32(), rows[2].GetProperty("rt").GetString()));
     }
 
     [Fact]

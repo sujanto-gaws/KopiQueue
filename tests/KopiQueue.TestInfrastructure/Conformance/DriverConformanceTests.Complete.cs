@@ -122,6 +122,44 @@ public abstract partial class DriverConformanceTests<TFixture>
         Assert.Equal((JobState.Completed, at), (done.State, done.FinalizedAt!.Value));
     }
 
+    /// <summary>
+    /// The 72-hour soak (task 7.2) found this on both databases: a snooze was committed, but the session was killed before
+    /// the reply came, so the completer wrote it again. A snooze doesn't count the attempt, so by then the job could be
+    /// running again with the same attempt number, and the second write made it available while it ran: a third run
+    /// started alongside, or after it, on the same attempt. An interrupted attempt doesn't count either.
+    /// </summary>
+    [Fact]
+    public async Task An_outcome_written_again_after_its_job_was_fetched_again_on_the_same_attempt_changes_nothing()
+    {
+        // Not in a transaction: each fetch needs its own time, and PostgreSQL's now() is the transaction's.
+        var executor = (await IsolatedSchemaAsync()).Driver.GetExecutor();
+        var queue = UniqueQueue();
+        var job = await StartOneAsync(executor, UniqueKind(), queue);
+        var snooze = new JobSetStateParams
+        {
+            Id = job.Id, State = JobState.Available, Attempt = 0, RanAttempt = 1, RanAttemptedAt = job.AttemptedAt,
+            ScheduledAt = Microseconds(DateTimeOffset.UtcNow.AddMinutes(-1)), MetadataUpdates = """{"snoozes": 1}""",
+        };
+
+        var snoozed = Assert.Single(await executor.JobSetStateIfRunningManyAsync([snooze], Ct));
+        Assert.Equal((JobState.Available, 0), (snoozed.State, snoozed.Attempt));
+        var again = Assert.Single(await executor.JobGetAvailableAsync(new JobGetAvailableParams { Queue = queue, Max = 1, ClientId = "c2" }, Ct));
+        Assert.Equal((job.Id, 1), (again.Id, again.Attempt));
+        Assert.NotEqual(job.AttemptedAt, again.AttemptedAt);
+
+        // The snooze, written again: the second run goes on, and no one else can fetch the job.
+        var stale = Assert.Single(await executor.JobSetStateIfRunningManyAsync([snooze], Ct));
+        Assert.Equal((JobState.Running, 1, again.AttemptedAt), (stale.State, stale.Attempt, stale.AttemptedAt));
+        Assert.Empty(await executor.JobGetAvailableAsync(new JobGetAvailableParams { Queue = queue, Max = 1, ClientId = "c3" }, Ct));
+
+        // The second run's outcome applies.
+        var at = Microseconds(DateTimeOffset.UtcNow);
+        var done = Assert.Single(await executor.JobSetStateIfRunningManyAsync(
+            [new JobSetStateParams { Id = job.Id, State = JobState.Completed, RanAttempt = 1, RanAttemptedAt = again.AttemptedAt, FinalizedAt = at }],
+            Ct));
+        Assert.Equal((JobState.Completed, at), (done.State, done.FinalizedAt!.Value));
+    }
+
     [Fact]
     public async Task A_job_cancelled_while_running_is_cancelled_instead_of_run_again()
     {

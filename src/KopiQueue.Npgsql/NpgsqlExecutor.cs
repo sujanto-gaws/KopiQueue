@@ -434,6 +434,7 @@ internal sealed class NpgsqlExecutor(NpgsqlStatements statements, NpgsqlDataSour
         var scheduledAt = new DateTimeOffset?[jobs.Count];
         var states = new string[jobs.Count];
         var ran = new int?[jobs.Count];
+        var ranAttemptedAt = new DateTimeOffset?[jobs.Count];
         for (var i = 0; i < jobs.Count; i++)
         {
             var job = jobs[i] ?? throw new ArgumentException($"Outcome {i} is null.", nameof(jobs));
@@ -450,6 +451,7 @@ internal sealed class NpgsqlExecutor(NpgsqlStatements statements, NpgsqlDataSour
             scheduledAt[i] = job.ScheduledAt?.ToUniversalTime();
             states[i] = ToDatabase(job.State);
             ran[i] = job.RanAttempt;
+            ranAttemptedAt[i] = job.RanAttemptedAt?.ToUniversalTime();
         }
 
         return await QueryAsync(
@@ -463,6 +465,7 @@ internal sealed class NpgsqlExecutor(NpgsqlStatements statements, NpgsqlDataSour
                 Array(NpgsqlDbType.TimestampTz, scheduledAt),
                 Array(NpgsqlDbType.Text, states),
                 Array(NpgsqlDbType.Integer, ran),
+                Array(NpgsqlDbType.TimestampTz, ranAttemptedAt),
             ],
             then: null,
             cancellationToken).ConfigureAwait(false);

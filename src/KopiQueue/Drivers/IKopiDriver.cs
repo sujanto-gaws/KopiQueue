@@ -102,8 +102,9 @@ public interface IKopiExecutor
     /// Records the outcomes of finished attempts in one statement, as River's
     /// <c>JobSetStateIfRunningMany</c>. Only a job that is still <see cref="JobState.Running"/> changes; a job that was
     /// rescued, cancelled or deleted meanwhile keeps its row, except that <see cref="JobSetStateParams.MetadataUpdates"/>
-    /// is merged either way. An outcome with <see cref="JobSetStateParams.RanAttempt"/> changes nothing at all, metadata
-    /// included, once the job is on another attempt: it was rescued and fetched again meanwhile. A running job whose cancellation was asked for (<c>cancel_attempted_at</c> in its metadata)
+    /// is merged either way. An outcome with <see cref="JobSetStateParams.RanAttempt"/> or
+    /// <see cref="JobSetStateParams.RanAttemptedAt"/> changes nothing at all, metadata included, once the job is on another
+    /// attempt or another run of it: it was fetched again meanwhile. A running job whose cancellation was asked for (<c>cancel_attempted_at</c> in its metadata)
     /// and whose outcome would run it again is <see cref="JobState.Cancelled"/> instead, finalised now, keeping its
     /// attempt and schedule, with the error still appended.
     /// </summary>
@@ -371,6 +372,16 @@ public sealed class JobSetStateParams
     /// <c>null</c>: only the state is checked.
     /// </summary>
     public int? RanAttempt { get; init; }
+
+    /// <summary>
+    /// When the attempt that finished started, as the job had <see cref="JobRow.AttemptedAt"/> when it was fetched. When
+    /// given, the outcome applies only while the job still has that value. Every fetch sets it anew, so this tells one run
+    /// from the next where <see cref="RanAttempt"/> can't: a snoozed or interrupted attempt doesn't count, so the next fetch
+    /// gives the job the same attempt number again. An outcome written twice (its first write committed, but the reply
+    /// was lost and the completer tried again) then changes nothing once the job runs again.
+    /// <c>null</c>: not checked.
+    /// </summary>
+    public DateTimeOffset? RanAttemptedAt { get; init; }
 
     /// <summary>An error to append to the job's errors.</summary>
     public AttemptError? Error { get; init; }

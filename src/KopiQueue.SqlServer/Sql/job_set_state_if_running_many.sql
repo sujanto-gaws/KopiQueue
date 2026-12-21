@@ -1,8 +1,9 @@
 -- Records the outcomes of finished attempts, up to 1,000 in one statement (design §5.3, §8.1, FR-EXE-06), with the
 -- semantics of the PostgreSQL driver's statement. @batch is a JSON array with one object per job: i id, at attempt,
 -- e error (River's error object, as a string), f finalized_at, d metadata to merge (a JSON object, as a string),
--- s scheduled_at, st state, ra the attempt that ran. An absent field leaves its column as it is. An outcome whose job is on
--- another attempt than ra (rescued and fetched again meanwhile) changes nothing at all.
+-- s scheduled_at, st state, ra the attempt that ran, rt its attempted_at. An absent field leaves its column as it is. An
+-- outcome whose job is on another attempt than ra (rescued and fetched again meanwhile), or has another attempted_at than
+-- rt (it snoozed or was interrupted, and was fetched again), changes nothing at all.
 -- Only a job that is still running changes, so a job that was rescued, cancelled or deleted meanwhile is not
 -- clobbered; metadata is merged either way. A job whose cancellation was asked for while it ran (a top-level
 -- cancel_attempted_at key in its metadata) and that would run again is cancelled instead, finalised now (design §5.8).
@@ -59,7 +60,8 @@ JOIN OPENJSON(@batch) WITH (
     metadata     nvarchar(max) '$.d',
     scheduled_at datetime2(7)  '$.s',
     state        varchar(16)   '$.st',
-    ran_attempt  smallint      '$.ra'
+    ran_attempt  smallint      '$.ra',
+    ran_attempted_at datetime2(7) '$.rt'
 ) AS u ON u.id = j.id
 CROSS APPLY (
     SELECT CASE
@@ -70,4 +72,5 @@ CROSS APPLY (
     END AS cancel
 ) AS c
 WHERE (j.state = 'running' OR u.metadata IS NOT NULL)
-  AND (u.ran_attempt IS NULL OR j.attempt = u.ran_attempt);
+  AND (u.ran_attempt IS NULL OR j.attempt = u.ran_attempt)
+  AND (u.ran_attempted_at IS NULL OR j.attempted_at = u.ran_attempted_at);
