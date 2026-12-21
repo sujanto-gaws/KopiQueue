@@ -327,8 +327,9 @@ public sealed class JobCompleterTests
     public async Task Completions_map_onto_the_drivers_parameters()
     {
         var error = new AttemptError { At = DateTimeOffset.UnixEpoch, Attempt = 2, Error = "x" };
+        var started = DateTimeOffset.UnixEpoch.AddMinutes(5);
         var completion = new JobCompletion(
-            Row(9), JobState.Scheduled, null, DateTimeOffset.UnixEpoch.AddHours(1), error, TimeSpan.Zero, Attempt: 1, MetadataUpdates: """{"snoozes":1}""");
+            Row(9, started), JobState.Scheduled, null, DateTimeOffset.UnixEpoch.AddHours(1), error, TimeSpan.Zero, Attempt: 1, MetadataUpdates: """{"snoozes":1}""");
         var driver = new FakeDriver();
         await using var completer = JobCompleter.Create(CompleterKind.Inline, driver);
 
@@ -338,6 +339,7 @@ public sealed class JobCompleterTests
         Assert.Equal(
             (9L, JobState.Scheduled, (int?)1, error, (DateTimeOffset?)null, """{"snoozes":1}""", (DateTimeOffset?)DateTimeOffset.UnixEpoch.AddHours(1)),
             (p.Id, p.State, p.Attempt, p.Error, p.FinalizedAt, p.MetadataUpdates, p.ScheduledAt));
+        Assert.Equal(((int?)1, (DateTimeOffset?)started), (p.RanAttempt, p.RanAttemptedAt)); // the run that finished
     }
 
     private static JobCompleter Batch(
@@ -347,10 +349,10 @@ public sealed class JobCompleterTests
     private static JobCompletion Completion(long id) =>
         new(Row(id), JobState.Completed, DateTimeOffset.UnixEpoch, null, null, TimeSpan.Zero);
 
-    private static JobRow Row(long id) => new()
+    private static JobRow Row(long id, DateTimeOffset? attemptedAt = null) => new()
     {
         Id = id, Kind = "k", Queue = "q", State = JobState.Running, Priority = 1, ArgsJson = "{}", MetadataJson = "{}", Tags = [],
-        Attempt = 1, MaxAttempts = 25, CreatedAt = DateTimeOffset.UnixEpoch, ScheduledAt = DateTimeOffset.UnixEpoch,
+        Attempt = 1, MaxAttempts = 25, CreatedAt = DateTimeOffset.UnixEpoch, ScheduledAt = DateTimeOffset.UnixEpoch, AttemptedAt = attemptedAt,
     };
 
     private static async Task Until(Func<bool> condition)

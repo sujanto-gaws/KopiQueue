@@ -268,6 +268,11 @@ internal sealed class InMemoryDriver : IKopiDriver, IKopiExecutor
             return job; // a later attempt has started
         }
 
+        if (change.RanAttemptedAt is { } ranAttemptedAt && job.AttemptedAt != ranAttemptedAt)
+        {
+            return job; // another run of the attempt has started: it snoozed or was interrupted, and was fetched again
+        }
+
         var metadata = Metadata(job.MetadataJson);
         var cancelAttempted = metadata.ContainsKey("cancel_attempted_at");
         if (change.MetadataUpdates is { } updates)

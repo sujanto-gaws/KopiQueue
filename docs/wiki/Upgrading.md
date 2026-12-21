@@ -63,7 +63,7 @@ The [changelog](https://github.com/sujanto-gaws/KopiQueue/blob/main/CHANGELOG.md
   - `RescueStuckJobsAfter`, `QueueRetention` and the three job retentions: 24,855 days on SQL Server, and 2,191,500 days on PostgreSQL
 - **Stored errors are shorter.** Messages are cut to 2,000 characters and stack traces to 8,000. An [error handler](Errors-Retries-and-Cancellation#whats-stored) can now redact them.
 - **`StopAsync` finishes every step before it throws.** If part of stopping fails, it still stores results and resigns, and then throws the error. See [Shutdown](Queues-and-Configuration#shutdown).
-- **Custom drivers** (the experimental `KopiQueue.Drivers` API) must apply an outcome only to the attempt in `JobSetStateParams.RanAttempt`, and can state their longest duration in `DriverCapabilities.MaxDuration`. The changelog explains both.
+- **Custom drivers** (the experimental `KopiQueue.Drivers` API) must apply an outcome only to the attempt in `JobSetStateParams.RanAttempt` and the run in `JobSetStateParams.RanAttemptedAt`, and can state their longest duration in `DriverCapabilities.MaxDuration`. The changelog explains both.
 
 ## Earlier versions
 
