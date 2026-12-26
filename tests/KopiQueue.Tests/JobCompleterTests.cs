@@ -342,6 +342,75 @@ public sealed class JobCompleterTests
         Assert.Equal(((int?)1, (DateTimeOffset?)started), (p.RanAttempt, p.RanAttemptedAt)); // the run that finished
     }
 
+    [Fact]
+    public async Task An_outcome_the_database_refuses_is_given_up_and_holds_no_other_back()
+    {
+        var (driver, time, log) = (new FakeDriver { Refuses = p => p.Id == 5 }, new FakeTimeProvider(), new TestLog());
+        var reported = new ConcurrentQueue<long>();
+        await using var completer = JobCompleter.Create(
+            CompleterKind.Batch, driver, new JobCompleterOptions { MaxBatchSize = 8 }, c => c.ToList().ForEach(j => reported.Enqueue(j.Completion.Job.Id)), time, log.For<JobCompleter>());
+        await completer.StartAsync(Ct);
+
+        for (long id = 1; id <= 8; id++)
+        {
+            await completer.CompleteAsync(Completion(id), Ct);
+        }
+
+        await AdvanceUntil(time, () => log.Count(2206) == 1);
+        await completer.CompleteAsync(Completion(9), Ct); // a later batch is not held back
+        await AdvanceUntil(time, () => reported.Contains(9));
+
+        Assert.Equal([1L, 2L, 3L, 4L, 6L, 7L, 8L, 9L], driver.Batches.SelectMany(b => b).Select(p => p.Id).Order());
+        Assert.Equal([1L, 2L, 3L, 4L, 6L, 7L, 8L, 9L], reported.Order());
+        Assert.Contains("job 5 (k), which ended as Completed", Assert.Single(log.Events, e => e.Id == 2206).Message, StringComparison.Ordinal);
+        Assert.Equal(0, log.Count(2205));
+        Assert.Equal(3, log.Count(2204)); // 8, then 4, then 2
+    }
+
+    [Theory]
+    [InlineData(nameof(CompleterKind.Batch))]
+    [InlineData(nameof(CompleterKind.Async))]
+    [InlineData(nameof(CompleterKind.Inline))]
+    public async Task An_outcome_whose_error_the_database_refuses_is_stored_with_a_note_in_its_place(string kind)
+    {
+        var (driver, time, log) = (new FakeDriver { Refuses = p => p.Error?.Error.Contains("bad text", StringComparison.Ordinal) == true }, new FakeTimeProvider(), new TestLog());
+        var reported = new ConcurrentQueue<CompletedJob>();
+        await using var completer = JobCompleter.Create(Enum.Parse<CompleterKind>(kind), driver, null, c => c.ToList().ForEach(reported.Enqueue), time, log.For<JobCompleter>());
+        await completer.StartAsync(Ct);
+        var error = new AttemptError { At = DateTimeOffset.UnixEpoch, Attempt = 1, Error = "bad text", Trace = "bad text at X" };
+
+        var complete = completer.CompleteAsync(Completion(1) with { State = JobState.Retryable, FinalizedAt = null, Error = error }, Ct).AsTask();
+        await AdvanceUntil(time, () => !reported.IsEmpty);
+        await complete;
+
+        var stored = Assert.Single(Assert.Single(driver.Batches));
+        Assert.Equal((1L, JobState.Retryable, JobCompleter.RefusedErrorMessage, null), (stored.Id, stored.State, stored.Error!.Error, stored.Error.Trace));
+        Assert.Equal((error.At, 1), (stored.Error.At, stored.Error.Attempt));
+        Assert.Same(stored.Error, Assert.Single(reported).Completion.Error); // subscribers see what was stored
+        Assert.Contains("bad text", Assert.Single(log.Events, e => e.Id == 2205).Message, StringComparison.Ordinal);
+        Assert.Equal(0, log.Count(2206));
+    }
+
+    [Fact]
+    public async Task An_outage_never_splits_a_batch_or_gives_an_outcome_up()
+    {
+        var (driver, time, log) = (new FakeDriver { FailNext = 10 }, new FakeTimeProvider(), new TestLog());
+        var options = new JobCompleterOptions { RetryMinDelay = Step, RetryMaxDelay = Step };
+        await using var completer = JobCompleter.Create(CompleterKind.Batch, driver, options, null, time, log.For<JobCompleter>());
+        await completer.StartAsync(Ct);
+
+        for (long id = 1; id <= 4; id++)
+        {
+            await completer.CompleteAsync(Completion(id), Ct);
+        }
+
+        await AdvanceUntil(time, () => driver.Batches.Count == 1);
+
+        Assert.Equal([1L, 2L, 3L, 4L], driver.Batches[0].Select(p => p.Id)); // whole, once the database is back
+        Assert.Equal(10 / JobCompleter.ProbeAfterFailures, driver.Probes);
+        Assert.Equal((10, 0, 0, 0), (log.Count(2200), log.Count(2204), log.Count(2205), log.Count(2206)));
+    }
+
     private static JobCompleter Batch(
         FakeDriver driver, FakeTimeProvider time, JobCompleterOptions? options = null, Action<IReadOnlyList<CompletedJob>>? onCompleted = null) =>
         JobCompleter.Create(CompleterKind.Batch, driver, options, onCompleted, time);
@@ -397,10 +466,17 @@ public sealed class JobCompleterTests
         private readonly List<IReadOnlyList<JobSetStateParams>> _batches = [];
         private readonly List<DateTimeOffset> _callTimes = [];
         private int _calls;
+        private int _probes;
 
         public int? MaxRowsPerStatement { get; init; }
 
         public int FailNext { get; set; }
+
+        /// <summary>The database is up, but a write with an outcome like this always fails.</summary>
+        public Func<JobSetStateParams, bool>? Refuses { get; init; }
+
+        /// <summary>How often the completer asked whether the database takes outcomes; not among <see cref="Calls"/>.</summary>
+        public int Probes => Volatile.Read(ref _probes);
 
         /// <summary>Return the rows in descending ID order, unlike the real drivers.</summary>
         public bool Unordered { get; init; }
@@ -504,6 +580,16 @@ public sealed class JobCompleterTests
 
         public async Task<IReadOnlyList<JobRow>> JobSetStateIfRunningManyAsync(IReadOnlyList<JobSetStateParams> jobs, CancellationToken cancellationToken)
         {
+            if (jobs is [{ Id: < 0 }])
+            {
+                // The completer asking whether the database takes outcomes: no while it is down, and no job changes.
+                Interlocked.Increment(ref _probes);
+                lock (_lock)
+                {
+                    return FailNext > 0 ? throw new InvalidOperationException("database down") : [];
+                }
+            }
+
             Interlocked.Increment(ref _calls);
             lock (_lock)
             {
@@ -521,6 +607,11 @@ public sealed class JobCompleterTests
                 {
                     FailNext--;
                     throw new InvalidOperationException("database down");
+                }
+
+                if (Refuses is { } refuses && jobs.Any(refuses))
+                {
+                    throw new InvalidOperationException("refused");
                 }
 
                 _batches.Add([.. jobs]);

@@ -51,6 +51,9 @@ public sealed class LogEventTests
         2201 Warning LogAbandoned
         2202 Error LogSubscriberFailed
         2203 Error LogLoopFailed
+        2204 Warning LogSplit
+        2205 Error LogErrorRefused
+        2206 Error LogRefused
         2300 Information LogElected
         2301 Warning LogSteppedDown
         2302 Information LogResigned

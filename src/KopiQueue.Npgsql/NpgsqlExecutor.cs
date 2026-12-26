@@ -445,7 +445,7 @@ internal sealed class NpgsqlExecutor(NpgsqlStatements statements, NpgsqlDataSour
 
             ids[i] = job.Id;
             attempts[i] = job.Attempt;
-            errors[i] = job.Error is null ? null : FormatError(job.Error);
+            errors[i] = job.Error is null ? null : StorableError(job.Error);
             finalizedAt[i] = job.FinalizedAt?.ToUniversalTime();
             metadata[i] = job.MetadataUpdates;
             scheduledAt[i] = job.ScheduledAt?.ToUniversalTime();
@@ -531,7 +531,7 @@ internal sealed class NpgsqlExecutor(NpgsqlStatements statements, NpgsqlDataSour
             attemptedAt[i] = job.AttemptedAt.ToUniversalTime();
             states[i] = ToDatabase(job.State);
             scheduledAt[i] = job.ScheduledAt?.ToUniversalTime();
-            errors[i] = FormatError(job.Error);
+            errors[i] = StorableError(job.Error);
         }
 
         return await RowsAsync(
@@ -1014,4 +1014,13 @@ internal sealed class NpgsqlExecutor(NpgsqlStatements statements, NpgsqlDataSour
         ScheduledAt = reader.GetFieldValue<DateTimeOffset>(14),
         FinalizedAt = reader.IsDBNull(15) ? null : reader.GetFieldValue<DateTimeOffset>(15),
     };
+
+    /// <summary>
+    /// An error as JSON that <c>jsonb</c> takes. PostgreSQL refuses U+0000 in a <c>jsonb</c> string (22P05), and an
+    /// exception's message can hold one; the outcome could then never be stored. It is stored as U+FFFD instead.
+    /// </summary>
+    private static string StorableError(AttemptError error) =>
+        FormatError(error.Error.Contains('\0', StringComparison.Ordinal) || (error.Trace?.Contains('\0', StringComparison.Ordinal) ?? false)
+            ? error with { Error = error.Error.Replace('\0', '\uFFFD'), Trace = error.Trace?.Replace('\0', '\uFFFD') }
+            : error);
 }
