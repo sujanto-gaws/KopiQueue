@@ -54,13 +54,28 @@ public sealed class NpgsqlLeastPrivilegeFixture : LeastPrivilegeConformanceFixtu
 
         var admin = _database.AdminConnectionString;
         await _database.DisposeAsync(); // drops the database, and with it everything the roles own or were granted
-        if (!string.IsNullOrEmpty(admin))
+        if (string.IsNullOrEmpty(admin))
         {
-            await using var connection = new NpgsqlConnection(admin);
-            await connection.OpenAsync();
-            await using var drop = new NpgsqlCommand($"DROP ROLE IF EXISTS {_migrator}, {_app}", connection);
-            await drop.ExecuteNonQueryAsync();
+            return;
         }
+
+        if (DeferredDatabaseDrops.IsRegistered)
+        {
+            // The database is dropped after the run's last test; the roles can only go after it, so they wait in line behind it.
+            DeferredDatabaseDrops.Add(ct => DropRolesAsync(admin, ct));
+        }
+        else
+        {
+            await DropRolesAsync(admin, CancellationToken.None);
+        }
+    }
+
+    private async Task DropRolesAsync(string admin, CancellationToken ct)
+    {
+        await using var connection = new NpgsqlConnection(admin);
+        await connection.OpenAsync(ct);
+        await using var drop = new NpgsqlCommand($"DROP ROLE IF EXISTS {_migrator}, {_app}", connection);
+        await drop.ExecuteNonQueryAsync(ct);
     }
 
     /// <inheritdoc />

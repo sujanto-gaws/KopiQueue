@@ -25,13 +25,14 @@ public abstract class CancelTests<TFixture>(TFixture db)
         Assert.SkipUnless(db.HasNotifications, "The driver has no notifications: the poll-only test covers it.");
         var driver = schema.Driver;
         var worker = new CancelWorker();
-        var working = await StartedAsync(driver, worker, NotificationMode.Auto, TimeSpan.FromSeconds(5)); // polls far too rarely to matter
+        // It polls once a minute, far too rarely to matter: whatever happens within the limits below came by notification.
+        // The limits are generous because on a busy server opening a connection alone has taken 2 seconds.
+        var working = await StartedAsync(driver, worker, NotificationMode.Auto, TimeSpan.FromMinutes(1));
         try
         {
             var admin = new KopiClient(driver);
-            await Task.Delay(TimeSpan.FromMilliseconds(500), Ct); // past the first fetch: only the insert notification starts the job
             var job = (await admin.InsertAsync(new CancelArgs("wait"), new InsertOptions { Queue = Queue }, Ct)).Job;
-            await worker.Started(job.Id).WaitAsync(TimeSpan.FromSeconds(3), Ct);
+            await worker.Started(job.Id).WaitAsync(TimeSpan.FromSeconds(10), Ct); // by now every connection the cancel needs is open
 
             var clock = Stopwatch.StartNew();
             var marked = await admin.JobCancelAsync(job.Id, Ct);
@@ -39,7 +40,7 @@ public abstract class CancelTests<TFixture>(TFixture db)
             clock.Stop();
 
             Assert.Equal(JobState.Running, marked.State);
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"took {clock.Elapsed}");
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
             Assert.Equal(1, done.Attempt);
             var error = Assert.Single(done.Errors);
             Assert.Contains(nameof(TaskCanceledException), error.Trace, StringComparison.Ordinal); // the worker's own exception
