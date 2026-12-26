@@ -139,14 +139,14 @@ internal sealed partial class JobExecutor
             outcome = await HandleErrorAsync(handler, job, outcome, hardStop).ConfigureAwait(false);
         }
 
-        if (span is not null)
-        {
-            Describe(span, outcome);
-        }
-
         if (outcome.Error is { } error)
         {
             outcome = outcome with { Error = Limit(error) };
+        }
+
+        if (span is not null)
+        {
+            Describe(span, outcome);
         }
 
         var completion = Classify(job, outcome, duration, completing: _time.GetTimestamp());
@@ -154,6 +154,11 @@ internal sealed partial class JobExecutor
     }
 
     /// <summary>Puts the attempt's outcome on its span. Only a failure is an error: a cancel or a snooze is asked for.</summary>
+    /// <remarks>
+    /// When the error handler replaced the error's message or trace, the span gets what is stored and not the
+    /// exception's own text: a handler that removes secrets from the job's errors removes them from the trace too
+    /// (NFR-SEC-03).
+    /// </remarks>
     private static void Describe(System.Diagnostics.Activity span, Outcome outcome)
     {
         span.SetTag("kopi.job.outcome", outcome.Kind switch
@@ -166,7 +171,14 @@ internal sealed partial class JobExecutor
         });
         if (outcome is { Kind: OutcomeKind.Failed, Exception: { } exception })
         {
-            KopiTracing.Fail(span, exception);
+            if (outcome is { ErrorReplaced: true, Error: { } stored })
+            {
+                KopiTracing.Fail(span, exception.GetType(), stored.Error, stored.Trace);
+            }
+            else
+            {
+                KopiTracing.Fail(span, exception);
+            }
         }
     }
 
@@ -225,6 +237,7 @@ internal sealed partial class JobExecutor
         {
             outcome = outcome with
             {
+                ErrorReplaced = true,
                 Error = error with
                 {
                     Error = result.Error ?? error.Error,
@@ -597,6 +610,9 @@ internal sealed partial class JobExecutor
     private sealed record Outcome(
         OutcomeKind Kind, AttemptError? Error = null, TimeSpan? RetryDelay = null, Exception? Exception = null, JobErrorSource Source = JobErrorSource.Worker)
     {
+        /// <summary>Whether the error handler replaced the error's message or trace, so that the exception's own text must not leave with the span.</summary>
+        public bool ErrorReplaced { get; init; }
+
         public static readonly Outcome Completed = new(OutcomeKind.Completed);
 
         public static readonly Outcome Interrupted = new(OutcomeKind.Interrupted);

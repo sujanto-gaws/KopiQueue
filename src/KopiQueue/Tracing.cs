@@ -81,6 +81,30 @@ internal sealed class KopiTracing
     }
 
     /// <summary>
+    /// Marks a span as failed with an exception of <paramref name="type"/>, but with a message and a stack trace that
+    /// replace the exception's own, as an error handler does to keep secrets out of a job's errors (NFR-SEC-03).
+    /// </summary>
+    /// <param name="span">The span, or <c>null</c> for none.</param>
+    /// <param name="type">The exception's type.</param>
+    /// <param name="message">The message to give instead of the exception's.</param>
+    /// <param name="stackTrace">The stack trace to give instead of the exception's, or <c>null</c> for none.</param>
+    public static void Fail(Activity? span, Type type, string message, string? stackTrace)
+    {
+        if (span is not null)
+        {
+            span.SetStatus(ActivityStatusCode.Error, message);
+            span.SetTag("error.type", type.FullName);
+            var tags = new ActivityTagsCollection { { "exception.type", type.FullName }, { "exception.message", message } };
+            if (stackTrace is not null)
+            {
+                tags.Add("exception.stacktrace", stackTrace);
+            }
+
+            span.AddEvent(new ActivityEvent("exception", tags: tags)); // the same event Activity.AddException adds
+        }
+    }
+
+    /// <summary>
     /// The jobs with the current trace context in their metadata. A job that already has a <c>traceparent</c>, from its
     /// options or from middleware, keeps it. Without a W3C trace context, the jobs are returned as they are.
     /// </summary>

@@ -153,4 +153,5 @@ public sealed class RedactingErrorHandler : IJobErrorHandler
 }
 ```
 
+- **Traces get the same text.** When the handler replaces the message or the trace, the attempt's `kopi.process` span reports what is stored, not the exception's own text. The exception's type is still reported. Spans and logs that your worker or middleware writes are yours to redact.
 - **The handler only sees failures.** It isn't called for snoozes or cancels, so **keep secrets out of the reasons you pass to `JobControl.Cancel`**. The cancel's message, or the exception that ended a job cancelled from outside, is stored as it is, within the same limits.

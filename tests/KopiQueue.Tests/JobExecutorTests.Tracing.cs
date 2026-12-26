@@ -67,6 +67,77 @@ public sealed partial class JobExecutorTests
         Assert.Equal(error ? 1 : 0, span.Events.Count());
     }
 
-    private static JobExecutor WithTracing(WorkerRegistry workers, string system) =>
-        new(workers, Serializer, new RecordingCompleter(), timeProvider: new FakeTimeProvider(), tracing: new KopiTracing(system));
+    [Fact]
+    public async Task An_error_the_handler_replaced_is_what_the_span_says()
+    {
+        var system = "db-" + Guid.NewGuid().ToString("N");
+        using var spans = new SpanRecorder("db.system.name", system);
+        var failing = Throwing(new InvalidOperationException("login failed for password=hunter2"));
+        var redact = new RecordingErrorHandler { Result = new JobErrorResult { Error = "login failed for [redacted]", Trace = "[redacted]" } };
+        var noTrace = new RecordingErrorHandler { Result = new JobErrorResult { Error = "login failed", Trace = string.Empty } };
+
+        await WithTracing(failing, system, redact).ExecuteAsync(Row("ping"), Ct);
+        await WithTracing(failing, system, noTrace).ExecuteAsync(Row("ping"), Ct);
+
+        Assert.Equal(2, spans.Spans.Count);
+        Assert.All(spans.Spans, span =>
+        {
+            Assert.Equal((ActivityStatusCode.Error, "System.InvalidOperationException"), (span.Status, span.GetTagItem("error.type")));
+            Assert.DoesNotContain(Texts(span), t => t.Contains("hunter2", StringComparison.Ordinal));
+        });
+        Assert.Equal(
+            [
+                ("login failed for [redacted]", "exception", "System.InvalidOperationException", "login failed for [redacted]", "[redacted]"),
+                ("login failed", "exception", "System.InvalidOperationException", "login failed", null),
+            ],
+            spans.Spans.Select(span =>
+            {
+                var e = Assert.Single(span.Events);
+                return (span.StatusDescription, e.Name, Tag(e, "exception.type"), Tag(e, "exception.message"), Tag(e, "exception.stacktrace"));
+            }));
+    }
+
+    [Fact]
+    public async Task What_the_span_says_of_a_replaced_error_is_cut_like_the_stored_one()
+    {
+        var system = "db-" + Guid.NewGuid().ToString("N");
+        using var spans = new SpanRecorder("db.system.name", system);
+        var handler = new RecordingErrorHandler { Result = new JobErrorResult { Error = new string('m', AttemptError.MaxErrorLength * 2) } };
+
+        await WithTracing(Throwing(new InvalidOperationException("boom")), system, handler).ExecuteAsync(Row("ping"), Ct);
+
+        var span = Assert.Single(spans.Spans);
+        Assert.Equal(AttemptError.MaxErrorLength, span.StatusDescription!.Length);
+        Assert.Contains("boom", Tag(Assert.Single(span.Events), "exception.stacktrace"), StringComparison.Ordinal); // the trace was not replaced
+    }
+
+    [Fact]
+    public async Task An_error_the_handler_left_alone_is_the_exceptions_own_on_the_span()
+    {
+        var system = "db-" + Guid.NewGuid().ToString("N");
+        using var spans = new SpanRecorder("db.system.name", system);
+        var handler = new RecordingErrorHandler { Result = new JobErrorResult() };
+
+        await WithTracing(Throwing(new InvalidOperationException("boom")), system, handler).ExecuteAsync(Row("ping"), Ct);
+
+        var span = Assert.Single(spans.Spans);
+        var e = Assert.Single(span.Events);
+        Assert.Equal(("boom", "exception", "boom"), (span.StatusDescription, e.Name, Tag(e, "exception.message")));
+        Assert.Contains("System.InvalidOperationException: boom", Tag(e, "exception.stacktrace"), StringComparison.Ordinal);
+    }
+
+    private static string? Tag(ActivityEvent e, string key) => e.Tags.FirstOrDefault(t => t.Key == key).Value as string;
+
+    /// <summary>Every piece of text on a span: its status, its tags and its events' tags.</summary>
+    private static IEnumerable<string> Texts(Activity span) =>
+        span.TagObjects.Concat(span.Events.SelectMany(e => e.Tags)).Select(t => t.Value?.ToString() ?? string.Empty).Append(span.StatusDescription ?? string.Empty);
+
+    private static JobExecutor WithTracing(WorkerRegistry workers, string system, IJobErrorHandler? handler = null) =>
+        new(
+            workers,
+            Serializer,
+            new RecordingCompleter(),
+            options: new JobExecutorOptions { ErrorHandler = handler },
+            timeProvider: new FakeTimeProvider(),
+            tracing: new KopiTracing(system));
 }
