@@ -78,12 +78,44 @@ If you register a callback on the token, make sure it doesn't throw. If it throw
 
 ## Make workers idempotent
 
-A job can run more than once. For example, a process can crash after the work is done but before KopiQueue saves the result. A job that has been running for too long is also [rescued](Errors-Retries-and-Cancellation#stuck-jobs), and its first attempt might still be running.
+KopiQueue delivers each job at least once. Two clients never fetch the same job, but a job can still run more than once, and two attempts can run at the same time:
 
-Write workers so that running a job twice has the same effect as running it once:
+| What happens | Result |
+|---|---|
+| The worker throws or times out after doing part of its work | The next attempt does that part again |
+| The process crashes or is killed after the work is done but before the result is saved | The job is [rescued](Errors-Retries-and-Cancellation#stuck-jobs) and runs again |
+| A job runs for longer than the rescue time, or ignores its cancellation token after a timeout or a shutdown | It's rescued while the first attempt is still running, so **two attempts overlap** |
+| The database refuses a job's result | The job is rescued and runs again, although it finished |
 
-- Check whether the work has already been done, or use a database constraint to prevent doing it twice.
-- Send other services an idempotency key that stays the same on every attempt, such as the job's `Id`.
+Write workers so that running a job twice, even at the same time, has the same effect as running it once:
+
+- **In your own database,** record that the work is done in the same transaction as the work, and let a unique constraint refuse the second time.
+- **For other services,** send an idempotency key that stays the same on every attempt, such as the job's `Id`.
+- **Stop when the cancellation token is cancelled.** A worker that keeps going after a timeout is the usual cause of overlapping attempts.
+
+For example, a worker that charges a card:
+
+```csharp
+public sealed class ChargeWorker(NpgsqlDataSource db, IPaymentGateway gateway) : Worker<ChargeArgs>
+{
+    public override async Task WorkAsync(Job<ChargeArgs> job, CancellationToken cancellationToken)
+    {
+        // The same key on every attempt of this job, so the gateway charges the card once.
+        var receipt = await gateway.ChargeAsync(job.Args.OrderId, job.Args.Amount, idempotencyKey: $"charge-{job.Id}", cancellationToken);
+
+        // order_id is unique. A second or overlapping attempt changes nothing.
+        await using var command = db.CreateCommand(
+            "INSERT INTO payments (order_id, receipt) VALUES ($1, $2) ON CONFLICT (order_id) DO NOTHING");
+        command.Parameters.AddWithValue(job.Args.OrderId);
+        command.Parameters.AddWithValue(receipt);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+}
+```
+
+`IPaymentGateway` stands for your own code. The key uses the job's `Id`, not the attempt number, because it has to be the same on every attempt.
+
+A [unique job](Unique-Jobs) is a different tool: it stops a second job being *inserted*. It doesn't stop one job running twice.
 
 ## Insert jobs from a worker
 

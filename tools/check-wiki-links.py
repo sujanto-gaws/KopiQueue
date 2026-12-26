@@ -6,6 +6,9 @@ Usage: python3 -I tools/check-wiki-links.py docs/wiki
 The pages in docs/wiki are the GitHub wiki's source. They link to each other by page name, as in
 [PostgreSQL](PostgreSQL#permissions), and those links only work in the wiki, so nothing else checks them. This finds
 links to pages that don't exist, and to headings that a page doesn't have.
+
+It also checks the versions in install commands (`--version 1.0.0-rc.1`): every page must name the same one, and it
+must be a release of the version that Home.md says the pages describe.
 """
 
 import pathlib
@@ -15,6 +18,30 @@ import sys
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)\)")
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
+PINNED = re.compile(r"\bKopiQueue[\w.]*\s+--version\s+(\S+)")
+DESCRIBES = re.compile(r"These pages describe version (\d+\.\d+)\.")
+
+
+def versions(pages: dict[str, pathlib.Path]) -> list[str]:
+    """What is wrong with the versions that the install commands name."""
+    pinned = [
+        (f"{path.as_posix()}:{number}", match[1])
+        for path in sorted(pages.values())
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+        for match in PINNED.finditer(line)
+    ]
+    home = pages.get("Home")
+    described = DESCRIBES.search(home.read_text(encoding="utf-8")) if home else None
+    if described is None:
+        return ["Home.md doesn't say 'These pages describe version <major>.<minor>.'"]
+    problems = [
+        f"{where}: installs version {version}, but Home.md says the pages describe {described[1]}"
+        for where, version in pinned
+        if not re.match(re.escape(described[1]) + r"\.\d+(-|$)", version)
+    ]
+    if len({version for _, version in pinned}) > 1:
+        problems += [f"{where}: installs version {version}; every page must name the same one" for where, version in pinned]
+    return problems
 
 
 def anchor(heading: str) -> str:
@@ -67,6 +94,7 @@ def main() -> int:
                 elif fragment and fragment.lower() not in anchors[page]:
                     problems.append(f"{where}: page '{page}' has no heading for '#{fragment}'")
 
+    problems += versions(pages)
     for problem in problems:
         print(f"::error::{problem}")
     if not problems:

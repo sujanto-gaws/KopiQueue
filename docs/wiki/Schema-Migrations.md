@@ -16,7 +16,7 @@ To upgrade KopiQueue, and for what each schema version changes, see [Upgrading](
 ## The `kopi` tool
 
 ```bash
-dotnet tool install --global KopiQueue.Cli --prerelease
+dotnet tool install --global KopiQueue.Cli --version 1.0.0-rc.1
 ```
 
 Put the connection string in the `KOPI_CONNECTION` environment variable. There's also a `--connection` option, but other users on the machine might be able to see it in the list of running processes.
