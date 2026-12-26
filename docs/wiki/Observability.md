@@ -34,6 +34,8 @@ Add your exporter as usual. Without the package, you can add the source and mete
 
 ### Metrics
 
+The `kopi.completions.*` metrics and `kopi.maintenance.duration` are new in 1.0.
+
 | Metric | Type | Tags |
 |---|---|---|
 | `kopi.jobs.inserted` | Counter | `queue`, `kind` |
@@ -63,7 +65,7 @@ With the built-in drivers, every metric also has a `db.system.name` tag: `postgr
 - **`queue_latency`** is the time from when a job was due until it was fetched. For a retry or snooze, it starts from the new time.
 - **`completions.pending` and `completions.oldest_age`** show the results of finished attempts that aren't stored yet. The age is normally well under a second. **Alert when `oldest_age` keeps growing**: the database isn't taking writes, even if it still answers reads.
 - **`completions.write_failures`** counts every failed write. Each one is tried again, so a failure here isn't a lost result. `error.class` is `transient`, `data` or `unknown`.
-- **`completions.abandoned`** counts results that won't be stored. Those jobs stay `running` until the rescuer takes them, and then run again. `reason` is `refused` (the database kept refusing that one result) or `stopped` (the app was stopped before it could be written).
+- **`completions.abandoned`** counts results that won't be stored. `reason` is `refused` (the database kept refusing that one result) or `stopped` (the app was stopped before it could be written). Those jobs stay `Running` although they finished. What happens next depends on the job: it's retried, discarded, or never rescued at all. [When a job stays running](Errors-Retries-and-Cancellation#when-a-job-stays-running) explains each case and what to do.
 - **`completions.batch_splits`** counts batches that were written in halves to find one refused result.
 - **`maintenance.duration`** is how long one round of the leader's background work took. `service` is `scheduler`, `rescuer`, `job_cleaner`, `queue_cleaner` or `periodic_enqueuer`. For `rescuer`, it's the time of one whole scan for stuck jobs.
 - **`is_leader`** is 1 if any client in the process is the leader. Across all your instances, it should usually add up to 1 for each separate set of KopiQueue tables.
@@ -92,7 +94,7 @@ builder.Services.AddHealthChecks().AddKopiQueue(tags: ["ready"], timeout: TimeSp
 |---|---|---|
 | `kopiqueue-database` | KopiQueue's tables can't be read | Unhealthy |
 | `kopiqueue-producers` | For any queue, fetching is failing, has been stuck for over a minute, or has stopped. It also fails if a client that works jobs hasn't started or has stopped | Unhealthy |
-| `kopiqueue-completer` | The result of a finished job has waited for over a minute to be stored. This happens when the database can be read but not written, for example after a failover to a read-only server | Unhealthy |
+| `kopiqueue-completer` (since 1.0) | The result of a finished job has waited for over a minute to be stored. This happens when the database can be read but not written, for example after a failover to a read-only server | Unhealthy |
 | `kopiqueue-notifier` | Notifications aren't connected. Jobs still run, because the client polls | Degraded |
 
 - **While the client is stopping**, the producers check is degraded.

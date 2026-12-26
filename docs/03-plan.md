@@ -284,12 +284,13 @@ nuget.org's documentation does not say whether a trusted publishing policy cover
 
 **Release checklist**
 
-1. `main` is green. `CHANGELOG.md` is updated, and `PublicAPI.Unshipped.txt` entries move to `Shipped` for stable releases. The API freeze (task 6.9) already moved the entries that existed then, so for 1.0.0 only later additions are left to move.
+1. `main` is green. `CHANGELOG.md` is updated, the user guide's install commands and `Home.md` name the version being released (see [The user guide](README.md#the-user-guide)), and `PublicAPI.Unshipped.txt` entries move to `Shipped` for stable releases. The API freeze (task 6.9) already moved the entries that existed then, so for 1.0.0 only later additions are left to move.
 2. Tag and push: `git tag v0.1.0-alpha.1 && git push origin v0.1.0-alpha.1`.
 3. If the environment has reviewers, approve the `publish` run.
 4. Check the packages on nuget.org. Validation and indexing take a few minutes.
 5. Check the provenance: download a package from the GitHub release and run `gh attestation verify KopiQueue.<version>.nupkg --repo sujanto-gaws/KopiQueue`. Use the release's file: nuget.org adds its repository signature to each package, which changes its bytes, so a package downloaded from nuget.org won't match.
 6. Check that the [API reference](https://sujanto-gaws.github.io/KopiQueue/) shows the new version. If it doesn't, publish it again (see [The API reference](README.md#the-api-reference)).
+7. Publish the user guide from the release's tag (see [The user guide](README.md#the-user-guide)).
 
 **Versions are permanent.** A published version cannot be deleted, only unlisted, and its number can never be reused. A broken release is fixed by publishing the next version.
 

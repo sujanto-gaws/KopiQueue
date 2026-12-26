@@ -9,7 +9,34 @@ It follows the design of [River](https://github.com/riverqueue/river), and on Po
 
 - **Enqueue jobs in your own transaction.** A job exists only if your business data commits. No dual writes, no broker.
 - **Strongly typed jobs**: data-only args records and DI-friendly workers.
-- **Safe on many replicas**: skip-locked fetching, leader-elected maintenance, at-least-once delivery.
+- **Safe on many replicas**: skip-locked fetching, leader-elected maintenance, at-least-once delivery. A job can run more than once, so workers must be idempotent.
+
+## Example
+
+A job is a record, and its worker is a class:
+
+```csharp
+[JobKind("send_welcome")]
+public sealed record SendWelcomeArgs(string Email) : IJobArgs;
+
+public sealed class SendWelcomeWorker(IEmailSender sender) : Worker<SendWelcomeArgs>
+{
+    public override Task WorkAsync(Job<SendWelcomeArgs> job, CancellationToken cancellationToken) =>
+        sender.SendWelcomeAsync(job.Args.Email, cancellationToken);
+}
+```
+
+Register the worker, then insert a job, here in the same transaction as the user's row:
+
+```csharp
+builder.Services.AddKopiQueue(kq => kq.UseNpgsql()
+    .AddQueue("default", maxWorkers: 20)
+    .AddWorker<SendWelcomeArgs, SendWelcomeWorker>());
+
+await client.InsertAsync(new SendWelcomeArgs(user.Email), transaction);
+```
+
+[Getting started](https://github.com/sujanto-gaws/KopiQueue/wiki/Getting-Started) has a complete program.
 
 ## Packages
 
@@ -26,7 +53,7 @@ It follows the design of [River](https://github.com/riverqueue/river), and on Po
 
 ## Documentation
 
-- **Using KopiQueue:** the [user guide](https://github.com/sujanto-gaws/KopiQueue/wiki), which describes 0.6. To change it, see [docs/README.md](docs/README.md#the-user-guide).
+- **Using KopiQueue:** the [user guide](https://github.com/sujanto-gaws/KopiQueue/wiki), which describes the latest release, 0.6. Its source in [`docs/wiki`](docs/wiki) is ahead of it: **those pages describe the next release, and can include features that aren't released yet.** To change it, see [docs/README.md](docs/README.md#the-user-guide).
 - **Every public type and member:** the [API reference](https://sujanto-gaws.github.io/KopiQueue/), for the latest release.
 - **Building KopiQueue:** [Requirements](docs/01-requirements.md) · [Design](docs/02-design.md) · [Plan](docs/03-plan.md)
 

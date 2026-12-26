@@ -2,12 +2,12 @@ KopiQueue is a background job queue for .NET that keeps its jobs in your **Postg
 
 - **Insert jobs in your own transaction.** A job exists only if your data commits.
 - **Jobs are typed.** A job is a record, and its worker is a class that gets its services from dependency injection.
-- **Run as many instances as you like.** Each job goes to one client at a time, and one elected leader handles scheduling, rescues and clean-up.
+- **Run as many instances as you like.** Clients claim jobs atomically, so two clients never fetch the same job. One elected leader handles scheduling, rescues and clean-up.
 - **Change databases with one line.** Your jobs, workers and settings stay the same. The [PostgreSQL](PostgreSQL) and [SQL Server](SQL-Server-and-Azure-SQL) pages cover the differences.
 
-> **These pages describe version 0.6.** The [changelog](https://github.com/sujanto-gaws/KopiQueue/blob/main/CHANGELOG.md) lists what changed in each [release](https://github.com/sujanto-gaws/KopiQueue/releases).
+> **These pages describe version 1.0.** The [changelog](https://github.com/sujanto-gaws/KopiQueue/blob/main/CHANGELOG.md) lists what changed in each [release](https://github.com/sujanto-gaws/KopiQueue/releases). The published wiki matches the latest release. If you're reading these pages in the repository's `docs/wiki` folder, they can describe changes that aren't released yet.
 
-> **Jobs can run more than once.** KopiQueue delivers each job *at least* once, so [make your workers idempotent](Jobs-and-Workers#make-workers-idempotent).
+> **Jobs can run more than once, and two attempts of one job can overlap.** KopiQueue delivers each job *at least* once. After a crash or a rescue, a job runs again, and its earlier attempt might still be running or might already have done its work. [Make your workers idempotent](Jobs-and-Workers#make-workers-idempotent), especially where they charge money, send messages or change stock.
 
 ## Start here
 

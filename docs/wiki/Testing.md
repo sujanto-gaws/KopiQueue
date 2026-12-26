@@ -1,7 +1,7 @@
 `KopiQueue.Testing` helps you test your own code, and works with any test framework. Add it to your test project:
 
 ```bash
-dotnet add package KopiQueue.Testing --prerelease
+dotnet add package KopiQueue.Testing --version 1.0.0-rc.1
 ```
 
 | To test | Use | Needs a database? |

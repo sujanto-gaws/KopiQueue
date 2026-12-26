@@ -35,8 +35,10 @@ The pages in `docs/wiki/` are the source of the GitHub wiki. Wiki pages can be c
 
 - **Each file is one page.** Its name is the page's title, with hyphens for spaces. `_Sidebar.md` is the menu on every page. Don't add other files, such as a README, because they would become pages too.
 - **Link to other pages by name, without `.md`**, as in `[PostgreSQL](PostgreSQL#permissions)`. These links only work in the wiki, so CI checks them with `tools/check-wiki-links.py`: every page and heading they name must exist. Link to files in this repository with their full GitHub URL.
-- **The wiki describes one version**, which `Home.md` names. Publish pages for a new version when that version is released.
-- **To publish,** clone `https://github.com/sujanto-gaws/KopiQueue.wiki.git`. Before copying anything, check the wiki for changes that aren't in `docs/wiki/`, so you don't overwrite them. Then copy the files from `main`, delete any pages that were removed, and push to its `master` branch.
+- **The wiki describes one version**, which `Home.md` names. Publish pages for a new version when that version is released. Between releases, `docs/wiki/` on `main` describes the next release, so it can be ahead of the published wiki. `Home.md` and the repository's README say so.
+- **Mark what's new.** A feature added after the last release gets "(since 1.0)", with its version, where the page introduces it.
+- **Install commands name the release.** Pages use `--version <the release>`, not `--prerelease`, so a tutorial keeps working when a later prerelease changes something. Every page must name the same version, and it must be a release of the version `Home.md` names; CI checks both with `tools/check-wiki-links.py`. Change them all when you prepare a release.
+- **To publish,** clone `https://github.com/sujanto-gaws/KopiQueue.wiki.git`. Before copying anything, check the wiki for changes that aren't in `docs/wiki/`, so you don't overwrite them. Then copy the files **from the release's tag**, not from `main`, which may already describe later changes. Check that the install commands name that release. Delete any pages that were removed, and push to its `master` branch.
 
 ## The API reference
 

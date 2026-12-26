@@ -78,7 +78,7 @@ An attempt can run for 1 minute by default. When it times out, its cancellation 
 - **Longest timeout:** for no timeout, use `Timeout.InfiniteTimeSpan`. Otherwise:
   - **`JobTimeout`:** 49 days. With a longer one, hosted apps and clients that work jobs don't start.
   - **A worker's `Timeout`:** about 49.7 days. With a longer one, each attempt fails with an error before the worker runs.
-- **For no limit:** use `System.Threading.Timeout.InfiniteTimeSpan`. These jobs are never rescued for running too long. If their process crashes, they stay `Running`.
+- **For no limit:** use `System.Threading.Timeout.InfiniteTimeSpan`. These jobs are never rescued for running too long. If their process crashes, they stay `Running`, and [nothing ends them](#when-a-job-stays-running). Prefer a long timeout to none.
 
 ## Stuck jobs
 
@@ -86,7 +86,34 @@ If a process crashes, its jobs stay `Running`. The leader rescues jobs that have
 
 - **By default, this happens after `JobTimeout` plus 1 hour.** `RescueStuckJobsAfter` changes that, and must be longer than `JobTimeout`.
 - **Workers with a longer timeout** always get at least that long.
-- **A rescued job's first attempt might still be running.** That's one reason to [make workers idempotent](Jobs-and-Workers#make-workers-idempotent).
+- **A rescued job's first attempt might still be running.** The rescuer only knows how long ago the attempt started. It can't tell a crashed process from a slow worker. That's one reason to [make workers idempotent](Jobs-and-Workers#make-workers-idempotent).
+- **The stuck attempt counts as a failed one.** The job gets an error that says it was rescued.
+
+### What a rescue leads to
+
+| The job | What happens |
+|---|---|
+| Has attempts left | It's retried, after the usual [wait](#retries) |
+| Has no attempts left | It's `Discarded` |
+| Has no timeout (`Timeout.InfiniteTimeSpan`) | It's never rescued, and stays `Running` |
+| Is still running on its first client | The retry overlaps with it |
+| Had already done its work | The retry does the work again, unless the worker is idempotent |
+
+### When a job stays running
+
+A job can be `Running` in the database while no client is running it:
+
+- **Its process crashed or was killed.** A database outage alone doesn't cause this: the client keeps the result and writes it when the database is back.
+- **Its result couldn't be stored.** The app was stopped before the result was written, or the database refused that one result. The client logs events 2201 and 2206 for these, and counts them in [`kopi.completions.abandoned`](Observability#metrics). Event 2206 has the job's ID and how it ended.
+
+What to do:
+
+1. **Wait for the rescue.** It happens `RescueStuckJobsAfter` after the attempt started (by default `JobTimeout` plus 1 hour), or after the worker's own timeout if that's longer. A leader has to be running.
+2. **Find the jobs** with [`JobListAsync`](Managing-Jobs#find-jobs) and `States = [JobState.Running]`. Each job's `AttemptedAt` says when its attempt started, and `AttemptedBy` which clients ran it.
+3. **After the rescue, check the job.** If it was `Discarded` although its work was done, you can leave it. To run it again, use [`JobRetryAsync`](Managing-Jobs#retry-a-job).
+4. **To get them rescued sooner next time,** lower `RescueStuckJobsAfter`. Keep it well above your longest job, because a job that's rescued while it still runs is run twice at once.
+
+**A job with no timeout is the exception: nothing ends it.** `JobRetryAsync` doesn't change a running job, `JobDeleteAsync` refuses one, and `JobCancelAsync` only asks the client that's running it to stop. KopiQueue has no method that takes a running job away from a client that's gone. If you need jobs with no time limit, give them a very long timeout instead, so that they're rescued in the end.
 
 ## Cancel a job from outside
 
@@ -153,6 +180,6 @@ public sealed class RedactingErrorHandler : IJobErrorHandler
 }
 ```
 
-- **To withhold everything by default, set `RedactErrors`.** With `RedactErrors = true` on the client (or `KopiQueue:RedactErrors` in configuration), KopiQueue stores only the exception's type name for a failed attempt, with no message of its own and no stack trace. Your handler still gets the exception, and whatever it returns in `Error` or `Trace` is stored; what it leaves out stays withheld. So a handler that replaces only the message no longer lets the stack trace through. The same applies to the exception that ends a job cancelled from outside, and to KopiQueue's spans for failed inserts and maintenance work. Use it when exceptions may hold personal or secret data and you'd rather allow text than remember to remove it.
+- **To withhold everything by default, set `RedactErrors`** (since 1.0). With `RedactErrors = true` on the client (or `KopiQueue:RedactErrors` in configuration), KopiQueue stores only the exception's type name for a failed attempt, with no message of its own and no stack trace. Your handler still gets the exception, and whatever it returns in `Error` or `Trace` is stored; what it leaves out stays withheld. So a handler that replaces only the message no longer lets the stack trace through. The same applies to the exception that ends a job cancelled from outside, and to KopiQueue's spans for failed inserts and maintenance work. Use it when exceptions may hold personal or secret data and you'd rather allow text than remember to remove it.
 - **Traces get the same text.** When the handler replaces the message or the trace, the attempt's `kopi.process` span reports what is stored, not the exception's own text. The exception's type is still reported. Spans and logs that your worker or middleware writes are yours to redact.
 - **The handler only sees failures.** It isn't called for snoozes or cancels, so **keep secrets out of the reasons you pass to `JobControl.Cancel`**. The cancel's message, or the exception that ended a job cancelled from outside, is stored as it is, within the same limits.
