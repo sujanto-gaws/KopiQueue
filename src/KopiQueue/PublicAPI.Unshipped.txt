@@ -28,3 +28,7 @@ KopiQueue.JobErrorResult.Trace.init -> void
 [KQ0001]KopiQueue.Drivers.DriverErrorKind.Transient = 1 -> KopiQueue.Drivers.DriverErrorKind
 [KQ0001]KopiQueue.Drivers.DriverErrorKind.Unknown = 0 -> KopiQueue.Drivers.DriverErrorKind
 [KQ0001]KopiQueue.Drivers.IKopiDriver.ClassifyError(System.Exception! exception) -> KopiQueue.Drivers.DriverErrorKind
+KopiQueue.KopiClientOptions.RedactErrors.get -> bool
+KopiQueue.KopiClientOptions.RedactErrors.init -> void
+KopiQueue.KopiQueueOptions.RedactErrors.get -> bool
+KopiQueue.KopiQueueOptions.RedactErrors.set -> void

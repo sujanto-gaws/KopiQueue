@@ -338,6 +338,17 @@ public sealed class RescuerTests
         Assert.Equal(TimeSpan.FromMinutes(30), client.Options.RescueStuckJobsAfter);
     }
 
+    [Fact]
+    public void The_hosted_client_takes_RedactErrors_from_configuration()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["KopiQueue:RedactErrors"] = "true" });
+        builder.Services.AddKopiQueue(kq => kq.UseDriver(_ => new KopiClientLifecycleTests.IdleDriver())).BindConfiguration("KopiQueue");
+        using var host = builder.Build();
+
+        Assert.True(host.Services.GetRequiredService<KopiClient>().Options.RedactErrors);
+    }
+
     private static Rescuer Rescuer(
         FakeDriver driver, IRetryPolicy? policy = null, TimeSpan? jobTimeout = null, int batchSize = 1_000, ILogger<Rescuer>? logger = null) => new(
     driver,

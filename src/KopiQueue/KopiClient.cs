@@ -524,6 +524,25 @@ public sealed class KopiClientOptions
     public IJobErrorHandler? ErrorHandler { get; init; }
 
     /// <summary>
+    /// Keeps exception messages and stack traces out of the job table and out of KopiQueue's spans, for apps whose
+    /// exceptions may hold personal or secret data. Default: <c>false</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// When <c>true</c>, a failed attempt records the exception's type name in the job's <c>errors</c>, with no message of
+    /// its own and no stack trace, and its span reports the same. An <see cref="ErrorHandler"/> still gets the exception,
+    /// and what it returns in <see cref="JobErrorResult.Error"/> or <see cref="JobErrorResult.Trace"/> is recorded; what
+    /// it leaves out stays withheld. The spans of inserts and of maintenance work that fail also report only the
+    /// exception's type.
+    /// </para>
+    /// <para>
+    /// It does not cover text your app gives KopiQueue on purpose (a cancel's reason), log events that carry an
+    /// exception (your logging pipeline decides what they keep), or spans and logs your own code writes.
+    /// </para>
+    /// </remarks>
+    public bool RedactErrors { get; init; }
+
+    /// <summary>
     /// How often each queue looks for jobs when nothing wakes it, unless it has its own
     /// <see cref="QueueOptions.FetchPollInterval"/>. Default: 1 s; at most 49 days. In poll-only mode this bounds
     /// how long a job inserted by another process waits. Polling for pauses and cancels always uses this value.
@@ -737,7 +756,7 @@ public sealed partial class KopiClient : IKopiClient
         }
 
         _metrics = new KopiMetrics(_options.MeterFactory, driver.Capabilities.DatabaseSystem);
-        _tracing = new KopiTracing(driver.Capabilities.DatabaseSystem);
+        _tracing = new KopiTracing(driver.Capabilities.DatabaseSystem, _options.RedactErrors);
         ClientId = _options.ClientId ?? DefaultClientId();
         PeriodicJobs = new PeriodicJobBundle();
         if (_options.PeriodicJobs is { Count: > 0 } periodic)

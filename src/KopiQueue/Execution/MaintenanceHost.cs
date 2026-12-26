@@ -212,7 +212,7 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
         }
         catch (Exception e) when (!stop.IsCancellationRequested)
         {
-            KopiTracing.Fail(span, e);
+            _tracing.Fail(span, e);
             throw;
         }
     }

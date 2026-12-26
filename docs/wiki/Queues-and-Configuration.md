@@ -67,6 +67,7 @@ To do this in code, call `Configure` **after** `AddQueue`, because `AddQueue` re
 | `SoftStopTimeout` | None | How long to wait for running jobs when stopping. By default, the client waits as long as the host allows. At most 49 days |
 | `HardStopGrace` | 5 seconds | After cancelling running jobs, how long to wait for them to stop, and then for their results to be saved. At most 49 days |
 | `SchedulerInterval` | 5 seconds | How often the leader makes due jobs available, give or take 10%. At most 45 days |
+| `RedactErrors` | `false` | Store and trace only an exception's type, unless the [error handler](Errors-Retries-and-Cancellation) gives a text |
 | `RescueStuckJobsAfter` | `JobTimeout` + 1 hour | When a running job counts as [stuck](Errors-Retries-and-Cancellation#stuck-jobs). 1 hour if `JobTimeout` is infinite |
 | `CompletedJobRetention` | 24 hours | How long to keep completed jobs. `null` keeps them forever |
 | `CancelledJobRetention` | 24 hours | The same, for cancelled jobs |

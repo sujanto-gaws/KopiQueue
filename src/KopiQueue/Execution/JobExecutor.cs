@@ -32,6 +32,9 @@ internal sealed class JobExecutorOptions
 
     /// <summary>Hears about each failed attempt and may cancel the job instead (FR-ERR-05). Default: none.</summary>
     public IJobErrorHandler? ErrorHandler { get; init; }
+
+    /// <summary>Whether a failed attempt records only its exception's type unless the error handler gives a text (NFR-SEC-03). Default: no.</summary>
+    public bool RedactErrors { get; init; }
 }
 
 /// <summary>
@@ -134,6 +137,12 @@ internal sealed partial class JobExecutor
         var started = _time.GetTimestamp();
         var outcome = await RunAsync(job, startedAt, hardStop, cancel).ConfigureAwait(false);
         var duration = _time.GetElapsedTime(started);
+        if (_options.RedactErrors && outcome is { Kind: OutcomeKind.Failed, Exception: { } failure, Error: { } failed })
+        {
+            // Before the handler: what it does not replace stays withheld, the trace included. It still sees the exception.
+            outcome = outcome with { ErrorReplaced = true, Error = failed with { Error = KopiTracing.RedactedMessage(failure.GetType()), Trace = null } };
+        }
+
         if (outcome.Kind == OutcomeKind.Failed && _options.ErrorHandler is { } handler)
         {
             outcome = await HandleErrorAsync(handler, job, outcome, hardStop).ConfigureAwait(false);
@@ -155,11 +164,10 @@ internal sealed partial class JobExecutor
 
     /// <summary>Puts the attempt's outcome on its span. Only a failure is an error: a cancel or a snooze is asked for.</summary>
     /// <remarks>
-    /// When the error handler replaced the error's message or trace, the span gets what is stored and not the
-    /// exception's own text: a handler that removes secrets from the job's errors removes them from the trace too
-    /// (NFR-SEC-03).
+    /// When the error handler replaced the error's message or trace, or errors are redacted, the span gets what is stored
+    /// and not the exception's own text: what is kept out of the job's errors is kept out of the trace too (NFR-SEC-03).
     /// </remarks>
-    private static void Describe(System.Diagnostics.Activity span, Outcome outcome)
+    private void Describe(System.Diagnostics.Activity span, Outcome outcome)
     {
         span.SetTag("kopi.job.outcome", outcome.Kind switch
         {
@@ -177,7 +185,7 @@ internal sealed partial class JobExecutor
             }
             else
             {
-                KopiTracing.Fail(span, exception);
+                _tracing.Fail(span, exception);
             }
         }
     }
@@ -396,8 +404,11 @@ internal sealed partial class JobExecutor
         catch (Exception e) when (cancel.IsCancellationRequested)
 #pragma warning restore CA1031
         {
+            // No error handler runs for a cancel, so with RedactErrors nothing could give this exception's text a safe form.
             LogCancelledExternally(job.Id, job.Kind);
-            return new Outcome(OutcomeKind.Cancelled, Error(job, startedAt, e));
+            return new Outcome(OutcomeKind.Cancelled, _options.RedactErrors
+                ? new AttemptError { At = startedAt, Attempt = job.Attempt, Error = KopiTracing.RedactedMessage(e.GetType()) }
+                : Error(job, startedAt, e));
         }
         catch (OperationCanceledException e) when (timeoutState is { TimedOut: true })
         {
@@ -643,7 +654,7 @@ internal sealed partial class JobExecutor
     private sealed record Outcome(
         OutcomeKind Kind, AttemptError? Error = null, TimeSpan? RetryDelay = null, Exception? Exception = null, JobErrorSource Source = JobErrorSource.Worker)
     {
-        /// <summary>Whether the error handler replaced the error's message or trace, so that the exception's own text must not leave with the span.</summary>
+        /// <summary>Whether the error's message or trace was replaced, by the error handler or by redaction, so that the exception's own text must not leave with the span.</summary>
         public bool ErrorReplaced { get; init; }
 
         public static readonly Outcome Completed = new(OutcomeKind.Completed);
