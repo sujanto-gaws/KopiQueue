@@ -58,7 +58,7 @@ internal sealed class JobCompleterOptions
 /// A failed write is retried with backoff until it succeeds or the completer is stopped hard, so a database outage
 /// holds completions back without losing them or crashing the host (NFR-REL-04). Jobs whose completions are abandoned
 /// at a hard stop stay <c>running</c> and are rescued later (at-least-once). An outcome that the database refuses while
-/// it takes others is found and given up, so that it holds no other outcome back (see <see cref="WriteAsync(IReadOnlyList{JobCompletion})"/>). An unexpected error does not end the batch
+/// it takes others is found and given up, so that it holds no other outcome back; an error that the driver says will pass never gives one up (see <see cref="WriteAsync(IReadOnlyList{JobCompletion})"/>). An unexpected error does not end the batch
 /// completer's loop: it is logged, and what was collected is kept and written after <see cref="JobCompleterOptions.RetryMinDelay"/> (#202).
 /// </para>
 /// <para>
@@ -164,11 +164,21 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
 
     /// <summary>Writes <paramref name="batch"/>, retrying with backoff until it succeeds or a hard stop abandons it.</summary>
     /// <remarks>
-    /// An outcome that the database refuses every time must not hold the others back for ever. So after every
-    /// <see cref="ProbeAfterFailures"/> failures the completer asks whether the database takes outcomes at all
-    /// (<see cref="TakesOutcomesAsync"/>). If it does not, this is an outage, and the batch is tried again as before. If it
-    /// does, something in the batch is refused: the batch is written in two halves, and so on down to the one outcome that
-    /// is refused, which is given up (<see cref="GiveUpAsync"/>).
+    /// <para>
+    /// An outcome that the database refuses every time must not hold the others back for ever, and an outcome must not
+    /// be given up over an error that passes. So each error is put to the driver (<see cref="IKopiDriver.ClassifyError"/>):
+    /// </para>
+    /// <list type="bullet">
+    /// <item><see cref="DriverErrorKind.Transient"/> (a deadlock, a lock timeout, a full disk, an outage): the batch is
+    /// tried again, whole, for as long as it takes. Nothing is split or given up.</item>
+    /// <item><see cref="DriverErrorKind.Data"/>: something in the batch is refused. The batch is written in two halves at
+    /// once, and so on down to the one outcome that is refused, which is given up (<see cref="GiveUpAsync"/>).</item>
+    /// <item><see cref="DriverErrorKind.Unknown"/>: after every <see cref="ProbeAfterFailures"/> failures the completer
+    /// asks whether the database takes outcomes at all (<see cref="TakesOutcomesAsync"/>). If it does not, this is an
+    /// outage, and the batch is tried again as before. If it does, the batch is written in halves as above. The probe
+    /// changes no row, so it cannot rule out an error that passes: one outcome on its own is given up only after
+    /// <see cref="GiveUpAfterRefusals"/> such rounds in a row, with the retry delay between them.</item>
+    /// </list>
     /// </remarks>
     /// <returns><c>true</c> if all of it was written.</returns>
     protected Task<bool> WriteAsync(IReadOnlyList<JobCompletion> batch) => WriteAsync(batch, suspect: false);
@@ -179,18 +189,40 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
     {
         var parameters = batch.Select(ToParams).ToArray();
         var delay = Options.RetryMinDelay;
+        var refusals = 0;
         for (var failures = 1; ; failures++)
         {
             var (rows, error) = await TryWriteAsync(parameters, failures, delay).ConfigureAwait(false);
-            if (rows is null && error is not null && (suspect || failures % ProbeAfterFailures == 0) && await TakesOutcomesAsync().ConfigureAwait(false))
+            var kind = Classify(error);
+            if (kind == DriverErrorKind.Transient)
             {
-                // Once more: the database may have come back between the failure and the probe.
-                (rows, error) = await TryWriteAsync(parameters, failures, delay).ConfigureAwait(false);
-                if (rows is null && error is not null)
+                refusals = 0;
+            }
+            else if (error is not null
+                && (kind == DriverErrorKind.Data || ((suspect || failures % ProbeAfterFailures == 0) && await TakesOutcomesAsync().ConfigureAwait(false))))
+            {
+                if (kind != DriverErrorKind.Data)
                 {
-                    return batch.Count == 1
-                        ? await GiveUpAsync(batch[0], error).ConfigureAwait(false)
-                        : await WriteHalvesAsync(batch, error).ConfigureAwait(false);
+                    // Once more: the database may have come back between the failure and the probe.
+                    (rows, error) = await TryWriteAsync(parameters, failures, delay).ConfigureAwait(false);
+                    kind = Classify(error);
+                }
+
+                if (error is not null && kind != DriverErrorKind.Transient)
+                {
+                    if (batch.Count > 1)
+                    {
+                        return await WriteHalvesAsync(batch, error).ConfigureAwait(false);
+                    }
+
+                    // From here the outcome is probed at every failure, so the rounds are a retry delay apart.
+                    suspect = true;
+                    refusals++;
+                    if ((kind == DriverErrorKind.Data || refusals >= GiveUpAfterRefusals)
+                        && await GiveUpAsync(batch[0], error).ConfigureAwait(false) is { } stored)
+                    {
+                        return stored;
+                    }
                 }
             }
 
@@ -210,6 +242,32 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
 
             delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, Options.RetryMaxDelay.Ticks));
         }
+    }
+
+    /// <summary>
+    /// How many rounds in a row one outcome must fail, with an error the driver cannot place, while the database takes
+    /// outcomes, before it is given up. With the default delays the rounds span 1.5 s.
+    /// </summary>
+    internal const int GiveUpAfterRefusals = 5;
+
+    /// <summary>The driver's word on <paramref name="error"/>; <see cref="DriverErrorKind.Unknown"/> for none, or if the driver throws.</summary>
+    private DriverErrorKind Classify(Exception? error)
+    {
+        if (error is null)
+        {
+            return DriverErrorKind.Unknown;
+        }
+
+#pragma warning disable CA1031 // A driver that cannot classify an error must not stop the completer.
+        try
+        {
+            return _driver.ClassifyError(error);
+        }
+        catch (Exception)
+        {
+            return DriverErrorKind.Unknown;
+        }
+#pragma warning restore CA1031
     }
 
     /// <summary>After how many failures in a row a write asks whether the database takes outcomes at all.</summary>
@@ -278,17 +336,26 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
     /// tried once without the error's text, which is the part that comes from outside KopiQueue. Otherwise, or if that
     /// fails too, the outcome is given up: the job stays running until the rescuer takes it.
     /// </summary>
-    private async Task<bool> GiveUpAsync(JobCompletion completion, Exception error)
+    /// <returns>
+    /// <c>true</c> if the outcome was stored without its error's text; <c>false</c> if it was given up; <c>null</c> if
+    /// that try failed with an error that passes or a hard stop ended it, so nothing is decided yet.
+    /// </returns>
+    private async Task<bool?> GiveUpAsync(JobCompletion completion, Exception error)
     {
         if (completion.Error is { } refused && refused.Error != RefusedErrorMessage)
         {
             var plain = completion with { Error = refused with { Error = RefusedErrorMessage, Trace = null } };
-            var (rows, _) = await TryWriteAsync([ToParams(plain)], 1, TimeSpan.Zero).ConfigureAwait(false);
+            var (rows, plainError) = await TryWriteAsync([ToParams(plain)], 1, TimeSpan.Zero).ConfigureAwait(false);
             if (rows is not null)
             {
                 LogErrorRefused(error, completion.Job.Id, completion.Job.Kind, refused.Error);
                 Report([plain], rows);
                 return true;
+            }
+
+            if (plainError is null || Classify(plainError) == DriverErrorKind.Transient)
+            {
+                return null;
             }
         }
 

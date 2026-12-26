@@ -23,3 +23,8 @@ KopiQueue.JobErrorResult.Trace.init -> void
 [KQ0001]KopiQueue.Drivers.JobListStuckParams.AfterAttemptedAt.init -> void
 [KQ0001]KopiQueue.Drivers.JobListStuckParams.AfterId.get -> long
 [KQ0001]KopiQueue.Drivers.JobListStuckParams.AfterId.init -> void
+[KQ0001]KopiQueue.Drivers.DriverErrorKind
+[KQ0001]KopiQueue.Drivers.DriverErrorKind.Data = 2 -> KopiQueue.Drivers.DriverErrorKind
+[KQ0001]KopiQueue.Drivers.DriverErrorKind.Transient = 1 -> KopiQueue.Drivers.DriverErrorKind
+[KQ0001]KopiQueue.Drivers.DriverErrorKind.Unknown = 0 -> KopiQueue.Drivers.DriverErrorKind
+[KQ0001]KopiQueue.Drivers.IKopiDriver.ClassifyError(System.Exception! exception) -> KopiQueue.Drivers.DriverErrorKind

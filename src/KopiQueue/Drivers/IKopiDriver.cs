@@ -43,6 +43,41 @@ public interface IKopiDriver
     /// when <see cref="DriverCapabilities.ListenNotify"/> is <c>false</c>.
     /// </summary>
     IKopiListener? CreateListener();
+
+    /// <summary>
+    /// What kind of error <paramref name="exception"/> is, when a write to the database threw it. The completer asks,
+    /// so that it never gives up an outcome over an error that passes (<see cref="DriverErrorKind.Transient"/>), and
+    /// finds an outcome the database can never store (<see cref="DriverErrorKind.Data"/>) without waiting.
+    /// </summary>
+    /// <remarks>
+    /// The default knows no database: <see cref="DbException.IsTransient"/> and <see cref="TimeoutException"/> are
+    /// <see cref="DriverErrorKind.Transient"/>, and everything else is <see cref="DriverErrorKind.Unknown"/>. A driver
+    /// should name its database's error codes. When in doubt, <see cref="DriverErrorKind.Unknown"/> is the safe answer,
+    /// and <see cref="DriverErrorKind.Data"/> the one to be sure of. Must not throw.
+    /// </remarks>
+    DriverErrorKind ClassifyError(Exception exception) =>
+        exception is DbException { IsTransient: true } or TimeoutException ? DriverErrorKind.Transient : DriverErrorKind.Unknown;
+}
+
+/// <summary>What kind of error a write to the database failed with (<see cref="IKopiDriver.ClassifyError"/>).</summary>
+/// <remarks>Experimental (<c>KQ0001</c>): see <see cref="IKopiDriver"/>.</remarks>
+[Experimental(DiagnosticIds.ExperimentalDriver)]
+public enum DriverErrorKind
+{
+    /// <summary>The driver cannot tell. The write is tried again, and the caller finds out another way whether it can ever succeed.</summary>
+    Unknown = 0,
+
+    /// <summary>
+    /// The same write can succeed later: a deadlock, a lock or statement timeout, a lost connection, a server that is
+    /// stopping or read-only, or one that is out of disk space or memory.
+    /// </summary>
+    Transient = 1,
+
+    /// <summary>
+    /// The database refuses the data itself, so the same write fails every time: a value it cannot store, or one that
+    /// breaks a constraint.
+    /// </summary>
+    Data = 2,
 }
 
 /// <summary>Database operations, typed: no SQL reaches the core.</summary>

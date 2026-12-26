@@ -275,6 +275,64 @@ public sealed class SqlServerExecutorTests(SqlServerFixture db) : IClassFixture<
         Assert.Equal(2, reader.GetInt32(1)); // 09:30 at +07:00 is stored as 02:30 UTC
     }
 
+    /// <summary>
+    /// The completer gives an outcome up only over an error that cannot pass (design §5.3). The error number decides.
+    /// </summary>
+    [Fact]
+    public async Task Errors_that_SQL_Server_raises_are_sorted_as_data_or_as_passing()
+    {
+        db.SkipIfUnavailable();
+        IKopiDriver driver = new SqlServerDriver(db.ConnectionString);
+        var unpooled = new SqlConnectionStringBuilder(db.ConnectionString) { Pooling = false }.ConnectionString;
+
+        // A value that does not convert: the data's fault, every time.
+        var refused = await Assert.ThrowsAsync<SqlException>(async () =>
+        {
+            await using var connection = new SqlConnection(unpooled);
+            await connection.OpenAsync(Ct);
+            await using var command = new SqlCommand("SELECT CAST(N'x' AS int)", connection);
+            await command.ExecuteScalarAsync(Ct);
+        });
+        Assert.Equal((245, DriverErrorKind.Data), (refused.Number, driver.ClassifyError(refused)));
+
+        // A row that another transaction holds for longer than the waiter's LOCK_TIMEOUT. The timeout is set in a batch of
+        // its own: in one batch with the update, it would not yet apply while the batch compiles.
+        var table = $"kopi_classify_{Guid.NewGuid():N}";
+        await db.ScalarAsync($"CREATE TABLE dbo.[{table}] (id int NOT NULL PRIMARY KEY); INSERT INTO dbo.[{table}] (id) VALUES (1);");
+        try
+        {
+            await using var holder = new SqlConnection(unpooled);
+            await holder.OpenAsync(Ct);
+            await using var transaction = (SqlTransaction)await holder.BeginTransactionAsync(Ct);
+            await using (var hold = new SqlCommand($"UPDATE dbo.[{table}] SET id = id WHERE id = 1", holder, transaction))
+            {
+                await hold.ExecuteNonQueryAsync(Ct);
+            }
+
+            var timedOut = await Assert.ThrowsAsync<SqlException>(async () =>
+            {
+                await using var waiter = new SqlConnection(unpooled);
+                await waiter.OpenAsync(Ct);
+                await using (var set = new SqlCommand("SET LOCK_TIMEOUT 50", waiter))
+                {
+                    await set.ExecuteNonQueryAsync(Ct);
+                }
+
+                await using var wait = new SqlCommand($"UPDATE dbo.[{table}] SET id = id WHERE id = 1", waiter);
+                await wait.ExecuteNonQueryAsync(Ct);
+            });
+            Assert.Equal((1222, DriverErrorKind.Transient), (timedOut.Number, driver.ClassifyError(timedOut)));
+            await transaction.RollbackAsync(Ct);
+        }
+        finally
+        {
+            await db.ScalarAsync($"DROP TABLE IF EXISTS dbo.[{table}]");
+        }
+
+        Assert.Equal(DriverErrorKind.Transient, driver.ClassifyError(new TimeoutException()));
+        Assert.Equal(DriverErrorKind.Unknown, driver.ClassifyError(new InvalidOperationException()));
+    }
+
     private async Task<(SqlServerDriver Driver, string Schema)> MigratedAsync()
     {
         db.SkipIfUnavailable();

@@ -351,6 +351,78 @@ public sealed class NpgsqlDriverTests(PostgresFixture db) : IClassFixture<Postgr
         await Assert.ThrowsAsync<ArgumentException>(() => executor.JobInsertFastAsync([null!], Ct));
     }
 
+    /// <summary>
+    /// The completer gives an outcome up only over an error that cannot pass (design §5.3). The SQLSTATE class decides.
+    /// </summary>
+    [Theory]
+    [InlineData("40P01", DriverErrorKind.Transient)] // deadlock_detected
+    [InlineData("40001", DriverErrorKind.Transient)] // serialization_failure
+    [InlineData("55P03", DriverErrorKind.Transient)] // lock_not_available
+    [InlineData("57014", DriverErrorKind.Transient)] // query_canceled: a statement or lock timeout
+    [InlineData("53100", DriverErrorKind.Transient)] // disk_full
+    [InlineData("53200", DriverErrorKind.Transient)] // out_of_memory
+    [InlineData("57P01", DriverErrorKind.Transient)] // admin_shutdown
+    [InlineData("08006", DriverErrorKind.Transient)] // connection_failure
+    [InlineData("25006", DriverErrorKind.Transient)] // read_only_sql_transaction
+    [InlineData("22P05", DriverErrorKind.Data)] // untranslatable_character: U+0000 in jsonb
+    [InlineData("22001", DriverErrorKind.Data)] // string_data_right_truncation
+    [InlineData("23514", DriverErrorKind.Data)] // check_violation
+    [InlineData("54000", DriverErrorKind.Data)] // program_limit_exceeded
+    [InlineData("42501", DriverErrorKind.Unknown)] // insufficient_privilege: the probe fails too, so it is treated as an outage
+    [InlineData("XX000", DriverErrorKind.Unknown)] // internal_error
+    public void An_error_is_sorted_by_its_SQLSTATE(string sqlState, DriverErrorKind expected)
+    {
+        using var ds = NpgsqlDataSource.Create("Host=unused");
+        IKopiDriver driver = new NpgsqlDriver(ds);
+
+        Assert.Equal(expected, driver.ClassifyError(new PostgresException("message", "ERROR", "ERROR", sqlState)));
+    }
+
+    [Fact]
+    public void A_connection_error_passes_and_any_other_exception_is_unknown()
+    {
+        using var ds = NpgsqlDataSource.Create("Host=unused");
+        IKopiDriver driver = new NpgsqlDriver(ds);
+
+        Assert.Equal(DriverErrorKind.Transient, driver.ClassifyError(new NpgsqlException("Exception while reading from stream")));
+        Assert.Equal(DriverErrorKind.Transient, driver.ClassifyError(new TimeoutException()));
+        Assert.Equal(DriverErrorKind.Unknown, driver.ClassifyError(new InvalidOperationException()));
+    }
+
+    [Fact]
+    public async Task Errors_that_PostgreSQL_raises_are_sorted_as_data_or_as_passing()
+    {
+        db.SkipIfUnavailable();
+        await using var ds = db.CreateDataSource();
+        IKopiDriver driver = new NpgsqlDriver(ds);
+
+        // U+0000 in a jsonb string: what an outcome's error held before the driver replaced it.
+        var refused = await Assert.ThrowsAsync<PostgresException>(async () =>
+        {
+            await using var command = ds.CreateCommand("""SELECT '"\u0000"'::jsonb""");
+            await command.ExecuteScalarAsync(Ct);
+        });
+        Assert.Equal(("22P05", DriverErrorKind.Data), (refused.SqlState, driver.ClassifyError(refused)));
+
+        // A lock that another transaction holds for longer than the waiter's lock_timeout.
+        var key = Random.Shared.NextInt64();
+        await using var holder = await ds.OpenConnectionAsync(Ct);
+        await using var transaction = await holder.BeginTransactionAsync(Ct);
+        await using (var hold = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key)", holder, transaction) { Parameters = { new("key", key) } })
+        {
+            await hold.ExecuteNonQueryAsync(Ct);
+        }
+
+        var timedOut = await Assert.ThrowsAsync<PostgresException>(async () =>
+        {
+            await using var waiter = await ds.OpenConnectionAsync(Ct);
+            await using var transaction2 = await waiter.BeginTransactionAsync(Ct);
+            await using var wait = new NpgsqlCommand("SET LOCAL lock_timeout = '50ms'; SELECT pg_advisory_xact_lock(@key)", waiter, transaction2) { Parameters = { new("key", key) } };
+            await wait.ExecuteNonQueryAsync(Ct);
+        });
+        Assert.Equal(("55P03", DriverErrorKind.Transient), (timedOut.SqlState, driver.ClassifyError(timedOut)));
+    }
+
     private static JobInsertParams Job(string kind) => new()
     {
         Kind = kind,
