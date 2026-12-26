@@ -77,6 +77,7 @@ public sealed class LogEventTests
         2603 Warning LogRetryPolicyFailed
         2604 Warning LogRetryInThePast
         2605 Warning LogDisposeFailed
+        2606 Error LogNoProgress
         2700 Error LogSkipped
         2701 Error LogMiddlewareFailedAfterInsert
         4000 Information LogWaitingForLock
