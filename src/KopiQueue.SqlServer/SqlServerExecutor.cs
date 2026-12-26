@@ -524,7 +524,15 @@ internal sealed class SqlServerExecutor(
 
         var rows = await RowsAsync(
             statements.JobListStuck,
-            [.. Duration("stuck", parameters.StuckAfter, nameof(parameters)), new SqlParameter("@max", SqlDbType.Int) { Value = parameters.Max }],
+            [
+                .. Duration("stuck", parameters.StuckAfter, nameof(parameters)),
+                new SqlParameter("@max", SqlDbType.Int) { Value = parameters.Max },
+                new SqlParameter("@after_at", SqlDbType.DateTime2)
+                {
+                    Value = parameters.AfterAttemptedAt is { } after ? SqlServerValues.ToDatabase(after) : DBNull.Value,
+                },
+                new SqlParameter("@after_id", SqlDbType.BigInt) { Value = parameters.AfterId },
+            ],
             reader => (Job: reader.IsDBNull(0) ? null : ReadJob(reader), Now: SqlServerValues.FromDatabase(reader.GetDateTime(16))),
             cancellationToken).ConfigureAwait(false);
         return new JobListStuckResult(rows[0].Now, [.. rows.Where(r => r.Job is not null).Select(r => r.Job!)]);

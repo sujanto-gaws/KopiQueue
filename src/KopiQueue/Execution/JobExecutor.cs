@@ -268,20 +268,50 @@ internal sealed partial class JobExecutor
                 return Outcome.Failed(Error(job, startedAt, e), e, JobErrorSource.Setup);
             }
 
-            await using (unit.ConfigureAwait(false))
+            try
             {
                 var context = _options.Middleware.Count == 0 ? null : new JobContext(job, unit.Args, registration.WorkerType, scope?.ServiceProvider ?? _services);
                 var outcome = await WorkAsync(job, unit, context, startedAt, hardStop, cancel).ConfigureAwait(false);
                 return outcome.Kind == OutcomeKind.Failed ? outcome with { RetryDelay = RetryDelay(job, unit) } : outcome;
+            }
+            finally
+            {
+                await DisposeAsync(unit, job, "worker").ConfigureAwait(false);
             }
         }
         finally
         {
             if (scope is { } s)
             {
-                await s.DisposeAsync().ConfigureAwait(false);
+                await DisposeAsync(s, job, "scope").ConfigureAwait(false);
             }
         }
+    }
+
+    /// <summary>
+    /// Disposes the job's worker or its DI scope. An error is logged and goes no further: the attempt has ended, and its
+    /// outcome stands. If the error escaped, no outcome would be stored, and the job would stay running until the rescuer
+    /// took it for stuck and ran it again, or for good if it has no timeout.
+    /// </summary>
+    private async ValueTask DisposeAsync(IAsyncDisposable disposable, JobRow job, string what)
+    {
+#pragma warning disable CA1031 // Whatever a worker or a scoped service throws when disposed, the attempt's outcome is still stored.
+        try
+        {
+            await disposable.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            try
+            {
+                LogDisposeFailed(e, what, job.Id, job.Kind);
+            }
+            catch (Exception)
+            {
+                // A logger that throws must not lose the outcome either.
+            }
+        }
+#pragma warning restore CA1031
     }
 
     /// <summary>Runs the worker, through the middleware when <paramref name="context"/> is set, and classifies how it ended.</summary>
@@ -570,6 +600,9 @@ internal sealed partial class JobExecutor
 
     [LoggerMessage(EventId = 2113, Level = LogLevel.Error, Message = "A cancellation callback of job {JobId} ({Kind}) failed at its timeout; the job times out all the same")]
     private partial void LogTimeoutCallbackFailed(Exception exception, long jobId, string kind);
+
+    [LoggerMessage(EventId = 2114, Level = LogLevel.Error, Message = "Disposing the {What} of job {JobId} ({Kind}) failed; the attempt's outcome stands")]
+    private partial void LogDisposeFailed(Exception exception, string what, long jobId, string kind);
 
     /// <summary>
     /// A job's timeout: what its timer needs, as the timer's state so that no closure is allocated, and whether it fired.

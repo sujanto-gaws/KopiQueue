@@ -5,10 +5,15 @@
 -- row of nulls returned when nothing is stuck.
 -- The running index leads with a shard (version 2, #223): each of its 8 shards gives the IDs of its oldest @max, from
 -- the index alone, and the oldest @max of those are read from the table, checked again in case they changed since.
+-- @after_at and @after_id are the attempted_at and id of the last job of the page before, to list the jobs after it;
+-- a null @after_at lists from the oldest. The rescuer reads every candidate this way, so jobs it leaves alone (a
+-- longer timeout, or none) can't keep it from the stuck ones behind them.
 SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
 
 DECLARE @now datetime2(6) = SYSUTCDATETIME();
 DECLARE @cutoff datetime2(6) = DATEADD(microsecond, -@stuck_us, DATEADD(second, -@stuck_s, @now));
+DECLARE @from_at datetime2(6) = ISNULL(@after_at, CONVERT(datetime2(6), '0001-01-01T00:00:00', 126));
+DECLARE @from_id bigint = ISNULL(@after_id, 0); -- counts only among jobs whose attempted_at is @from_at
 
 SELECT
     j.id, j.kind, j.queue, j.state, j.priority, j.args, j.metadata, j.tags, j.attempt, j.max_attempts,
@@ -26,6 +31,8 @@ OUTER APPLY (
             WHERE x.state = 'running'
               AND x.shard = s.shard
               AND x.attempted_at < @cutoff
+              AND x.attempted_at >= @from_at
+              AND (x.attempted_at > @from_at OR x.id > @from_id)
             ORDER BY x.attempted_at, x.id
         ) AS r
         ORDER BY r.attempted_at, r.id
@@ -33,6 +40,7 @@ OUTER APPLY (
     INNER LOOP JOIN {{schema}}{{prefix}}job AS jr WITH (READPAST, FORCESEEK ({{prefix}}job_pk (id))) ON jr.id = stuck.id
     WHERE jr.state = 'running'
       AND jr.attempted_at < @cutoff
+      AND (jr.attempted_at > @from_at OR (jr.attempted_at = @from_at AND jr.id > @from_id))
     ORDER BY jr.attempted_at, jr.id
 ) AS j
 ORDER BY j.attempted_at, j.id;

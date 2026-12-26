@@ -47,6 +47,7 @@ public sealed class LogEventTests
         2111 Warning LogErrorHandlerFailed
         2112 Information LogCancelledByErrorHandler
         2113 Error LogTimeoutCallbackFailed
+        2114 Error LogDisposeFailed
         2200 Warning LogWriteFailed
         2201 Warning LogAbandoned
         2202 Error LogSubscriberFailed
@@ -72,6 +73,7 @@ public sealed class LogEventTests
         2602 Information LogWorkerUnavailable
         2603 Warning LogRetryPolicyFailed
         2604 Warning LogRetryInThePast
+        2605 Warning LogDisposeFailed
         2700 Error LogSkipped
         2701 Error LogMiddlewareFailedAfterInsert
         4000 Information LogWaitingForLock

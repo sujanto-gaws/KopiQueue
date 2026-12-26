@@ -18,7 +18,9 @@ internal interface IMaintenanceService
     /// <summary>The most rows one batch handles. A batch that handles this many is followed by another at once.</summary>
     int BatchSize { get; }
 
-    /// <summary>Runs one batch and returns how many rows it handled, at most <see cref="BatchSize"/>.</summary>
+    /// <summary>
+    /// Runs one batch and returns how many rows it handled. <see cref="BatchSize"/> or more means there may be more to do.
+    /// </summary>
     /// <param name="cancellationToken">Fires when the client stops leading or stops.</param>
     Task<int> RunBatchAsync(CancellationToken cancellationToken);
 
