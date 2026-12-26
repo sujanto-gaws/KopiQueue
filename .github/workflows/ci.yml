@@ -71,6 +71,10 @@ jobs:
       KOPI_TEST_PGBOUNCER_TX: Host=127.0.0.1;Port=6542;Username=postgres;Password=kopi;Database=postgres
       KOPI_TEST_PGBOUNCER_SESSION: Host=127.0.0.1;Port=6543;Username=postgres;Password=kopi;Database=postgres
       KOPI_REQUIRE_PGBOUNCER: "1"
+      # A primary and a streaming standby of the same version, for the test that promotes the standby (tests/pg-failover/start.sh).
+      KOPI_TEST_PG_FAILOVER_PRIMARY: Host=127.0.0.1;Port=5442;Username=postgres;Password=kopi;Database=postgres
+      KOPI_TEST_PG_FAILOVER_STANDBY: Host=127.0.0.1;Port=5443;Username=postgres;Password=kopi;Database=postgres
+      KOPI_REQUIRE_PG_FAILOVER: "1"
     steps:
       - uses: actions/checkout@v5
         with:
@@ -95,6 +99,8 @@ jobs:
           sudo apt-get install -y -qq pgbouncer
           sudo systemctl stop pgbouncer || true
           sh tests/pgbouncer/start.sh kopi
+      - name: start a primary and its standby (for the failover test)
+        run: sh tests/pg-failover/start.sh ${{ matrix.pg }} kopi
       - run: dotnet build tests/KopiQueue.Npgsql.Tests -c $CONFIGURATION
       - name: sample PostgreSQL connections (#160)
         run: nohup sh tests/ci/pg-connections.sh sample "$RUNNER_TEMP/pg-connections.csv" > /dev/null 2>&1 &
