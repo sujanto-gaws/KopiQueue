@@ -295,25 +295,39 @@ public sealed class SqlServerExecutorTests(SqlServerFixture db) : IClassFixture<
         });
         Assert.Equal((245, DriverErrorKind.Data), (refused.Number, driver.ClassifyError(refused)));
 
-        // A lock that another transaction holds for longer than the waiter's LOCK_TIMEOUT: the table is being created
-        // in a transaction that is rolled back, so nothing is left behind.
+        // A row that another transaction holds for longer than the waiter's LOCK_TIMEOUT. The timeout is set in a batch of
+        // its own: in one batch with the update, it would not yet apply while the batch compiles.
         var table = $"kopi_classify_{Guid.NewGuid():N}";
-        await using var holder = new SqlConnection(unpooled);
-        await holder.OpenAsync(Ct);
-        await using var transaction = (SqlTransaction)await holder.BeginTransactionAsync(Ct);
-        await using (var hold = new SqlCommand($"CREATE TABLE dbo.[{table}] (id int NOT NULL)", holder, transaction))
+        await db.ScalarAsync($"CREATE TABLE dbo.[{table}] (id int NOT NULL PRIMARY KEY); INSERT INTO dbo.[{table}] (id) VALUES (1);");
+        try
         {
-            await hold.ExecuteNonQueryAsync(Ct);
-        }
+            await using var holder = new SqlConnection(unpooled);
+            await holder.OpenAsync(Ct);
+            await using var transaction = (SqlTransaction)await holder.BeginTransactionAsync(Ct);
+            await using (var hold = new SqlCommand($"UPDATE dbo.[{table}] SET id = id WHERE id = 1", holder, transaction))
+            {
+                await hold.ExecuteNonQueryAsync(Ct);
+            }
 
-        var timedOut = await Assert.ThrowsAsync<SqlException>(async () =>
+            var timedOut = await Assert.ThrowsAsync<SqlException>(async () =>
+            {
+                await using var waiter = new SqlConnection(unpooled);
+                await waiter.OpenAsync(Ct);
+                await using (var set = new SqlCommand("SET LOCK_TIMEOUT 50", waiter))
+                {
+                    await set.ExecuteNonQueryAsync(Ct);
+                }
+
+                await using var wait = new SqlCommand($"UPDATE dbo.[{table}] SET id = id WHERE id = 1", waiter);
+                await wait.ExecuteNonQueryAsync(Ct);
+            });
+            Assert.Equal((1222, DriverErrorKind.Transient), (timedOut.Number, driver.ClassifyError(timedOut)));
+            await transaction.RollbackAsync(Ct);
+        }
+        finally
         {
-            await using var waiter = new SqlConnection(unpooled);
-            await waiter.OpenAsync(Ct);
-            await using var wait = new SqlCommand($"SET LOCK_TIMEOUT 50; SELECT COUNT(*) FROM dbo.[{table}]", waiter);
-            await wait.ExecuteScalarAsync(Ct);
-        });
-        Assert.Equal((1222, DriverErrorKind.Transient), (timedOut.Number, driver.ClassifyError(timedOut)));
+            await db.ScalarAsync($"DROP TABLE IF EXISTS dbo.[{table}]");
+        }
 
         Assert.Equal(DriverErrorKind.Transient, driver.ClassifyError(new TimeoutException()));
         Assert.Equal(DriverErrorKind.Unknown, driver.ClassifyError(new InvalidOperationException()));
