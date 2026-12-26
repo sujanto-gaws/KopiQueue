@@ -57,7 +57,8 @@ internal sealed class JobCompleterOptions
 /// <para>
 /// A failed write is retried with backoff until it succeeds or the completer is stopped hard, so a database outage
 /// holds completions back without losing them or crashing the host (NFR-REL-04). Jobs whose completions are abandoned
-/// at a hard stop stay <c>running</c> and are rescued later (at-least-once). An unexpected error does not end the batch
+/// at a hard stop stay <c>running</c> and are rescued later (at-least-once). An outcome that the database refuses while
+/// it takes others is found and given up, so that it holds no other outcome back (see <see cref="WriteAsync(IReadOnlyList{JobCompletion})"/>). An unexpected error does not end the batch
 /// completer's loop: it is logged, and what was collected is kept and written after <see cref="JobCompleterOptions.RetryMinDelay"/> (#202).
 /// </para>
 /// <para>
@@ -162,29 +163,35 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
     }
 
     /// <summary>Writes <paramref name="batch"/>, retrying with backoff until it succeeds or a hard stop abandons it.</summary>
-    /// <returns><c>true</c> if written.</returns>
-    protected async Task<bool> WriteAsync(IReadOnlyList<JobCompletion> batch)
+    /// <remarks>
+    /// An outcome that the database refuses every time must not hold the others back for ever. So after every
+    /// <see cref="ProbeAfterFailures"/> failures the completer asks whether the database takes outcomes at all
+    /// (<see cref="TakesOutcomesAsync"/>). If it does not, this is an outage, and the batch is tried again as before. If it
+    /// does, something in the batch is refused: the batch is written in two halves, and so on down to the one outcome that
+    /// is refused, which is given up (<see cref="GiveUpAsync"/>).
+    /// </remarks>
+    /// <returns><c>true</c> if all of it was written.</returns>
+    protected Task<bool> WriteAsync(IReadOnlyList<JobCompletion> batch) => WriteAsync(batch, suspect: false);
+
+    /// <param name="batch">The completions to write.</param>
+    /// <param name="suspect">Part of a batch that failed while the database took outcomes: it is probed at its first failure.</param>
+    private async Task<bool> WriteAsync(IReadOnlyList<JobCompletion> batch, bool suspect)
     {
         var parameters = batch.Select(ToParams).ToArray();
         var delay = Options.RetryMinDelay;
-        for (var failures = 0; ; failures++)
+        for (var failures = 1; ; failures++)
         {
-            IReadOnlyList<JobRow>? rows = null;
-            try
+            var (rows, error) = await TryWriteAsync(parameters, failures, delay).ConfigureAwait(false);
+            if (rows is null && error is not null && (suspect || failures % ProbeAfterFailures == 0) && await TakesOutcomesAsync().ConfigureAwait(false))
             {
-                rows = await _driver.GetExecutor().JobSetStateIfRunningManyAsync(parameters, Abort).ConfigureAwait(false);
-            }
-            catch (Exception) when (Abort.IsCancellationRequested)
-            {
-                // A provider can report a command the stop cancelled as its own error (SqlClient: a SqlException), not a cancellation.
-                LogAbandoned(batch.Count);
-                return false;
-            }
-#pragma warning disable CA1031 // A failed write (the database is down, say) is retried, never dropped or thrown at the executor.
-            catch (Exception e)
-#pragma warning restore CA1031
-            {
-                LogWriteFailed(e, batch.Count, failures + 1, delay);
+                // Once more: the database may have come back between the failure and the probe.
+                (rows, error) = await TryWriteAsync(parameters, failures, delay).ConfigureAwait(false);
+                if (rows is null && error is not null)
+                {
+                    return batch.Count == 1
+                        ? await GiveUpAsync(batch[0], error).ConfigureAwait(false)
+                        : await WriteHalvesAsync(batch, error).ConfigureAwait(false);
+                }
             }
 
             if (rows is not null)
@@ -195,7 +202,7 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
                 return true;
             }
 
-            if (!await RetryDelay.WaitAsync(delay, Time, Abort).ConfigureAwait(false))
+            if (error is null || !await RetryDelay.WaitAsync(delay, Time, Abort).ConfigureAwait(false))
             {
                 LogAbandoned(batch.Count);
                 return false;
@@ -203,6 +210,90 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
 
             delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, Options.RetryMaxDelay.Ticks));
         }
+    }
+
+    /// <summary>After how many failures in a row a write asks whether the database takes outcomes at all.</summary>
+    internal const int ProbeAfterFailures = 3;
+
+    /// <summary>The message stored in place of an error the database refuses.</summary>
+    internal const string RefusedErrorMessage = "The attempt failed, but the database refused to store its error. The client's log has it (event 2205).";
+
+    /// <summary>
+    /// An outcome for no job: IDs start at 1, and no running job is on attempt 0. Writing it changes nothing, but it
+    /// succeeds only if the database takes outcomes.
+    /// </summary>
+    private static readonly JobSetStateParams[] Probe =
+        [new JobSetStateParams { Id = -1, State = JobState.Completed, RanAttempt = 0, FinalizedAt = DateTimeOffset.UnixEpoch }];
+
+    /// <summary>Tries the write once.</summary>
+    /// <returns>The rows when written; the error when the write failed; neither when a hard stop ended it.</returns>
+    private async Task<(IReadOnlyList<JobRow>? Rows, Exception? Error)> TryWriteAsync(JobSetStateParams[] parameters, int @try, TimeSpan delay)
+    {
+        try
+        {
+            return (await _driver.GetExecutor().JobSetStateIfRunningManyAsync(parameters, Abort).ConfigureAwait(false), null);
+        }
+        catch (Exception) when (Abort.IsCancellationRequested)
+        {
+            // A provider can report a command the stop cancelled as its own error (SqlClient: a SqlException), not a cancellation.
+            return (null, null);
+        }
+#pragma warning disable CA1031 // A failed write (the database is down, say) is retried, never dropped or thrown at the executor.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            LogWriteFailed(e, parameters.Length, @try, delay);
+            return (null, e);
+        }
+    }
+
+    /// <summary>Whether the database takes outcomes now: an outage, a failover to a read-only server and missing permissions all say no.</summary>
+    private async Task<bool> TakesOutcomesAsync()
+    {
+        try
+        {
+            await _driver.GetExecutor().JobSetStateIfRunningManyAsync(Probe, Abort).ConfigureAwait(false);
+            return true;
+        }
+#pragma warning disable CA1031 // Any failure means no.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Writes each half of a batch that the database refuses as a whole, so that only what it refuses is held back.</summary>
+    private async Task<bool> WriteHalvesAsync(IReadOnlyList<JobCompletion> batch, Exception error)
+    {
+        LogSplit(error, batch.Count);
+        var half = batch.Count / 2;
+        var first = await WriteAsync([.. batch.Take(half)], suspect: true).ConfigureAwait(false);
+        var second = await WriteAsync([.. batch.Skip(half)], suspect: true).ConfigureAwait(false);
+        return first && second;
+    }
+
+    /// <summary>
+    /// Ends the tries for one outcome that the database refuses while it takes others. If it has an error, the outcome is
+    /// tried once without the error's text, which is the part that comes from outside KopiQueue. Otherwise, or if that
+    /// fails too, the outcome is given up: the job stays running until the rescuer takes it.
+    /// </summary>
+    private async Task<bool> GiveUpAsync(JobCompletion completion, Exception error)
+    {
+        if (completion.Error is { } refused && refused.Error != RefusedErrorMessage)
+        {
+            var plain = completion with { Error = refused with { Error = RefusedErrorMessage, Trace = null } };
+            var (rows, _) = await TryWriteAsync([ToParams(plain)], 1, TimeSpan.Zero).ConfigureAwait(false);
+            if (rows is not null)
+            {
+                LogErrorRefused(error, completion.Job.Id, completion.Job.Kind, refused.Error);
+                Report([plain], rows);
+                return true;
+            }
+        }
+
+        LogRefused(error, completion.Job.Id, completion.Job.Kind, completion.State);
+        return false;
     }
 
     /// <summary>What <paramref name="c"/> stores.</summary>
@@ -219,7 +310,7 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
         ScheduledAt = c.ScheduledAt,
     };
 
-    /// <summary>Reports a stored batch. Never throws: see <see cref="WriteAsync"/>.</summary>
+    /// <summary>Reports a stored batch. Never throws: see <see cref="WriteAsync(IReadOnlyList{JobCompletion})"/>.</summary>
     private void Report(IReadOnlyList<JobCompletion> batch, IReadOnlyList<JobRow> rows)
     {
         if (_onCompleted is null)
@@ -304,6 +395,15 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
 
     [LoggerMessage(EventId = 2202, Level = LogLevel.Error, Message = "A job completion subscriber failed")]
     private partial void LogSubscriberFailed(Exception exception);
+
+    [LoggerMessage(EventId = 2204, Level = LogLevel.Warning, Message = "The database takes outcomes but refuses a batch of {Count} job completions; writing it in two halves to find the one it refuses")]
+    private partial void LogSplit(Exception exception, int count);
+
+    [LoggerMessage(EventId = 2205, Level = LogLevel.Error, Message = "The database refused the error of job {JobId} ({Kind}); the job's outcome was stored with a note in its place. The error was: {Error}")]
+    private partial void LogErrorRefused(Exception exception, long jobId, string kind, string error);
+
+    [LoggerMessage(EventId = 2206, Level = LogLevel.Error, Message = "The database takes outcomes but refuses that of job {JobId} ({Kind}), which ended as {State}; it is given up, and the job stays running until it is rescued")]
+    private partial void LogRefused(Exception exception, long jobId, string kind, JobState state);
 
     /// <summary>Logs an unexpected error in the batch completer's loop.</summary>
     [LoggerMessage(EventId = 2203, Level = LogLevel.Error, Message = "Storing job completions failed unexpectedly; the {Count} collected so far are kept, and writing is tried again in {Delay}")]

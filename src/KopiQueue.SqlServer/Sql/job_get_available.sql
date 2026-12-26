@@ -9,6 +9,9 @@
 -- "Now" is compared at the columns' precision. Storing SYSUTCDATETIME() in a datetime2(6) column rounds it, up to half
 -- a microsecond into the future; while the server clock has not moved on, the unrounded clock is then earlier than the
 -- stored time, and a job inserted for "now" would not be due yet. Rounding both sides keeps a later read at or after it.
+-- attempted_at always moves forward: it is what tells one run of a job from the next (design §5.7, step 5), and the
+-- server clock can stand still for longer than a snooze and a second fetch take. A job fetched again before the clock
+-- has passed its attempted_at gets that time and a microsecond.
 SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
 
 WITH locked AS (
@@ -22,7 +25,10 @@ WITH locked AS (
 UPDATE locked
 SET state        = 'running',
     attempt      = attempt + 1,
-    attempted_at = SYSUTCDATETIME(),
+    attempted_at = CASE
+        WHEN attempted_at >= CAST(SYSUTCDATETIME() AS datetime2(6)) THEN DATEADD(microsecond, 1, attempted_at)
+        ELSE SYSUTCDATETIME()
+    END,
     attempted_by = CASE
         WHEN attempted_by IS NULL THEN N'["' + STRING_ESCAPE(@client_id, 'json') + N'"]'
         ELSE (

@@ -79,6 +79,46 @@ public sealed class SqlServerJobStatementTests(SqlServerFixture db) : IClassFixt
         Assert.Equal(1, job.Attempt);
     }
 
+    /// <summary>
+    /// A run is told from the next by its <c>attempted_at</c> (design §5.7, step 5), and the server clock can stand still
+    /// for longer than a snooze and a second fetch take: CI saw two fetches of one job with the same time. A clock that
+    /// has not passed the job's <c>attempted_at</c> stands in for that here.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_job_started_again_before_the_clock_has_passed_its_attempted_at_gets_a_later_one(bool harness)
+    {
+        var (driver, schema) = await MigratedAsync();
+        var queue = "ahead" + harness;
+        await db.ExecuteAsync(
+            $"""
+            INSERT INTO [{schema}].kopi_job (args, kind, queue, attempted_at) VALUES
+                (N'{"{}"}', N'ahead', N'{queue}', '2099-01-01T00:00:00.000005'),
+                (N'{"{}"}', N'behind', N'{queue}', '2020-01-01T00:00:00')
+            """);
+        var before = DateTimeOffset.UtcNow.AddMinutes(-1);
+
+        List<JobRow> started = [];
+        if (harness)
+        {
+            foreach (var kind in new[] { "ahead", "behind" })
+            {
+                var id = (long)(await db.ScalarAsync($"SELECT id FROM [{schema}].kopi_job WHERE queue = N'{queue}' AND kind = N'{kind}'"))!;
+                started.Add((await driver.Executor().JobStartAsync(new JobStartParams { Id = id, ClientId = "c" }, Ct))!);
+            }
+        }
+        else
+        {
+            started.AddRange(await driver.Executor().JobGetAvailableAsync(new JobGetAvailableParams { Queue = queue, Max = 10, ClientId = "c" }, Ct));
+        }
+
+        var ahead = Assert.Single(started, j => j.Kind == "ahead");
+        var behind = Assert.Single(started, j => j.Kind == "behind");
+        Assert.Equal(new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(60), ahead.AttemptedAt); // a microsecond later
+        Assert.InRange(behind.AttemptedAt!.Value, before, DateTimeOffset.UtcNow.AddMinutes(1)); // the clock's time, as ever
+    }
+
     [Fact]
     public async Task Fetch_skips_a_job_another_transaction_holds_without_waiting()
     {

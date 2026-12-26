@@ -160,6 +160,46 @@ public abstract partial class DriverConformanceTests<TFixture>
         Assert.Equal((JobState.Completed, at), (done.State, done.FinalizedAt!.Value));
     }
 
+    /// <summary>
+    /// An exception's message can hold any character. One the database's JSON cannot hold must not make the outcome
+    /// impossible to store: the completer would try it for ever.
+    /// </summary>
+    [Theory]
+    [InlineData("nul \0 inside")]
+    [InlineData("lone high \ud83d surrogate")]
+    [InlineData("lone low \udc00 surrogate")]
+    public async Task An_error_with_a_character_json_cannot_hold_is_stored(string message)
+    {
+        var (executor, tx, jobs) = await RunningAsync(1);
+        await using var _ = tx;
+        var error = new AttemptError { At = Microseconds(DateTimeOffset.UtcNow), Attempt = 1, Error = message, Trace = message };
+
+        var row = Assert.Single(await executor.JobSetStateIfRunningManyAsync(
+            [new JobSetStateParams { Id = jobs[0].Id, State = JobState.Retryable, Error = error, ScheduledAt = Later }], Ct));
+
+        Assert.Equal(JobState.Retryable, row.State);
+        var stored = Assert.Single(row.Errors);
+        Assert.Equal(message.Length, stored.Error.Length); // each such character is kept or replaced by one other
+        Assert.Equal((message[..4], message[^5..]), (stored.Error[..4], stored.Error[^5..]));
+    }
+
+    /// <summary>
+    /// The completer writes an outcome for job -1 to ask whether the database takes outcomes at all, before it decides
+    /// that a batch which keeps failing holds an outcome the database refuses.
+    /// </summary>
+    [Fact]
+    public async Task An_outcome_for_job_minus_one_changes_nothing_and_returns_no_row()
+    {
+        var (executor, tx, jobs) = await RunningAsync(1);
+        await using var _ = tx;
+
+        var rows = await executor.JobSetStateIfRunningManyAsync(
+            [new JobSetStateParams { Id = -1, State = JobState.Completed, RanAttempt = 0, FinalizedAt = DateTimeOffset.UnixEpoch }], Ct);
+
+        Assert.Empty(rows);
+        Assert.Equal(JobState.Running, (await executor.JobGetByIdAsync(jobs[0].Id, Ct))!.State);
+    }
+
     [Fact]
     public async Task A_job_cancelled_while_running_is_cancelled_instead_of_run_again()
     {

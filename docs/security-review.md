@@ -53,6 +53,8 @@ Plan task 7.6 ([#70](https://github.com/sujanto-gaws/KopiQueue/issues/70)), revi
 - `JobErrorResult.Error` and `Trace` let the error handler replace what is recorded. An empty `Trace` records none.
 - Everything recorded is cut to 2,000 characters for the message (`AttemptError.MaxErrorLength`) and 8,000 for the trace (`MaxTraceLength`).
 
+**Traces:** the attempt's span first reported the exception's own message and `ToString()` even when the handler had replaced them, so a redacted secret still reached the tracing backend. The span now reports what is stored.
+
 **What is left:** the error handler doesn't run for `JobControl.Cancel`, snoozes or external cancels. A cancel reason comes from the app's own code, so it is only cut, not redactable. The user guide tells apps to keep secrets out of cancel reasons.
 
 ## NFR-SEC-04: least privilege

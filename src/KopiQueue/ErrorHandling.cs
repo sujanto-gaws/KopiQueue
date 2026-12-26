@@ -103,7 +103,8 @@ public sealed class JobErrorResult
     /// <remarks>
     /// Whatever is recorded is cut to <see cref="AttemptError.MaxErrorLength"/> characters. The handler doesn't run for
     /// a cancel or snooze from a worker, or for an external cancel; their messages are recorded as they are, within the
-    /// same limit.
+    /// same limit. When this or <see cref="Trace"/> is set, the attempt's span reports what is recorded and not the
+    /// exception's own message and stack trace.
     /// </remarks>
     public string? Error { get; init; }
 
