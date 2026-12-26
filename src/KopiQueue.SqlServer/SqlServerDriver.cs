@@ -109,6 +109,8 @@ public sealed class SqlServerDriver : IKopiDriver
     /// <summary>SQL Server has no LISTEN/NOTIFY, so there is no listener and clients poll (FR-DB-04).</summary>
     IKopiListener? IKopiDriver.CreateListener() => null;
 
+    DriverErrorKind IKopiDriver.ClassifyError(Exception exception) => SqlServerErrors.Classify(exception);
+
     IKopiExecutor IKopiDriver.GetExecutor() => new SqlServerExecutor(_statements, Connections, _pooledSessions, transaction: null);
 
     IKopiExecutor IKopiDriver.GetExecutor(DbTransaction transaction)

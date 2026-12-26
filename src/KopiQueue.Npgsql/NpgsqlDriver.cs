@@ -107,6 +107,8 @@ public sealed class NpgsqlDriver : IKopiDriver
 
     IKopiListener? IKopiDriver.CreateListener() => _listener;
 
+    DriverErrorKind IKopiDriver.ClassifyError(Exception exception) => NpgsqlErrors.Classify(exception);
+
     IKopiExecutor IKopiDriver.GetExecutor() => new NpgsqlExecutor(_statements, _dataSource, transaction: null);
 
     IKopiExecutor IKopiDriver.GetExecutor(DbTransaction transaction)
