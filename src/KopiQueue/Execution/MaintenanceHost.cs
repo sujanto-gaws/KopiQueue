@@ -58,6 +58,7 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
     private readonly KopiTracing _tracing;
+    private readonly KopiMetrics? _metrics;
     private readonly SemaphoreSlim _transition = new(1, 1);
     private CancellationTokenSource? _stop;
     private Task[] _loops = [];
@@ -67,7 +68,8 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
         MaintenanceHostOptions? options = null,
         TimeProvider? timeProvider = null,
         ILogger<MaintenanceHost>? logger = null,
-        KopiTracing? tracing = null)
+        KopiTracing? tracing = null,
+        KopiMetrics? metrics = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         foreach (var service in services)
@@ -82,6 +84,7 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
         _time = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger<MaintenanceHost>.Instance;
         _tracing = tracing ?? KopiTracing.Default;
+        _metrics = metrics;
     }
 
     /// <summary>Whether the services are running, that is, whether this client leads.</summary>
@@ -204,17 +207,34 @@ internal sealed partial class MaintenanceHost : IAsyncDisposable
     private async Task<int> RunBatchAsync(IMaintenanceService service, CancellationToken stop)
     {
         using var span = _tracing.StartMaintenance(service.Name);
+        var started = _time.GetTimestamp();
         try
         {
             var handled = await service.RunBatchAsync(stop).ConfigureAwait(false);
             span?.SetTag("kopi.maintenance.handled", handled);
+            Measure(service, started);
             return handled;
         }
         catch (Exception e) when (!stop.IsCancellationRequested)
         {
             _tracing.Fail(span, e);
+            Measure(service, started);
             throw;
         }
+    }
+
+    /// <summary>Records how long a batch took; one that a stop cut short is not recorded. A metrics listener that throws must not fail the batch.</summary>
+    private void Measure(IMaintenanceService service, long started)
+    {
+#pragma warning disable CA1031
+        try
+        {
+            _metrics?.MaintenanceRan(service.Name, _time.GetElapsedTime(started));
+        }
+        catch (Exception)
+        {
+        }
+#pragma warning restore CA1031
     }
 
     private TimeSpan Jittered(TimeSpan interval) =>

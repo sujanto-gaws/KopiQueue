@@ -122,7 +122,7 @@ public abstract class HostingTests<TFixture>(TFixture db)
 
         var report = await HealthAsync(host, r => r.Status == HealthStatus.Healthy);
 
-        Assert.Equal(3, report.Entries.Count);
+        Assert.Equal(4, report.Entries.Count);
         Assert.Equal(db.HasNotifications, report.Entries["kopiqueue-notifier"].Data.ContainsKey("connected"));
         await host.StopAsync(Ct);
     }

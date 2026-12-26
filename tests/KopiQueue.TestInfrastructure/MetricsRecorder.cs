@@ -62,8 +62,16 @@ internal sealed class MetricsRecorder : IMeterFactory
         _meter?.Dispose();
     }
 
+    /// <summary>An instrument whose measurements throw, as a faulty listener of the application's would.</summary>
+    public string? Throws { get; init; }
+
     private void Record(Instrument instrument, double value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
+        if (instrument.Name == Throws)
+        {
+            throw new InvalidOperationException("The listener failed.");
+        }
+
         var sorted = tags.ToArray().OrderBy(t => t.Key, StringComparer.Ordinal).Select(t => $"{t.Key}={t.Value}");
         _recorded.Enqueue(new RecordedMetric(instrument.Name, value, string.Join(',', sorted)));
     }

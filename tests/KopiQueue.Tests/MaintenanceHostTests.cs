@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using KopiQueue.Execution;
+using KopiQueue.TestInfrastructure;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
@@ -124,6 +125,23 @@ public sealed class MaintenanceHostTests
         await Settle(time, Interval - Step - Step);
 
         Assert.Equal(2, service.Batches);
+    }
+
+    [Fact]
+    public async Task Each_batch_records_how_long_it_took_by_service_whether_or_not_it_failed()
+    {
+        var time = new FakeTimeProvider();
+        using var recorder = new MetricsRecorder();
+        var (rescuer, failing) = (new FakeService(time, "rescuer"), new FakeService(time, "failing") { Fails = true });
+        await using var host = new MaintenanceHost([rescuer, failing], timeProvider: time, metrics: new KopiMetrics(recorder, "testdb"));
+
+        await host.OnLeadershipChangedAsync(true, Ct);
+        await AdvanceUntil(time, () => rescuer.Batches >= 2 && failing.Batches >= 2);
+        await host.OnLeadershipChangedAsync(false, Ct);
+
+        var byService = recorder.Of("kopi.maintenance.duration").GroupBy(r => r.Tags).ToDictionary(g => g.Key, g => g.Count());
+        Assert.Equal(["db.system.name=testdb,service=failing", "db.system.name=testdb,service=rescuer"], byService.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal((rescuer.Batches, failing.Batches), (byService["db.system.name=testdb,service=rescuer"], byService["db.system.name=testdb,service=failing"]));
     }
 
     [Fact]

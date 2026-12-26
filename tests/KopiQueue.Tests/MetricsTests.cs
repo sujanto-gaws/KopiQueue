@@ -129,6 +129,20 @@ public sealed class MetricsTests
     }
 
     [Fact]
+    public void Clients_that_share_a_meter_report_their_unstored_outcomes_together_and_the_oldest_of_them()
+    {
+        using var recorder = new MetricsRecorder();
+        var (first, second, other) = (new KopiMetrics(recorder, "one"), new KopiMetrics(recorder, "one"), new KopiMetrics(recorder, "two"));
+
+        using var a = first.Observe(() => false, () => [], () => (3, TimeSpan.FromSeconds(2)));
+        using var b = second.Observe(() => false, () => [], () => (4, TimeSpan.FromSeconds(90)));
+        using var c = other.Observe(() => false, () => []);
+
+        Assert.Equal(new Dictionary<string, double> { ["db.system.name=one"] = 7, ["db.system.name=two"] = 0 }, recorder.Observe("kopi.completions.pending"));
+        Assert.Equal(new Dictionary<string, double> { ["db.system.name=one"] = 90, ["db.system.name=two"] = 0 }, recorder.Observe("kopi.completions.oldest_age"));
+    }
+
+    [Fact]
     public async Task A_client_reports_its_workers_and_leadership_only_while_it_works()
     {
         using var metrics = new MetricsRecorder();
@@ -146,8 +160,11 @@ public sealed class MetricsTests
             new Dictionary<string, double> { ["db.system.name=testdb,queue=a"] = 0, ["db.system.name=testdb,queue=b"] = 0 },
             metrics.Observe("kopi.workers.active"));
         Assert.Equal(new Dictionary<string, double> { ["db.system.name=testdb"] = 0 }, metrics.Observe("kopi.leader.is_leader"));
+        Assert.Equal(new Dictionary<string, double> { ["db.system.name=testdb"] = 0 }, metrics.Observe("kopi.completions.pending"));
+        Assert.Equal(new Dictionary<string, double> { ["db.system.name=testdb"] = 0 }, metrics.Observe("kopi.completions.oldest_age"));
 
         await client.StopAsync(Ct);
+        Assert.Empty(metrics.Observe("kopi.completions.pending"));
         Assert.Empty(metrics.Observe("kopi.workers.active"));
         Assert.Empty(metrics.Observe("kopi.leader.is_leader"));
     }

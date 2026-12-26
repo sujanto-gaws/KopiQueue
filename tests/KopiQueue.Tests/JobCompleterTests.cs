@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using KopiQueue.Drivers;
 using KopiQueue.Execution;
+using KopiQueue.TestInfrastructure;
 using Microsoft.Extensions.Time.Testing;
 
 namespace KopiQueue.Tests;
@@ -480,6 +481,105 @@ public sealed class JobCompleterTests
         Assert.Equal([1L, 2L, 3L, 4L], driver.Batches[0].Select(p => p.Id)); // whole, once the database is back
         Assert.Equal(10 / JobCompleter.ProbeAfterFailures, driver.Probes);
         Assert.Equal((10, 0, 0, 0), (log.Count(2200), log.Count(2204), log.Count(2205), log.Count(2206)));
+    }
+
+    [Fact]
+    public async Task Failed_writes_splits_and_an_outcome_that_is_given_up_are_counted()
+    {
+        var (driver, time) = (new FakeDriver { Refuses = p => p.Id == 5 }, new FakeTimeProvider());
+        using var recorder = new MetricsRecorder();
+        var reported = new ConcurrentQueue<long>();
+        await using var completer = JobCompleter.Create(
+            CompleterKind.Batch,
+            driver,
+            new JobCompleterOptions { MaxBatchSize = 8, RetryMinDelay = Step, RetryMaxDelay = Step },
+            c => c.ToList().ForEach(j => reported.Enqueue(j.Completion.Job.Id)),
+            time,
+            metrics: new KopiMetrics(recorder, "testdb"));
+        await completer.StartAsync(Ct);
+
+        for (long id = 1; id <= 8; id++)
+        {
+            await completer.CompleteAsync(Completion(id), Ct);
+        }
+
+        await AdvanceUntil(time, () => recorder.Of("kopi.completions.abandoned").Count == 1);
+        await AdvanceUntil(time, () => reported.Count == 7);
+
+        Assert.Equal(new RecordedMetric("kopi.completions.abandoned", 1, "db.system.name=testdb,reason=refused"), Assert.Single(recorder.Of("kopi.completions.abandoned")));
+        Assert.Equal(3, recorder.Totals("kopi.completions.batch_splits")["db.system.name=testdb"]); // 8, then 4, then 2
+        var failures = Assert.Single(recorder.Totals("kopi.completions.write_failures"));
+        Assert.Equal("db.system.name=testdb,error.class=unknown,error.type=System.InvalidOperationException", failures.Key);
+        Assert.Equal(driver.Calls - driver.Batches.Count, failures.Value);
+        Assert.Equal((0, TimeSpan.Zero), (completer.Pending, completer.OldestPendingAge));
+    }
+
+    [Theory]
+    [InlineData("Batch")]
+    [InlineData("Async")]
+    public async Task Outcomes_are_pending_and_age_for_as_long_as_their_writes_fail(string kind)
+    {
+        var driver = new FakeDriver { FailNext = int.MaxValue, Failure = () => new TimeoutException("read-only"), Classify = Kind };
+        var time = new FakeTimeProvider();
+        using var recorder = new MetricsRecorder();
+        await using var completer = JobCompleter.Create(
+            Enum.Parse<CompleterKind>(kind), driver, new JobCompleterOptions { RetryMinDelay = Step, RetryMaxDelay = Step }, null, time, metrics: new KopiMetrics(recorder, null));
+        await completer.StartAsync(Ct);
+        var none = completer.GetHealth();
+
+        await completer.CompleteAsync(Completion(1) with { CompletingTimestamp = time.GetTimestamp() }, Ct);
+        time.Advance(TimeSpan.FromSeconds(30));
+        await completer.CompleteAsync(Completion(2) with { CompletingTimestamp = time.GetTimestamp() }, Ct);
+        await AdvanceUntil(time, () => driver.Calls >= 4);
+        time.Advance(TimeSpan.FromSeconds(40));
+        var failing = completer.GetHealth();
+
+        driver.FailNext = 0;
+        await AdvanceUntil(time, () => completer.Pending == 0);
+        var stored = completer.GetHealth();
+
+        Assert.Equal(new CompleterHealth(0, TimeSpan.Zero, 0, null), none);
+        Assert.Equal(2, failing.Pending);
+        Assert.InRange(failing.OldestPendingAge, TimeSpan.FromSeconds(70), TimeSpan.FromSeconds(80)); // the first one's, not the second's
+        Assert.True(failing.FailedWrites >= 4);
+        Assert.IsType<TimeoutException>(failing.LastError);
+        Assert.Equal(new CompleterHealth(0, TimeSpan.Zero, 0, null), stored);
+        Assert.Equal("error.class=transient,error.type=System.TimeoutException", Assert.Single(recorder.Totals("kopi.completions.write_failures")).Key);
+        Assert.Empty(recorder.Of("kopi.completions.abandoned"));
+    }
+
+    [Theory]
+    [InlineData("Batch")]
+    [InlineData("Async")]
+    public async Task Outcomes_that_a_hard_stop_abandons_are_counted_and_no_longer_pending(string kind)
+    {
+        var (driver, time) = (new FakeDriver { FailNext = int.MaxValue }, new FakeTimeProvider());
+        using var recorder = new MetricsRecorder();
+        var completer = JobCompleter.Create(Enum.Parse<CompleterKind>(kind), driver, null, null, time, metrics: new KopiMetrics(recorder, null));
+        await completer.StartAsync(Ct);
+        await completer.CompleteAsync(Completion(1), Ct);
+        await completer.CompleteAsync(Completion(2), Ct);
+        await AdvanceUntil(time, () => driver.Calls >= 2 && completer.Pending == 2);
+
+        await completer.DisposeAsync();
+
+        Assert.Equal(2, Assert.Single(recorder.Totals("kopi.completions.abandoned"), t => t.Key == "reason=stopped").Value);
+        Assert.Equal(0, completer.Pending);
+    }
+
+    [Fact]
+    public async Task A_metrics_listener_that_throws_does_not_stop_the_completer()
+    {
+        var (driver, time) = (new FakeDriver { FailNext = 2 }, new FakeTimeProvider());
+        using var recorder = new MetricsRecorder { Throws = "kopi.completions.write_failures" };
+        await using var completer = JobCompleter.Create(
+            CompleterKind.Batch, driver, new JobCompleterOptions { RetryMinDelay = Step, RetryMaxDelay = Step }, null, time, metrics: new KopiMetrics(recorder, null));
+        await completer.StartAsync(Ct);
+
+        await completer.CompleteAsync(Completion(1), Ct);
+        await AdvanceUntil(time, () => driver.Batches.Count == 1);
+
+        Assert.Equal(3, driver.Calls);
     }
 
     private static JobCompleter Batch(

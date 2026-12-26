@@ -72,13 +72,18 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
     private readonly Action<IReadOnlyList<CompletedJob>>? _onCompleted;
     private readonly CancellationTokenSource _abort = new();
     private readonly ILogger _logger;
+    private readonly KopiMetrics? _metrics;
+    private readonly ConcurrentDictionary<JobCompletion, byte> _tracked = new(ReferenceEqualityComparer.Instance);
+    private int _failedWrites;
+    private volatile Exception? _lastError;
 
     protected JobCompleter(
         IKopiDriver driver,
         JobCompleterOptions? options,
         Action<IReadOnlyList<CompletedJob>>? onCompleted,
         TimeProvider? timeProvider,
-        ILogger? logger)
+        ILogger? logger,
+        KopiMetrics? metrics)
     {
         ArgumentNullException.ThrowIfNull(driver);
         _driver = driver;
@@ -88,6 +93,7 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
         _onCompleted = onCompleted;
         Time = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger.Instance;
+        _metrics = metrics;
         MaxBatchSize = Math.Min(Options.MaxBatchSize, driver.Capabilities.MaxRowsPerStatement ?? int.MaxValue);
     }
 
@@ -100,6 +106,42 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
     /// <summary>Cancelled by a hard stop: pending writes are abandoned.</summary>
     protected CancellationToken Abort => _abort.Token;
 
+    /// <summary>How many outcomes were taken and are not yet stored, given up or abandoned.</summary>
+    internal virtual int Pending => _tracked.Count;
+
+    /// <summary>
+    /// How long the oldest of them has waited since its attempt handed it over; zero when there is none. In normal work
+    /// this is the flush interval plus one write. It grows for as long as the database takes no outcomes.
+    /// </summary>
+    internal TimeSpan OldestPendingAge =>
+        Oldest is { CompletingTimestamp: not 0 } oldest ? Time.GetElapsedTime(oldest.CompletingTimestamp) : TimeSpan.Zero;
+
+    /// <summary>The pending outcome that was handed over first, if any says when it was.</summary>
+    protected virtual JobCompletion? Oldest
+    {
+        get
+        {
+            JobCompletion? oldest = null;
+            foreach (var (completion, _) in _tracked)
+            {
+                if (completion.CompletingTimestamp != 0 && (oldest is null || completion.CompletingTimestamp < oldest.CompletingTimestamp))
+                {
+                    oldest = completion;
+                }
+            }
+
+            return oldest;
+        }
+    }
+
+    /// <summary>What is pending and whether writes fail, for the health check and the metrics. Uses no connection.</summary>
+    internal CompleterHealth GetHealth() => new(Pending, OldestPendingAge, Volatile.Read(ref _failedWrites), _lastError);
+
+    /// <summary>Counts <paramref name="completion"/> as pending until <see cref="Untrack"/>.</summary>
+    protected void Track(JobCompletion completion) => _tracked.TryAdd(completion, 0);
+
+    protected void Untrack(JobCompletion completion) => _tracked.TryRemove(completion, out _);
+
     /// <summary>Creates a completer of <paramref name="kind"/>.</summary>
     public static JobCompleter Create(
         CompleterKind kind,
@@ -107,11 +149,12 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
         JobCompleterOptions? options = null,
         Action<IReadOnlyList<CompletedJob>>? onCompleted = null,
         TimeProvider? timeProvider = null,
-        ILogger<JobCompleter>? logger = null) => kind switch
+        ILogger<JobCompleter>? logger = null,
+        KopiMetrics? metrics = null) => kind switch
         {
-            CompleterKind.Batch => new BatchJobCompleter(driver, options, onCompleted, timeProvider, logger),
-            CompleterKind.Async => new AsyncJobCompleter(driver, options, onCompleted, timeProvider, logger),
-            CompleterKind.Inline => new InlineJobCompleter(driver, options, onCompleted, timeProvider, logger),
+            CompleterKind.Batch => new BatchJobCompleter(driver, options, onCompleted, timeProvider, logger, metrics),
+            CompleterKind.Async => new AsyncJobCompleter(driver, options, onCompleted, timeProvider, logger, metrics),
+            CompleterKind.Inline => new InlineJobCompleter(driver, options, onCompleted, timeProvider, logger, metrics),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
         };
 
@@ -153,13 +196,33 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
     {
     }
 
-    /// <summary>Logs completions abandoned at a hard stop.</summary>
+    /// <summary>Logs and counts completions abandoned at a hard stop.</summary>
     protected void Abandoned(int count)
     {
         if (count > 0)
         {
             LogAbandoned(count);
+            Measure(m => m.CompletionsAbandoned(count, KopiMetrics.AbandonedStopped));
         }
+    }
+
+    /// <summary>Records a metric. A metrics listener that throws must not stop the completer or undo a write.</summary>
+    private void Measure(Action<KopiMetrics> record)
+    {
+        if (_metrics is null)
+        {
+            return;
+        }
+
+#pragma warning disable CA1031
+        try
+        {
+            record(_metrics);
+        }
+        catch (Exception)
+        {
+        }
+#pragma warning restore CA1031
     }
 
     /// <summary>Writes <paramref name="batch"/>, retrying with backoff until it succeeds or a hard stop abandons it.</summary>
@@ -192,8 +255,7 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
         var refusals = 0;
         for (var failures = 1; ; failures++)
         {
-            var (rows, error) = await TryWriteAsync(parameters, failures, delay).ConfigureAwait(false);
-            var kind = Classify(error);
+            var (rows, error, kind) = await TryWriteAsync(parameters, failures, delay).ConfigureAwait(false);
             if (kind == DriverErrorKind.Transient)
             {
                 refusals = 0;
@@ -204,8 +266,7 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
                 if (kind != DriverErrorKind.Data)
                 {
                     // Once more: the database may have come back between the failure and the probe.
-                    (rows, error) = await TryWriteAsync(parameters, failures, delay).ConfigureAwait(false);
-                    kind = Classify(error);
+                    (rows, error, kind) = await TryWriteAsync(parameters, failures, delay).ConfigureAwait(false);
                 }
 
                 if (error is not null && kind != DriverErrorKind.Transient)
@@ -236,7 +297,7 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
 
             if (error is null || !await RetryDelay.WaitAsync(delay, Time, Abort).ConfigureAwait(false))
             {
-                LogAbandoned(batch.Count);
+                Abandoned(batch.Count);
                 return false;
             }
 
@@ -284,24 +345,34 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
         [new JobSetStateParams { Id = -1, State = JobState.Completed, RanAttempt = 0, FinalizedAt = DateTimeOffset.UnixEpoch }];
 
     /// <summary>Tries the write once.</summary>
-    /// <returns>The rows when written; the error when the write failed; neither when a hard stop ended it.</returns>
-    private async Task<(IReadOnlyList<JobRow>? Rows, Exception? Error)> TryWriteAsync(JobSetStateParams[] parameters, int @try, TimeSpan delay)
+    /// <returns>
+    /// The rows when written; the error, and what the driver makes of it, when the write failed; neither when a hard stop ended it.
+    /// </returns>
+    private async Task<(IReadOnlyList<JobRow>? Rows, Exception? Error, DriverErrorKind Kind)> TryWriteAsync(
+        JobSetStateParams[] parameters, int @try, TimeSpan delay)
     {
         try
         {
-            return (await _driver.GetExecutor().JobSetStateIfRunningManyAsync(parameters, Abort).ConfigureAwait(false), null);
+            var rows = await _driver.GetExecutor().JobSetStateIfRunningManyAsync(parameters, Abort).ConfigureAwait(false);
+            Volatile.Write(ref _failedWrites, 0);
+            _lastError = null;
+            return (rows, null, DriverErrorKind.Unknown);
         }
         catch (Exception) when (Abort.IsCancellationRequested)
         {
             // A provider can report a command the stop cancelled as its own error (SqlClient: a SqlException), not a cancellation.
-            return (null, null);
+            return (null, null, DriverErrorKind.Unknown);
         }
 #pragma warning disable CA1031 // A failed write (the database is down, say) is retried, never dropped or thrown at the executor.
         catch (Exception e)
 #pragma warning restore CA1031
         {
             LogWriteFailed(e, parameters.Length, @try, delay);
-            return (null, e);
+            var kind = Classify(e);
+            Interlocked.Increment(ref _failedWrites);
+            _lastError = e;
+            Measure(m => m.CompletionWriteFailed(e, kind));
+            return (null, e, kind);
         }
     }
 
@@ -325,6 +396,7 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
     private async Task<bool> WriteHalvesAsync(IReadOnlyList<JobCompletion> batch, Exception error)
     {
         LogSplit(error, batch.Count);
+        Measure(m => m.CompletionBatchSplit());
         var half = batch.Count / 2;
         var first = await WriteAsync([.. batch.Take(half)], suspect: true).ConfigureAwait(false);
         var second = await WriteAsync([.. batch.Skip(half)], suspect: true).ConfigureAwait(false);
@@ -345,7 +417,7 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
         if (completion.Error is { } refused && refused.Error != RefusedErrorMessage)
         {
             var plain = completion with { Error = refused with { Error = RefusedErrorMessage, Trace = null } };
-            var (rows, plainError) = await TryWriteAsync([ToParams(plain)], 1, TimeSpan.Zero).ConfigureAwait(false);
+            var (rows, plainError, plainKind) = await TryWriteAsync([ToParams(plain)], 1, TimeSpan.Zero).ConfigureAwait(false);
             if (rows is not null)
             {
                 LogErrorRefused(error, completion.Job.Id, completion.Job.Kind, refused.Error);
@@ -353,13 +425,14 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
                 return true;
             }
 
-            if (plainError is null || Classify(plainError) == DriverErrorKind.Transient)
+            if (plainError is null || plainKind == DriverErrorKind.Transient)
             {
                 return null;
             }
         }
 
         LogRefused(error, completion.Job.Id, completion.Job.Kind, completion.State);
+        Measure(m => m.CompletionsAbandoned(1, KopiMetrics.AbandonedRefused));
         return false;
     }
 
@@ -479,13 +552,26 @@ internal abstract partial class JobCompleter : IJobCompleter, IStartStopService,
 
 /// <summary>Writes each completion before returning (design §5.3, <c>Inline</c>).</summary>
 internal sealed class InlineJobCompleter(
-    IKopiDriver driver, JobCompleterOptions? options, Action<IReadOnlyList<CompletedJob>>? onCompleted, TimeProvider? timeProvider, ILogger? logger)
-    : JobCompleter(driver, options, onCompleted, timeProvider, logger)
+    IKopiDriver driver,
+    JobCompleterOptions? options,
+    Action<IReadOnlyList<CompletedJob>>? onCompleted,
+    TimeProvider? timeProvider,
+    ILogger? logger,
+    KopiMetrics? metrics = null)
+    : JobCompleter(driver, options, onCompleted, timeProvider, logger, metrics)
 {
     public override async ValueTask CompleteAsync(JobCompletion completion, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(completion);
-        await WriteAsync([completion]).ConfigureAwait(false);
+        Track(completion);
+        try
+        {
+            await WriteAsync([completion]).ConfigureAwait(false);
+        }
+        finally
+        {
+            Untrack(completion);
+        }
     }
 
     /// <summary>Writes happen on the callers' tasks; the producers' stop waits for those.</summary>
@@ -499,15 +585,30 @@ internal sealed class AsyncJobCompleter : JobCompleter
     private readonly ConcurrentDictionary<Task, byte> _writes = new();
 
     public AsyncJobCompleter(
-        IKopiDriver driver, JobCompleterOptions? options, Action<IReadOnlyList<CompletedJob>>? onCompleted, TimeProvider? timeProvider, ILogger? logger)
-        : base(driver, options, onCompleted, timeProvider, logger) =>
+        IKopiDriver driver,
+        JobCompleterOptions? options,
+        Action<IReadOnlyList<CompletedJob>>? onCompleted,
+        TimeProvider? timeProvider,
+        ILogger? logger,
+        KopiMetrics? metrics = null)
+        : base(driver, options, onCompleted, timeProvider, logger, metrics) =>
         _slots = new SemaphoreSlim(Options.MaxConcurrentWrites, Options.MaxConcurrentWrites);
 
     /// <summary>Returns once the write has started; waits first while the most writes are running (back-pressure).</summary>
     public override async ValueTask CompleteAsync(JobCompletion completion, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(completion);
-        await _slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        Track(completion); // from here: an outcome that waits for a slot is not stored either
+        try
+        {
+            await _slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            Untrack(completion);
+            throw;
+        }
+
         var write = Task.Run(async () =>
         {
             try
@@ -516,6 +617,7 @@ internal sealed class AsyncJobCompleter : JobCompleter
             }
             finally
             {
+                Untrack(completion);
                 _slots.Release();
             }
         }, CancellationToken.None);
@@ -538,10 +640,17 @@ internal sealed class BatchJobCompleter : JobCompleter
     private readonly Channel<JobCompletion> _channel;
     private readonly Lock _lock = new();
     private Task? _loop;
+    private volatile int _inHand;
+    private volatile JobCompletion? _oldestInHand;
 
     public BatchJobCompleter(
-        IKopiDriver driver, JobCompleterOptions? options, Action<IReadOnlyList<CompletedJob>>? onCompleted, TimeProvider? timeProvider, ILogger? logger)
-        : base(driver, options, onCompleted, timeProvider, logger)
+        IKopiDriver driver,
+        JobCompleterOptions? options,
+        Action<IReadOnlyList<CompletedJob>>? onCompleted,
+        TimeProvider? timeProvider,
+        ILogger? logger,
+        KopiMetrics? metrics = null)
+        : base(driver, options, onCompleted, timeProvider, logger, metrics)
     {
         var capacity = Options.Capacity ?? (2 * MaxBatchSize);
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1, nameof(options));
@@ -552,8 +661,11 @@ internal sealed class BatchJobCompleter : JobCompleter
         });
     }
 
-    /// <summary>How many completions wait to be written.</summary>
-    public int Pending => _channel.Reader.Count;
+    /// <summary>The completions that wait in the queue, and those of the batch that is collected or written now.</summary>
+    internal override int Pending => _channel.Reader.Count + _inHand;
+
+    /// <summary>The first of the batch in hand, or else the next in the queue: both are in the order they were taken.</summary>
+    protected override JobCompletion? Oldest => _oldestInHand ?? (_channel.Reader.TryPeek(out var next) ? next : null);
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
@@ -614,8 +726,10 @@ internal sealed class BatchJobCompleter : JobCompleter
 
                 if (batch.Count > 0)
                 {
+                    InHand(batch);
                     await WriteAsync([.. batch]).ConfigureAwait(false);
                     batch.Clear();
+                    InHand(batch);
                 }
             }
 #pragma warning disable CA1031 // Without this loop, no outcome would be stored any more.
@@ -631,6 +745,15 @@ internal sealed class BatchJobCompleter : JobCompleter
         }
 
         Abandoned(batch.Count + _channel.Reader.Count);
+        batch.Clear();
+        InHand(batch);
+    }
+
+    /// <summary>Publishes what the loop holds, for <see cref="Pending"/> and <see cref="Oldest"/>.</summary>
+    private void InHand(List<JobCompletion> batch)
+    {
+        _oldestInHand = batch.Count > 0 ? batch[0] : null;
+        _inHand = batch.Count;
     }
 
     /// <summary>Collects completions until the batch is full or the flush interval has passed, by a clock that never goes back.</summary>
@@ -643,6 +766,8 @@ internal sealed class BatchJobCompleter : JobCompleter
             {
                 batch.Add(completion);
             }
+
+            InHand(batch);
 
             var left = Options.FlushInterval - Time.GetElapsedTime(started);
             if (batch.Count >= MaxBatchSize || left <= TimeSpan.Zero || !await WaitToReadAsync(left).ConfigureAwait(false))

@@ -77,6 +77,44 @@ internal sealed class KopiQueueProducersHealthCheck(KopiClient client) : IHealth
 }
 
 /// <summary>
+/// Whether the client stores the outcomes of finished attempts (FR-OBS-05, NFR-REL-04). The database can answer reads
+/// while it takes no outcomes: it is read-only after a failover, its disk is full, or the client may not write.
+/// </summary>
+internal sealed class KopiQueueCompleterHealthCheck(KopiClient client) : IHealthCheck
+{
+    /// <summary>
+    /// An outcome that has waited for longer than this counts as stuck. A write takes milliseconds, and the drivers'
+    /// commands time out after 30 s by default, so only writes that fail again and again keep one for this long.
+    /// </summary>
+    internal static readonly TimeSpan StuckAfter = TimeSpan.FromMinutes(1);
+
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Check(client.GetHealth(), context.Registration.FailureStatus));
+
+    internal static HealthCheckResult Check(ClientHealth health, HealthStatus failure)
+    {
+        if (health.Completer is not { } completer)
+        {
+            return HealthCheckResult.Healthy("The client is not working jobs, so it has no outcomes to store.");
+        }
+
+        var data = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["pending"] = completer.Pending,
+            ["oldestPendingSeconds"] = completer.OldestPendingAge.TotalSeconds,
+            ["failedWrites"] = completer.FailedWrites,
+        };
+        return completer.OldestPendingAge > StuckAfter
+            ? new HealthCheckResult(
+                failure,
+                $"{completer.Pending} outcomes of finished attempts are not stored, the oldest for more than a minute. Their jobs stay running until they are.",
+                completer.LastError,
+                data)
+            : HealthCheckResult.Healthy("Outcomes are stored as jobs finish.", data);
+    }
+}
+
+/// <summary>
 /// Whether the client gets notifications (FR-OBS-05, NFR-REL-04a). Without them it still polls, so its registration's
 /// failure status is <see cref="HealthStatus.Degraded"/>.
 /// </summary>
