@@ -137,8 +137,10 @@ public interface IKopiExecutor
     /// <summary>
     /// The rescuer's candidates: up to <see cref="JobListStuckParams.Max"/> jobs that are
     /// <see cref="JobState.Running"/> and whose <see cref="JobRow.AttemptedAt"/> is more than
-    /// <see cref="JobListStuckParams.StuckAfter"/> before the database's now, oldest attempt first. Nothing is locked or
-    /// changed.
+    /// <see cref="JobListStuckParams.StuckAfter"/> before the database's now, oldest attempt first (by
+    /// <see cref="JobRow.AttemptedAt"/>, then <see cref="JobRow.Id"/>). With
+    /// <see cref="JobListStuckParams.AfterAttemptedAt"/>, only the jobs that follow that one in this order, so a caller
+    /// can read every candidate in pages. Nothing is locked or changed.
     /// </summary>
     /// <returns>The candidates, and the database's now that they were judged by.</returns>
     Task<JobListStuckResult> JobListStuckAsync(JobListStuckParams parameters, CancellationToken cancellationToken);
@@ -463,6 +465,15 @@ public sealed class JobListStuckParams
 
     /// <summary>The most jobs to list: at least 1.</summary>
     public required int Max { get; init; }
+
+    /// <summary>
+    /// The <see cref="JobRow.AttemptedAt"/> of the last job of the page before, to list the jobs after it; with
+    /// <see cref="AfterId"/>. <c>null</c>, the default, lists from the oldest attempt.
+    /// </summary>
+    public DateTimeOffset? AfterAttemptedAt { get; init; }
+
+    /// <summary>The <see cref="JobRow.Id"/> of the last job of the page before. Used only with <see cref="AfterAttemptedAt"/>.</summary>
+    public long AfterId { get; init; }
 }
 
 /// <summary>What <see cref="IKopiExecutor.JobListStuckAsync"/> found.</summary>

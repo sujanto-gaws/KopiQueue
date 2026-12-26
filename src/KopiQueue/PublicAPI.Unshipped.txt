@@ -19,3 +19,7 @@ KopiQueue.JobErrorResult.Error.get -> string?
 KopiQueue.JobErrorResult.Error.init -> void
 KopiQueue.JobErrorResult.Trace.get -> string?
 KopiQueue.JobErrorResult.Trace.init -> void
+[KQ0001]KopiQueue.Drivers.JobListStuckParams.AfterAttemptedAt.get -> System.DateTimeOffset?
+[KQ0001]KopiQueue.Drivers.JobListStuckParams.AfterAttemptedAt.init -> void
+[KQ0001]KopiQueue.Drivers.JobListStuckParams.AfterId.get -> long
+[KQ0001]KopiQueue.Drivers.JobListStuckParams.AfterId.init -> void

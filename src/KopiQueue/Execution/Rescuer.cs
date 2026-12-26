@@ -34,7 +34,7 @@ internal sealed class RescuerOptions
     /// <summary>How long to wait after a batch that was not full. Default: 1 minute.</summary>
     public TimeSpan Interval { get; init; } = TimeSpan.FromMinutes(1);
 
-    /// <summary>The most jobs one batch looks at. Default: 1,000.</summary>
+    /// <summary>The most jobs one statement reads or rescues. Default: 1,000.</summary>
     public int BatchSize { get; init; } = 1_000;
 }
 
@@ -43,6 +43,12 @@ internal sealed class RescuerOptions
 /// client running them crashed or lost its connection. Runs on the leader every minute, in batches of up to 1,000.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Each run reads every candidate, a page of <see cref="RescuerOptions.BatchSize"/> at a time, and rescues the stuck ones
+/// of each page before it reads the next. The driver lists candidates by age alone, and a job with a longer timeout, or
+/// none, stays a candidate for as long as it runs. If a run looked only at the oldest page, a page full of such jobs
+/// would hide every stuck job behind it, run after run.
+/// </para>
 /// <para>
 /// A job is stuck when its attempt started, by the database's clock, more than the longer of
 /// <see cref="RescuerOptions.RescueStuckJobsAfter"/> and its effective timeout ago. The effective timeout is resolved as
@@ -85,15 +91,46 @@ internal sealed partial class Rescuer : IMaintenanceService
 
     public int BatchSize => _options.BatchSize;
 
+    /// <summary>Reads every candidate, page by page, and rescues the stuck ones.</summary>
+    /// <returns>The jobs rescued or discarded, over all pages: this can be more than <see cref="BatchSize"/>.</returns>
     public async Task<int> RunBatchAsync(CancellationToken cancellationToken)
     {
         var executor = _driver.GetExecutor();
-        var stuck = await executor
-            .JobListStuckAsync(new JobListStuckParams { StuckAfter = _options.RescueStuckJobsAfter, Max = BatchSize }, cancellationToken)
-            .ConfigureAwait(false);
-        var now = stuck.Now;
+        var handled = 0;
+        DateTimeOffset? afterAttemptedAt = null;
+        var afterId = 0L;
+        while (true)
+        {
+            var page = await executor
+                .JobListStuckAsync(
+                    new JobListStuckParams
+                    {
+                        StuckAfter = _options.RescueStuckJobsAfter,
+                        Max = BatchSize,
+                        AfterAttemptedAt = afterAttemptedAt,
+                        AfterId = afterId,
+                    },
+                    cancellationToken)
+                .ConfigureAwait(false);
+            handled += await RescuePageAsync(executor, page, cancellationToken).ConfigureAwait(false);
+
+            // A short page is the last. So is one whose last job has no attempted_at, which no driver should list: without
+            // it there is nowhere to go on from.
+            if (page.Jobs.Count < BatchSize || page.Jobs[^1].AttemptedAt is not { } last)
+            {
+                return handled;
+            }
+
+            (afterAttemptedAt, afterId) = (last, page.Jobs[^1].Id);
+        }
+    }
+
+    /// <summary>Rescues the stuck jobs of one page of candidates, and returns how many the guarded rescue changed.</summary>
+    private async Task<int> RescuePageAsync(IKopiExecutor executor, JobListStuckResult page, CancellationToken cancellationToken)
+    {
+        var now = page.Now;
         var rescues = new List<JobRescueParams>();
-        foreach (var job in stuck.Jobs)
+        foreach (var job in page.Jobs)
         {
             if (job.AttemptedAt is not { } attemptedAt)
             {
@@ -142,7 +179,7 @@ internal sealed partial class Rescuer : IMaintenanceService
             {
                 if (unit is not null)
                 {
-                    await unit.DisposeAsync().ConfigureAwait(false);
+                    await DisposeAsync(unit, job).ConfigureAwait(false);
                 }
             }
         }
@@ -150,9 +187,27 @@ internal sealed partial class Rescuer : IMaintenanceService
         {
             if (scope is { } s)
             {
-                await s.DisposeAsync().ConfigureAwait(false);
+                await DisposeAsync(s, job).ConfigureAwait(false);
             }
         }
+    }
+
+    /// <summary>
+    /// Disposes a candidate's worker or its DI scope. An error is logged and goes no further: if it escaped, it would
+    /// fail the run at this job every time, and no job would be rescued while the job runs.
+    /// </summary>
+    private async ValueTask DisposeAsync(IAsyncDisposable disposable, JobRow job)
+    {
+#pragma warning disable CA1031 // Whatever a worker or a scoped service throws when disposed, the rescuer goes on.
+        try
+        {
+            await disposable.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            LogDisposeFailed(e, job.Id, job.Kind);
+        }
+#pragma warning restore CA1031
     }
 
     private JobRescueParams? Rescue(JobRow job, DateTimeOffset attemptedAt, DateTimeOffset now, IWorkUnit? unit)
@@ -265,4 +320,7 @@ internal sealed partial class Rescuer : IMaintenanceService
 
     [LoggerMessage(EventId = 2604, Level = LogLevel.Warning, Message = "The next retry of stuck job {JobId} ({Kind}) was in the past; using the default policy")]
     private partial void LogRetryInThePast(long jobId, string kind);
+
+    [LoggerMessage(EventId = 2605, Level = LogLevel.Warning, Message = "Disposing the worker or the scope of stuck job {JobId} ({Kind}) failed; the rescuer goes on")]
+    private partial void LogDisposeFailed(Exception exception, long jobId, string kind);
 }

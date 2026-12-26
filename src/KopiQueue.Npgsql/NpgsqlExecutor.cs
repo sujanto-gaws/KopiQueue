@@ -499,6 +499,8 @@ internal sealed class NpgsqlExecutor(NpgsqlStatements statements, NpgsqlDataSour
             [
                 new() { NpgsqlDbType = NpgsqlDbType.Interval, Value = parameters.StuckAfter },
                 new() { NpgsqlDbType = NpgsqlDbType.Integer, Value = parameters.Max },
+                new() { NpgsqlDbType = NpgsqlDbType.TimestampTz, Value = (object?)parameters.AfterAttemptedAt?.ToUniversalTime() ?? DBNull.Value },
+                new() { NpgsqlDbType = NpgsqlDbType.Bigint, Value = parameters.AfterId },
             ],
             reader => (Job: reader.IsDBNull(0) ? null : ReadJob(reader), Now: reader.GetFieldValue<DateTimeOffset>(16)),
             cancellationToken).ConfigureAwait(false);

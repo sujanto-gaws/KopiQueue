@@ -549,6 +549,8 @@ if Error: errorHandler?.HandleErrorAsync(job, e, source) may turn it into Cancel
 outcome → completer.Enqueue(job.Id, outcome)
 ```
 
+**A worker or a scope that throws when disposed.** The executor disposes the job's worker, if it created it, and then the job's DI scope, after the attempt has ended. An error from either is logged (2114) and goes no further: the attempt's outcome is stored as it was, completed or failed. The error isn't added to the job's errors. Before, it escaped the executor, so no outcome was stored. The job stayed `running` until the rescuer took it for stuck and ran it again, though its work was done, or for good if it had no timeout (FR-EXE-08).
+
 **A callback that throws at the timeout** (task 7.14, [#211](https://github.com/sujanto-gaws/KopiQueue/issues/211), decided 2026-12-02 by the owner):
 
 - **Before:** the timeout was a `CancellationTokenSource(timeout, timeProvider)`. Its own timer cancelled it, and so ran the worker's callbacks, on a timer thread where nothing caught their errors. On the system's timers, that ended the process (FR-EXE-08).
@@ -846,6 +848,10 @@ This spec is for the contributor who writes the rescuer (#36).
 - `Execution/Rescuer` (`rescuer`, every minute, batches of 1,000) runs on the leader beside the scheduler and the queue cleaner.
 - **Driver operations:**
   - `JobListStuckAsync(JobListStuckParams { StuckAfter, Max })` returns the candidates and the database's now, so every later age and retry time is judged by the database's clock.
+    - **Pages:** `AfterAttemptedAt` and `AfterId` give the last job of the page before, and the list goes on after it, in the order `attempted_at`, `id`.
+    - **Why:** each run of the rescuer reads every candidate this way, a page of 1,000 at a time, and rescues the stuck jobs of each page before it reads the next. Candidates are listed by age alone, and a job with a longer timeout, or none, stays a candidate for as long as it runs. A run that read only the oldest 1,000 saw the same jobs every minute once 1,000 such jobs were running, and never rescued the stuck jobs behind them.
+    - **The result** counts the jobs of every page, so it can be more than 1,000. Each statement still handles at most 1,000 (FR-MNT-07).
+    - **Disposal:** a candidate's worker or DI scope that throws when disposed is logged (2605), and the run goes on. Before, the error failed the run at that job every time.
   - `JobRescueManyAsync(JobRescueParams[] { Id, AttemptedAt, State, ScheduledAt, Error })` returns the changed rows. The driver sets a discarded job's `finalized_at` to the database's now, so it is not a parameter.
   - PostgreSQL: `job_list_stuck.sql` and `job_rescue_many.sql`. The rescue also skips rows another transaction holds (for example a completion in flight), and the next batch tries them again.
 - **Retry rules:** shared with the executor (`RetrySchedule`), so a stuck attempt and a failed one are retried alike.

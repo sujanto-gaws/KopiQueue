@@ -147,6 +147,73 @@ public sealed class RescuerTests
         Assert.Equal(1, await Rescuer(driver).RunBatchAsync(Ct));
     }
 
+    /// <summary>
+    /// The driver lists by age alone, so jobs that are never rescued by age stay at the head of its list. A run that read
+    /// only the first page would see the same jobs every time, and never the stuck ones behind them.
+    /// </summary>
+    [Fact]
+    public async Task Candidates_that_are_not_stuck_do_not_hide_the_stuck_jobs_behind_them()
+    {
+        var driver = new FakeDriver
+        {
+            Candidates =
+            [
+                Running(1, "no_timeout", age: TimeSpan.FromDays(30)),
+                Running(2, "no_timeout", age: TimeSpan.FromDays(30)),     // the same attempted_at: the page ends between them
+                Running(3, "long_timeout", age: TimeSpan.FromHours(1.5)),
+                Running(4, "short_timeout", age: TimeSpan.FromDays(29)),  // stuck, behind a full page of jobs with no timeout
+                Running(5, "no_timeout", age: TimeSpan.FromDays(28)),
+                Running(6, "short_timeout", age: TimeSpan.FromHours(2)),  // stuck, on the last page
+                Running(7, "no_timeout", age: TimeSpan.FromDays(30)),
+            ],
+        };
+
+        var handled = await Rescuer(driver, batchSize: 2).RunBatchAsync(Ct);
+
+        Assert.Equal(2, handled);
+        Assert.Equal([[4L], [6L]], driver.Rescues.Select(r => r.Select(j => j.Id).ToArray()));
+        Assert.All(driver.Lists, list => Assert.Equal((Hour, 2), (list.StuckAfter, list.Max)));
+        Assert.Equal(
+            [null, (Now - TimeSpan.FromDays(30), 2L), (Now - TimeSpan.FromDays(29), 4L), (Now - TimeSpan.FromHours(2), 6L)],
+            driver.Lists.Select(l => l.AfterAttemptedAt is { } at ? (at, l.AfterId) : ((DateTimeOffset, long)?)null));
+    }
+
+    [Fact]
+    public async Task The_result_counts_the_rescued_jobs_of_every_page()
+    {
+        var driver = new FakeDriver { Candidates = [.. Enumerable.Range(1, 5).Select(i => Running(i, "short_timeout", age: 2 * Hour))] };
+
+        Assert.Equal(5, await Rescuer(driver, batchSize: 2).RunBatchAsync(Ct));
+
+        Assert.Equal([2, 2, 1], driver.Rescues.Select(r => r.Count));
+        Assert.Equal(3, driver.Lists.Count); // the short third page is the last
+    }
+
+    [Fact]
+    public async Task A_worker_or_scope_that_throws_when_disposed_is_logged_and_the_rescuer_goes_on()
+    {
+        var services = new ServiceCollection().AddScoped<ThrowingDependency>().AddScoped<ThrowingScopeWorker>().BuildServiceProvider();
+        var driver = new FakeDriver { Candidates = [Running(1, "throws_on_dispose", age: 2 * Hour), Running(2, "scope_throws", age: 2 * Hour)] };
+        var log = new TestLog();
+        var rescuer = new Rescuer(
+            driver,
+            new RescuerOptions
+            {
+                RescueStuckJobsAfter = Hour,
+                Workers = new WorkerRegistry().Add<ThrowsOnDisposeArgs, ThrowsOnDisposeWorker>().Add<ScopeThrowsArgs, ThrowingScopeWorker>(),
+                Serializer = Serializer,
+                Services = services,
+            },
+            log.For<Rescuer>());
+
+        Assert.Equal(2, await rescuer.RunBatchAsync(Ct));
+
+        Assert.Equal([1L, 2L], driver.LastRescue!.Select(r => r.Id));
+        Assert.Equal(
+            ["The worker's disposal failed.", "The scope's disposal failed."],
+            log.Events.Where(e => e.Id == 2605).Select(e => e.Error!.Message));
+    }
+
     [Fact]
     public async Task A_worker_resolved_from_DI_gets_a_scope_that_is_disposed()
     {
@@ -219,9 +286,10 @@ public sealed class RescuerTests
         Assert.Equal(TimeSpan.FromMinutes(30), client.Options.RescueStuckJobsAfter);
     }
 
-    private static Rescuer Rescuer(FakeDriver driver, IRetryPolicy? policy = null, TimeSpan? jobTimeout = null) => new(driver, new RescuerOptions
+    private static Rescuer Rescuer(FakeDriver driver, IRetryPolicy? policy = null, TimeSpan? jobTimeout = null, int batchSize = 1_000) => new(driver, new RescuerOptions
     {
         RescueStuckJobsAfter = Hour,
+        BatchSize = batchSize,
         JobTimeout = jobTimeout ?? TimeSpan.FromMinutes(1),
         SchedulerInterval = TimeSpan.FromSeconds(5),
         RetryPolicy = policy ?? new FixedPolicy(TimeSpan.FromMinutes(1)),
@@ -253,6 +321,31 @@ public sealed class RescuerTests
 
     [JobKind("scoped_timeout")]
     public sealed record ScopedArgs : IJobArgs;
+
+    [JobKind("throws_on_dispose")]
+    public sealed record ThrowsOnDisposeArgs : IJobArgs;
+
+    [JobKind("scope_throws")]
+    public sealed record ScopeThrowsArgs : IJobArgs;
+
+    public sealed class ThrowsOnDisposeWorker : Worker<ThrowsOnDisposeArgs>, IDisposable
+    {
+        public override Task WorkAsync(Job<ThrowsOnDisposeArgs> job, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public void Dispose() => throw new InvalidOperationException("The worker's disposal failed.");
+    }
+
+    public sealed class ThrowingDependency : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => throw new InvalidOperationException("The scope's disposal failed.");
+    }
+
+    public sealed class ThrowingScopeWorker(ThrowingDependency dependency) : Worker<ScopeThrowsArgs>
+    {
+        public override TimeSpan? Timeout(Job<ScopeThrowsArgs> job) => dependency is null ? null : TimeSpan.FromMinutes(1);
+
+        public override Task WorkAsync(Job<ScopeThrowsArgs> job, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
 
     private sealed class LongTimeoutWorker : Worker<LongArgs>
     {
@@ -314,9 +407,15 @@ public sealed class RescuerTests
         /// <summary>Which of the rescued ids the guarded update changes. Default: all.</summary>
         public Func<long[], long[]> Changed { get; init; } = ids => ids;
 
-        public JobListStuckParams? LastList { get; private set; }
+        /// <summary>Every list the rescuer asked for, in order.</summary>
+        public List<JobListStuckParams> Lists { get; } = [];
 
-        public IReadOnlyList<JobRescueParams>? LastRescue { get; private set; }
+        public JobListStuckParams? LastList => Lists.LastOrDefault();
+
+        /// <summary>Every rescue statement, in order.</summary>
+        public List<IReadOnlyList<JobRescueParams>> Rescues { get; } = [];
+
+        public IReadOnlyList<JobRescueParams>? LastRescue => Rescues.LastOrDefault();
 
         public DriverCapabilities Capabilities { get; } = new() { ListenNotify = false, BulkCopy = false };
 
@@ -330,13 +429,22 @@ public sealed class RescuerTests
 
         public Task<JobListStuckResult> JobListStuckAsync(JobListStuckParams parameters, CancellationToken cancellationToken)
         {
-            LastList = parameters;
-            return Task.FromResult(new JobListStuckResult(Now, Candidates));
+            // As a driver does: oldest attempt first, then by id; after the cursor; at most Max.
+            Lists.Add(parameters);
+            var after = parameters.AfterAttemptedAt is { } at ? (at, parameters.AfterId) : ((DateTimeOffset, long)?)null;
+            IReadOnlyList<JobRow> page =
+            [
+                .. Candidates
+                    .OrderBy(j => j.AttemptedAt).ThenBy(j => j.Id)
+                    .Where(j => after is not { } a || (j.AttemptedAt!.Value, j.Id).CompareTo(a) > 0)
+                    .Take(parameters.Max),
+            ];
+            return Task.FromResult(new JobListStuckResult(Now, page));
         }
 
         public Task<IReadOnlyList<JobRow>> JobRescueManyAsync(IReadOnlyList<JobRescueParams> jobs, CancellationToken cancellationToken)
         {
-            LastRescue = jobs;
+            Rescues.Add(jobs);
             var changed = Changed([.. jobs.Select(j => j.Id)]).ToHashSet();
             IReadOnlyList<JobRow> rows =
             [
@@ -418,4 +526,6 @@ public sealed class RescuerTests
 [JsonSerializable(typeof(RescuerTests.NoTimeoutArgs))]
 [JsonSerializable(typeof(RescuerTests.OwnRetryArgs))]
 [JsonSerializable(typeof(RescuerTests.ScopedArgs))]
+[JsonSerializable(typeof(RescuerTests.ThrowsOnDisposeArgs))]
+[JsonSerializable(typeof(RescuerTests.ScopeThrowsArgs))]
 internal sealed partial class RescuerJsonContext : JsonSerializerContext;

@@ -42,6 +42,61 @@ public abstract partial class DriverConformanceTests<TFixture>
         Assert.Equal(JobState.Running, (await executor.JobGetByIdAsync(first.Id, Ct))!.State); // listing changes nothing
     }
 
+    /// <summary>The rescuer reads every candidate in pages, so that the ones it leaves alone can't hide the rest.</summary>
+    [Fact]
+    public async Task Stuck_candidates_can_be_listed_in_pages_after_the_last_job_of_the_page_before()
+    {
+        var executor = (await IsolatedSchemaAsync()).Driver.GetExecutor();
+        var kind = UniqueKind();
+        var queue = UniqueQueue();
+        var ids = new List<long>();
+        for (var i = 0; i < 5; i++)
+        {
+            ids.Add((await StartOneAsync(executor, kind, queue)).Id);
+        }
+
+        // Two more fetched by one statement, so they share an attempted_at and only their ids order them.
+        var twins = (await executor.JobInsertManyAsync([Job(kind, queue), Job(kind, queue)], Ct)).Select(r => r.Job.Id).Order().ToArray();
+        var fetched = await executor.JobGetAvailableAsync(new JobGetAvailableParams { Queue = queue, Max = 100, ClientId = "c1" }, Ct);
+        Assert.Equal(twins, fetched.Select(j => j.Id).Order());
+        Assert.Equal(fetched[0].AttemptedAt, fetched[1].AttemptedAt);
+        ids.AddRange(twins);
+        await Task.Delay(StuckAfter + TimeSpan.FromMilliseconds(300), Ct);
+
+        var listed = new List<long>();
+        var pages = 0;
+        JobListStuckResult page;
+        (DateTimeOffset? At, long Id) after = (null, 0);
+        do
+        {
+            page = await executor.JobListStuckAsync(
+                new JobListStuckParams { StuckAfter = StuckAfter, Max = 3, AfterAttemptedAt = after.At, AfterId = after.Id }, Ct);
+            listed.AddRange(page.Jobs.Select(j => j.Id));
+            pages++;
+            if (page.Jobs.Count > 0)
+            {
+                after = (page.Jobs[^1].AttemptedAt, page.Jobs[^1].Id);
+            }
+        }
+        while (page.Jobs.Count == 3);
+
+        Assert.Equal(ids, listed); // each once, in order: 3, 3 and 1
+        Assert.Equal(3, pages);
+
+        var beyond = await executor.JobListStuckAsync(
+            new JobListStuckParams { StuckAfter = StuckAfter, Max = 3, AfterAttemptedAt = after.At, AfterId = after.Id }, Ct);
+        Assert.Empty(beyond.Jobs);
+        Assert.InRange(beyond.Now, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMinutes(5));
+
+        // The id counts only among jobs with the cursor's attempted_at.
+        var fromTwin = await executor.JobListStuckAsync(
+            new JobListStuckParams { StuckAfter = StuckAfter, Max = 3, AfterAttemptedAt = fetched[0].AttemptedAt, AfterId = twins[0] }, Ct);
+        Assert.Equal([twins[1]], fromTwin.Jobs.Select(j => j.Id));
+        var fromFirst = await executor.JobListStuckAsync(
+            new JobListStuckParams { StuckAfter = StuckAfter, Max = 100, AfterAttemptedAt = page.Now.AddDays(-1), AfterId = long.MaxValue }, Ct);
+        Assert.Equal(ids, fromFirst.Jobs.Select(j => j.Id));
+    }
+
     [Fact]
     public async Task With_nothing_stuck_the_list_is_empty_and_still_gives_the_databases_now()
     {
