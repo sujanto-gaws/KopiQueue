@@ -93,6 +93,14 @@ In transaction mode:
 
 CI tests both modes on every supported PostgreSQL version.
 
+## Failover
+
+After a failover to a standby, KopiQueue pauses its maintenance work (scheduled and retried jobs becoming available, rescues, clean-up) for one `LeaderTtl`, 15 seconds by default. Jobs that are already available keep running.
+
+- **Why:** the table that records which client leads is unlogged, as in River's schema, so the standby doesn't have it. The client that led before the failover may still think it leads for a few seconds. The pause keeps a second client from leading alongside it.
+- **Fence the old primary.** This only works if clients can't reach the old primary after the failover. If they can, a client that still talks to it keeps leading there, and jobs can be worked from both servers. Stop the old primary or cut its connections before clients move to the new one. Patroni, repmgr, pg_auto_failover and managed services do this when set up as their docs say.
+- **Tested** on PostgreSQL 14 to 18 by promoting a streaming standby. Failover of managed services hasn't been tested yet.
+
 ## Managed services
 
 KopiQueue aims to support services such as Amazon RDS and Aurora, Azure Database for PostgreSQL, Cloud SQL, Supabase and Neon. **None has been tested yet.** That's planned before 1.0. If a service's proxy doesn't support `LISTEN`, use the transaction-mode setup above.
