@@ -267,6 +267,27 @@ public sealed class RescuerTests
     }
 
     [Fact]
+    public async Task A_logger_that_throws_while_a_disposal_error_is_logged_does_not_stop_the_rescuer()
+    {
+        var driver = new FakeDriver { Candidates = [Running(1, "throws_on_dispose", age: 2 * Hour), Running(2, "short_timeout", age: 2 * Hour)] };
+        var rescuer = new Rescuer(
+            driver,
+            new RescuerOptions
+            {
+                RescueStuckJobsAfter = Hour,
+                Workers = new WorkerRegistry().Add<ThrowsOnDisposeArgs, ThrowsOnDisposeWorker>().Add(new ShortTimeoutWorker()),
+                Serializer = Serializer,
+            },
+            new ThrowingLogger());
+
+        // Only the disposal's log event goes through the failing logger before the rescue; the "rescued" events after it
+        // would throw too, so the rescue statement is what shows that the run got that far.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rescuer.RunBatchAsync(Ct));
+
+        Assert.Equal([1L, 2L], driver.LastRescue!.Select(r => r.Id));
+    }
+
+    [Fact]
     public async Task A_worker_resolved_from_DI_gets_a_scope_that_is_disposed()
     {
         var services = new ServiceCollection().AddScoped<ScopedDependency>().AddScoped<ScopedTimeoutWorker>().BuildServiceProvider();
@@ -401,6 +422,18 @@ public sealed class RescuerTests
         public override TimeSpan? Timeout(Job<ScopeThrowsArgs> job) => dependency is null ? null : TimeSpan.FromMinutes(1);
 
         public override Task WorkAsync(Job<ScopeThrowsArgs> job, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    /// <summary>A logger whose every call fails, as a broken logging provider would.</summary>
+    private sealed class ThrowingLogger : ILogger<Rescuer>
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            throw new InvalidOperationException("The logger failed.");
     }
 
     private sealed class LongTimeoutWorker : Worker<LongArgs>

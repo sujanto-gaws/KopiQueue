@@ -864,7 +864,7 @@ This spec is for the contributor who writes the rescuer (#36).
     - **The result** counts the jobs of every page, so it can be more than 1,000. Each statement still handles at most 1,000 (FR-MNT-07).
     - **No progress:** each page must end after the one before, in that order. If one doesn't, the driver ignored the cursor and would return the same page for ever, so the run stops with an error in the log (2606), and the next run starts over. Our drivers never do this; the check is for a driver outside this repository.
     - **Stopping:** the run checks its cancellation token before each candidate, not only at each statement, because a candidate may build a worker and a DI scope.
-    - **Disposal:** a candidate's worker or DI scope that throws when disposed is logged (2605), and the run goes on. Before, the error failed the run at that job every time.
+    - **Disposal:** a candidate's worker or DI scope that throws when disposed is logged (2605), and the run goes on. A logger that throws while logging it doesn't stop the run either, as in the executor. Before, the error failed the run at that job every time.
   - `JobRescueManyAsync(JobRescueParams[] { Id, AttemptedAt, State, ScheduledAt, Error })` returns the changed rows. The driver sets a discarded job's `finalized_at` to the database's now, so it is not a parameter.
   - PostgreSQL: `job_list_stuck.sql` and `job_rescue_many.sql`. The rescue also skips rows another transaction holds (for example a completion in flight), and the next batch tries them again.
 - **Retry rules:** shared with the executor (`RetrySchedule`), so a stuck attempt and a failed one are retried alike.
