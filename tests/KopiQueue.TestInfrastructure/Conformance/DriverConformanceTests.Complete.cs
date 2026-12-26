@@ -131,7 +131,7 @@ public abstract partial class DriverConformanceTests<TFixture>
     [Fact]
     public async Task An_outcome_written_again_after_its_job_was_fetched_again_on_the_same_attempt_changes_nothing()
     {
-        // Not in a transaction: each fetch needs its own time, and PostgreSQL's now() is the transaction's.
+        // Not in a transaction: as a client fetches. The test after this one runs the same job twice inside one.
         var executor = (await IsolatedSchemaAsync()).Driver.GetExecutor();
         var queue = UniqueQueue();
         var job = await StartOneAsync(executor, UniqueKind(), queue);
@@ -158,6 +158,43 @@ public abstract partial class DriverConformanceTests<TFixture>
             [new JobSetStateParams { Id = job.Id, State = JobState.Completed, RanAttempt = 1, RanAttemptedAt = again.AttemptedAt, FinalizedAt = at }],
             Ct));
         Assert.Equal((JobState.Completed, at), (done.State, done.FinalizedAt!.Value));
+    }
+
+    /// <summary>
+    /// The same, when the database's clock gives both runs one time. In a caller's transaction PostgreSQL's
+    /// <c>now()</c> stands still, so a job run twice there, as the worker test harness can, would get the same
+    /// <c>attempted_at</c> twice; a clock set back, or one that has not ticked, can do the same outside one. A fetch must
+    /// move <c>attempted_at</c> forward whatever the clock says.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_job_run_again_in_the_same_transaction_gets_a_later_attempted_at_and_the_first_runs_outcome_no_longer_applies(bool harness)
+    {
+        var schema = await MigratedAsync();
+        await using var tx = await schema.BeginTransactionAsync(Ct);
+        var executor = schema.Driver.GetExecutor(tx.Transaction);
+        var queue = UniqueQueue();
+        var id = (await executor.JobInsertManyAsync([Job(UniqueKind(), queue)], Ct)).Single().Job.Id;
+        async Task<JobRow> StartAsync(string client) => harness
+            ? (await executor.JobStartAsync(new JobStartParams { Id = id, ClientId = client }, Ct))!
+            : Assert.Single(await executor.JobGetAvailableAsync(new JobGetAvailableParams { Queue = queue, Max = 1, ClientId = client }, Ct));
+
+        var first = await StartAsync("c1");
+        var snooze = new JobSetStateParams
+        {
+            Id = id, State = JobState.Available, Attempt = 0, RanAttempt = 1, RanAttemptedAt = first.AttemptedAt,
+            ScheduledAt = Microseconds(DateTimeOffset.UtcNow.AddMinutes(-1)),
+        };
+        Assert.Equal(JobState.Available, Assert.Single(await executor.JobSetStateIfRunningManyAsync([snooze], Ct)).State);
+        var second = await StartAsync("c2");
+
+        Assert.Equal((1, 1), (first.Attempt, second.Attempt));
+        Assert.True(second.AttemptedAt > first.AttemptedAt, $"The second run's attempted_at ({second.AttemptedAt:O}) is not after the first's ({first.AttemptedAt:O}).");
+
+        // The first run's snooze, written again, leaves the second run alone.
+        var stale = Assert.Single(await executor.JobSetStateIfRunningManyAsync([snooze], Ct));
+        Assert.Equal((JobState.Running, second.AttemptedAt), (stale.State, stale.AttemptedAt));
     }
 
     /// <summary>

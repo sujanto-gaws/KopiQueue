@@ -423,6 +423,51 @@ public sealed class NpgsqlDriverTests(PostgresFixture db) : IClassFixture<Postgr
         Assert.Equal(("55P03", DriverErrorKind.Transient), (timedOut.SqlState, driver.ClassifyError(timedOut)));
     }
 
+    /// <summary>
+    /// A run is told from the next by its <c>attempted_at</c> (design §5.7, step 5), so a fetch must never give a job the
+    /// time it had or an earlier one. A job whose <c>attempted_at</c> is ahead of the database's clock, as after the
+    /// clock was set back, stands for that here: it gets that time and a microsecond. Another job gets the clock's time.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_job_started_when_the_clock_is_not_past_its_attempted_at_gets_a_later_one(bool harness)
+    {
+        db.SkipIfUnavailable();
+        await using var ds = db.CreateDataSource();
+        var (driver, schema) = await MigratedDriverWithSchemaAsync(ds);
+        await using (var insert = ds.CreateCommand(
+            $"""
+            INSERT INTO {schema}.river_job (args, kind, queue, max_attempts, attempted_at) VALUES
+                ('{"{}"}', 'ahead', 'q', 25, '2099-01-01T00:00:00.000005Z'),
+                ('{"{}"}', 'behind', 'q', 25, '2020-01-01T00:00:00Z')
+            """))
+        {
+            await insert.ExecuteNonQueryAsync(Ct);
+        }
+
+        var before = DateTimeOffset.UtcNow.AddMinutes(-1);
+        List<JobRow> started = [];
+        if (harness)
+        {
+            foreach (var kind in new[] { "ahead", "behind" })
+            {
+                await using var find = ds.CreateCommand($"SELECT id FROM {schema}.river_job WHERE kind = '{kind}'");
+                var id = (long)(await find.ExecuteScalarAsync(Ct))!;
+                started.Add((await driver.GetExecutor().JobStartAsync(new JobStartParams { Id = id, ClientId = "c" }, Ct))!);
+            }
+        }
+        else
+        {
+            started.AddRange(await driver.GetExecutor().JobGetAvailableAsync(new JobGetAvailableParams { Queue = "q", Max = 10, ClientId = "c" }, Ct));
+        }
+
+        var ahead = Assert.Single(started, j => j.Kind == "ahead");
+        var behind = Assert.Single(started, j => j.Kind == "behind");
+        Assert.Equal(new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(60), ahead.AttemptedAt); // a microsecond later
+        Assert.InRange(behind.AttemptedAt!.Value, before, DateTimeOffset.UtcNow.AddMinutes(1)); // the clock's time, as ever
+    }
+
     private static JobInsertParams Job(string kind) => new()
     {
         Kind = kind,
