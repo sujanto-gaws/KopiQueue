@@ -83,6 +83,9 @@ public sealed class KopiQueueOptions
     /// <inheritdoc cref="KopiClientOptions.RescueStuckJobsAfter"/>
     public TimeSpan? RescueStuckJobsAfter { get; set; }
 
+    /// <inheritdoc cref="KopiClientOptions.RedactErrors"/>
+    public bool RedactErrors { get; set; }
+
     /// <inheritdoc cref="KopiClientOptions.CompletedJobRetention"/>
     public TimeSpan? CompletedJobRetention { get; set; } = TimeSpan.FromHours(24);
 

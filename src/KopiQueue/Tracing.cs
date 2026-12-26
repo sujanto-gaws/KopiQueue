@@ -21,12 +21,18 @@ internal sealed class KopiTracing
     /// <summary>Spans without a <c>db.system.name</c>.</summary>
     internal static readonly KopiTracing Default = new(null);
 
+    /// <summary>The message that stands for an exception's own when errors are redacted: its type and nothing else of it.</summary>
+    internal static string RedactedMessage(Type type) =>
+        $"{type.FullName}: the message and stack trace were withheld, because RedactErrors is on.";
+
     private static readonly ActivitySource Source = new(KopiQueueDiagnostics.ActivitySourceName, KopiQueueDiagnostics.Version);
 
     private readonly string? _system;
+    private readonly bool _redactErrors;
 
     /// <param name="databaseSystem">The <c>db.system.name</c> attribute (<see cref="DriverCapabilities.DatabaseSystem"/>), or <c>null</c> for none.</param>
-    public KopiTracing(string? databaseSystem) => _system = databaseSystem;
+    /// <param name="redactErrors">Whether a failed span reports only its exception's type (<see cref="KopiClientOptions.RedactErrors"/>).</param>
+    public KopiTracing(string? databaseSystem, bool redactErrors = false) => (_system, _redactErrors) = (databaseSystem, redactErrors);
 
     /// <summary>
     /// Runs <paramref name="insert"/> in a <c>kopi.insert</c> span, with the trace context added to the jobs' metadata.
@@ -69,10 +75,17 @@ internal sealed class KopiTracing
         return Source.StartActivity($"kopi.maintenance.{service}", ActivityKind.Internal, parentContext: default, tags);
     }
 
-    /// <summary>Marks a span as failed with <paramref name="exception"/>.</summary>
-    public static void Fail(Activity? span, Exception exception)
+    /// <summary>
+    /// Marks a span as failed with <paramref name="exception"/>: with its message and stack trace, or with only its type
+    /// when errors are redacted.
+    /// </summary>
+    public void Fail(Activity? span, Exception exception)
     {
-        if (span is not null)
+        if (span is not null && _redactErrors)
+        {
+            Fail(span, exception.GetType(), RedactedMessage(exception.GetType()), stackTrace: null);
+        }
+        else if (span is not null)
         {
             span.SetStatus(ActivityStatusCode.Error, exception.Message);
             span.SetTag("error.type", exception.GetType().FullName);

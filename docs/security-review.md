@@ -55,6 +55,8 @@ Plan task 7.6 ([#70](https://github.com/sujanto-gaws/KopiQueue/issues/70)), revi
 
 **Traces:** the attempt's span first reported the exception's own message and `ToString()` even when the handler had replaced them, so a redacted secret still reached the tracing backend. The span now reports what is stored.
 
+**Withholding by default:** the handler removes what the app remembers to remove, and replacing only the message left the exception's stack trace in place. `KopiClientOptions.RedactErrors`, off by default, turns this round for apps that need it: a failed attempt stores and traces only the exception's type, and the handler adds what is safe. It also covers the exception that ends a job cancelled from outside, and the spans of failed inserts and maintenance batches. It does not cover cancel reasons, which the app writes itself, log events that carry an exception object (errors of the database and of the app's own callbacks), or the app's own spans and logs.
+
 **What is left:** the error handler doesn't run for `JobControl.Cancel`, snoozes or external cancels. A cancel reason comes from the app's own code, so it is only cut, not redactable. The user guide tells apps to keep secrets out of cancel reasons.
 
 ## NFR-SEC-04: least privilege
