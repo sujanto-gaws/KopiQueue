@@ -206,7 +206,8 @@ internal sealed partial class Rescuer : IMaintenanceService
 
     /// <summary>
     /// Disposes a candidate's worker or its DI scope. An error is logged and goes no further: if it escaped, it would
-    /// fail the run at this job every time, and no job would be rescued while the job runs.
+    /// fail the run at this job every time, and no job would be rescued while the job runs. The same holds for an error
+    /// of the logger while it logs that.
     /// </summary>
     private async ValueTask DisposeAsync(IAsyncDisposable disposable, JobRow job)
     {
@@ -217,7 +218,14 @@ internal sealed partial class Rescuer : IMaintenanceService
         }
         catch (Exception e)
         {
-            LogDisposeFailed(e, job.Id, job.Kind);
+            try
+            {
+                LogDisposeFailed(e, job.Id, job.Kind);
+            }
+            catch (Exception)
+            {
+                // A logger that throws must not stop the run either, as in the executor.
+            }
         }
 #pragma warning restore CA1031
     }
