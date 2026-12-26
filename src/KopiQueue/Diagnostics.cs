@@ -101,9 +101,61 @@ internal sealed class KopiMetrics
         }
     }
 
-    /// <summary>Reports a working client's active workers and leadership until the result is disposed.</summary>
-    public IDisposable Observe(Func<bool> isLeader, Func<IEnumerable<(string Queue, int Active)>> workers) =>
-        _instruments.Observe(new ObservedClient(_system, isLeader, workers));
+    /// <summary>Counts one try to write outcomes that failed. The completer tries again, so this is not an outcome lost.</summary>
+    /// <param name="error">Why it failed.</param>
+    /// <param name="kind">What the driver made of <paramref name="error"/>.</param>
+    public void CompletionWriteFailed(Exception error, DriverErrorKind kind)
+    {
+        if (_instruments.CompletionWriteFailures.Enabled)
+        {
+            var tags = new TagList
+            {
+                { "error.type", error.GetType().FullName },
+                { "error.class", kind switch { DriverErrorKind.Transient => "transient", DriverErrorKind.Data => "data", _ => "unknown" } },
+            };
+            AddSystem(ref tags);
+            _instruments.CompletionWriteFailures.Add(1, tags);
+        }
+    }
+
+    /// <summary>Counts outcomes that will not be stored, so that their jobs stay running until they are rescued.</summary>
+    /// <param name="count">How many.</param>
+    /// <param name="reason"><see cref="AbandonedRefused"/> or <see cref="AbandonedStopped"/>.</param>
+    public void CompletionsAbandoned(int count, string reason)
+    {
+        var tags = new TagList { { "reason", reason } };
+        AddSystem(ref tags);
+        _instruments.CompletionsAbandoned.Add(count, tags);
+    }
+
+    /// <summary>Counts a batch of outcomes written in two halves, to find the one the database refuses.</summary>
+    public void CompletionBatchSplit()
+    {
+        var tags = default(TagList);
+        AddSystem(ref tags);
+        _instruments.CompletionBatchSplits.Add(1, tags);
+    }
+
+    /// <summary>Records how long one batch of a leader's maintenance service took, failed batches included.</summary>
+    public void MaintenanceRan(string service, TimeSpan duration)
+    {
+        var tags = new TagList { { "service", service } };
+        AddSystem(ref tags);
+        _instruments.MaintenanceDuration.Record(duration.TotalSeconds, tags);
+    }
+
+    /// <summary>The <c>reason</c> of an outcome the database refused while it took others.</summary>
+    public const string AbandonedRefused = "refused";
+
+    /// <summary>The <c>reason</c> of an outcome that a hard stop left unwritten.</summary>
+    public const string AbandonedStopped = "stopped";
+
+    /// <summary>Reports a working client's active workers, leadership and unstored outcomes until the result is disposed.</summary>
+    public IDisposable Observe(
+        Func<bool> isLeader,
+        Func<IEnumerable<(string Queue, int Active)>> workers,
+        Func<(int Pending, TimeSpan OldestAge)>? completions = null) =>
+        _instruments.Observe(new ObservedClient(_system, isLeader, workers, completions ?? (static () => (0, TimeSpan.Zero))));
 
     private void Inserted(IEnumerable<(string Queue, string Kind)> jobs)
     {
@@ -133,7 +185,12 @@ internal sealed class KopiMetrics
 /// <param name="System">The client's <c>db.system.name</c>, if its driver names one.</param>
 /// <param name="IsLeader">Whether it leads now.</param>
 /// <param name="Workers">Each of its queues, with the jobs running now.</param>
-internal sealed record ObservedClient(string? System, Func<bool> IsLeader, Func<IEnumerable<(string Queue, int Active)>> Workers);
+/// <param name="Completions">The outcomes it has not stored yet, and how long the oldest has waited.</param>
+internal sealed record ObservedClient(
+    string? System,
+    Func<bool> IsLeader,
+    Func<IEnumerable<(string Queue, int Active)>> Workers,
+    Func<(int Pending, TimeSpan OldestAge)> Completions);
 
 /// <summary>
 /// The instruments of one meter, shared by every client that uses it: a meter returns an existing counter or histogram
@@ -170,6 +227,16 @@ internal sealed class KopiInstruments
             "Outcomes stored by one write.",
             tags: null,
             new InstrumentAdvice<int> { HistogramBucketBoundaries = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2000] });
+        CompletionWriteFailures = meter.CreateCounter<long>(
+            "kopi.completions.write_failures", "{write}", "Tries to write outcomes that failed. Each is tried again.");
+        CompletionsAbandoned = meter.CreateCounter<long>(
+            "kopi.completions.abandoned", "{job}", "Outcomes that will not be stored; their jobs stay running until they are rescued.");
+        CompletionBatchSplits = meter.CreateCounter<long>(
+            "kopi.completions.batch_splits", "{batch}", "Batches of outcomes written in two halves to find the one the database refuses.");
+        MaintenanceDuration = meter.CreateHistogram(
+            "kopi.maintenance.duration", "s", "How long one batch of a leader's maintenance service took.", tags: null, seconds);
+        meter.CreateObservableUpDownCounter("kopi.completions.pending", ObservePending, "{job}", "Outcomes not stored yet.");
+        meter.CreateObservableGauge("kopi.completions.oldest_age", ObserveOldestAge, "s", "How long the oldest outcome not stored yet has waited.");
         meter.CreateObservableUpDownCounter("kopi.workers.active", ObserveWorkers, "{job}", "Jobs running now.");
         meter.CreateObservableGauge("kopi.leader.is_leader", ObserveLeader, unit: null, "1 while a client in this process leads, otherwise 0.");
     }
@@ -193,6 +260,14 @@ internal sealed class KopiInstruments
     public Histogram<double> QueueLatency { get; }
 
     public Histogram<int> BatchSize { get; }
+
+    public Counter<long> CompletionWriteFailures { get; }
+
+    public Counter<long> CompletionsAbandoned { get; }
+
+    public Counter<long> CompletionBatchSplits { get; }
+
+    public Histogram<double> MaintenanceDuration { get; }
 
     /// <summary>The instruments of the meter <paramref name="factory"/> creates, or of the meter the process shares.</summary>
     public static KopiInstruments For(IMeterFactory? factory)
@@ -236,6 +311,16 @@ internal sealed class KopiInstruments
         from worker in client.Workers()
         group worker.Active by (worker.Queue, client.System) into g
         select new Measurement<long>(g.Sum(), [new("queue", g.Key.Queue), .. SystemTag(g.Key.System)]);
+
+    private IEnumerable<Measurement<long>> ObservePending() =>
+        from client in Volatile.Read(ref _clients)
+        group client.Completions().Pending by client.System into g
+        select new Measurement<long>(g.Sum(), SystemTag(g.Key));
+
+    private IEnumerable<Measurement<double>> ObserveOldestAge() =>
+        from client in Volatile.Read(ref _clients)
+        group client.Completions().OldestAge.TotalSeconds by client.System into g
+        select new Measurement<double>(g.Max(), SystemTag(g.Key));
 
     private IEnumerable<Measurement<int>> ObserveLeader() =>
         from client in Volatile.Read(ref _clients)

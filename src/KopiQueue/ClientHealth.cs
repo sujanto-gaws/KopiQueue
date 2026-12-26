@@ -23,7 +23,19 @@ internal enum ClientState
 /// <param name="State">What the client is doing.</param>
 /// <param name="Producers">Its producers, by queue. Empty unless it is working.</param>
 /// <param name="Notifier">Its notifier, or <c>null</c> when it only polls, or is not working.</param>
-internal sealed record ClientHealth(ClientState State, IReadOnlyList<ProducerHealth> Producers, NotifierHealth? Notifier);
+/// <param name="Completer">Its completer, or <c>null</c> when it is not working.</param>
+internal sealed record ClientHealth(
+    ClientState State,
+    IReadOnlyList<ProducerHealth> Producers,
+    NotifierHealth? Notifier,
+    CompleterHealth? Completer = null);
+
+/// <summary>A completer's health at one moment: the outcomes of finished attempts that it has not stored yet.</summary>
+/// <param name="Pending">How many outcomes it has taken and not yet stored or given up.</param>
+/// <param name="OldestPendingAge">How long the oldest of them has waited; zero when there is none.</param>
+/// <param name="FailedWrites">How many writes have failed since the last one that succeeded.</param>
+/// <param name="LastError">Why the last of them failed.</param>
+internal sealed record CompleterHealth(int Pending, TimeSpan OldestPendingAge, int FailedWrites, Exception? LastError);
 
 /// <summary>A producer's health at one moment.</summary>
 /// <param name="Queue">The queue.</param>

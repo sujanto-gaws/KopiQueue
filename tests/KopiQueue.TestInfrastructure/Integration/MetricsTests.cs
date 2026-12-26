@@ -48,6 +48,9 @@ public abstract class MetricsTests<TFixture>(TFixture db)
             await UntilAsync(() => metrics.Of("kopi.jobs.completed").Count > 0);
             await UntilAsync(() => metrics.Observe("kopi.leader.is_leader").GetValueOrDefault(system) == 1);
             await UntilAsync(() => metrics.Of("kopi.jobs.inserted").Count == 3);
+            await UntilAsync(() => metrics.Of("kopi.maintenance.duration").Any(r => r.Tags == $"{system},service=rescuer"));
+            await UntilAsync(() => metrics.Observe("kopi.completions.pending").GetValueOrDefault(system, -1) == 0);
+            Assert.Equal(0, metrics.Observe("kopi.completions.oldest_age")[system]);
         }
         finally
         {
@@ -66,6 +69,10 @@ public abstract class MetricsTests<TFixture>(TFixture db)
         Assert.All(metrics.Of("kopi.job.queue_latency"), r => Assert.InRange(r.Value, 0, 20));
         Assert.Equal(2, metrics.Totals("kopi.completer.batch_size")[system]);
         Assert.Empty(metrics.Observe("kopi.workers.active"));
+        Assert.Empty(metrics.Observe("kopi.completions.pending"));
+        Assert.Empty(metrics.Of("kopi.completions.write_failures"));
+        Assert.Empty(metrics.Of("kopi.completions.abandoned"));
+        Assert.All(metrics.Of("kopi.maintenance.duration"), r => Assert.InRange(r.Value, 0, 20));
     }
 
     private static async Task UntilAsync(Func<bool> condition)

@@ -87,7 +87,7 @@ public sealed partial class KopiClient
                 _ => ClientState.Stopped,
             };
             return state == ClientState.Working
-                ? new ClientHealth(state, [.. _running!.Producers.Select(p => p.GetHealth())], _running.Notifier?.Health)
+                ? new ClientHealth(state, [.. _running!.Producers.Select(p => p.GetHealth())], _running.Notifier?.Health, _running.Completer.GetHealth())
                 : new ClientHealth(state, [], Notifier: null);
         }
     }
@@ -153,7 +153,10 @@ public sealed partial class KopiClient
             throw;
         }
 
-        running.Observation = _metrics.Observe(() => running.Elector.IsLeader, () => running.Producers.Select(p => (p.Queue, p.RunningCount)));
+        running.Observation = _metrics.Observe(
+            () => running.Elector.IsLeader,
+            () => running.Producers.Select(p => (p.Queue, p.RunningCount)),
+            () => (running.Completer.Pending, running.Completer.OldestPendingAge));
         lock (_lifecycle)
         {
             _running = running;
@@ -469,7 +472,8 @@ public sealed partial class KopiClient
                 _metrics.Completed(completed);
             },
             timeProvider: _timeProvider,
-            logger: loggers.CreateLogger<JobCompleter>());
+            logger: loggers.CreateLogger<JobCompleter>(),
+            metrics: _metrics);
         var executor = CreateExecutor(workers, completer, _options.ErrorHandler);
         var notifier = listener is null ? null : new Notifier(listener, timeProvider: _timeProvider, logger: loggers.CreateLogger<Notifier>());
         var periodic = new PeriodicEnqueuer(
@@ -490,7 +494,8 @@ public sealed partial class KopiClient
             [.. MaintenanceServices(_driver, _options, _serializer, loggers), periodic],
             timeProvider: _timeProvider,
             logger: loggers.CreateLogger<MaintenanceHost>(),
-            tracing: _tracing);
+            tracing: _tracing,
+            metrics: _metrics);
         var elector = new Elector(
             _driver,
             new ElectorOptions { ClientId = ClientId, ElectInterval = _options.ElectInterval, LeaderTtl = _options.LeaderTtl },

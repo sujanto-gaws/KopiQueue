@@ -10,6 +10,7 @@ namespace KopiQueue.Tests;
 /// <summary>The health checks, through a host and its health check service (plan task 6.5: FR-OBS-05, NFR-REL-04, -04a).</summary>
 public sealed class HealthCheckTests
 {
+    private const string Completer = "kopiqueue-completer";
     private const string Database = "kopiqueue-database";
     private const string Producers = "kopiqueue-producers";
     private const string Notifier = "kopiqueue-notifier";
@@ -25,8 +26,11 @@ public sealed class HealthCheckTests
 
         var report = await CheckAsync(host);
 
-        Assert.Equal([Database, Notifier, Producers], report.Entries.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal([Completer, Database, Notifier, Producers], report.Entries.Keys.Order(StringComparer.Ordinal));
         Assert.All(report.Entries.Values, e => Assert.Equal(HealthStatus.Healthy, e.Status));
+        Assert.Equal(
+            [("failedWrites", 0), ("oldestPendingSeconds", 0d), ("pending", 0)],
+            report.Entries[Completer].Data.OrderBy(d => d.Key, StringComparer.Ordinal).Select(d => (d.Key, d.Value)));
         Assert.Equal("*", driver.LastQueueGet); // a name no queue can have, so never a locked row
         Assert.Equal(
             [("jobs.failedFetches", 0), ("jobs.maxWorkers", 3), ("jobs.paused", false), ("jobs.running", 0)],
@@ -191,7 +195,7 @@ public sealed class HealthCheckTests
         var registrations = host.Services.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations;
         var report = await CheckAsync(host);
 
-        Assert.Equal(3, registrations.Count);
+        Assert.Equal(4, registrations.Count);
         Assert.All(registrations, r => Assert.Equal((TimeSpan.FromSeconds(5), "ready"), (r.Timeout, Assert.Single(r.Tags))));
         Assert.Equal(HealthStatus.Degraded, report.Entries[Database].Status);
         Assert.Throws<ArgumentNullException>(() => KopiQueueHealthChecksBuilderExtensions.AddKopiQueue(null!));
@@ -226,6 +230,30 @@ public sealed class HealthCheckTests
         Assert.DoesNotContain("'a'", result.Description, StringComparison.Ordinal);
         Assert.Equal(8, result.Data.Count);
         Assert.Same(!healthy && failed > 0 ? error : null, result.Exception);
+    }
+
+    [Theory]
+    [InlineData(0, 0, true)]
+    [InlineData(500, 60, true)] // a backlog that moves
+    [InlineData(1, 61, false)]
+    public void The_completer_is_unhealthy_once_an_outcome_has_waited_for_more_than_a_minute(int pending, int oldestSeconds, bool healthy)
+    {
+        var error = new InvalidOperationException("read-only");
+        var completer = new CompleterHealth(pending, TimeSpan.FromSeconds(oldestSeconds), FailedWrites: 7, error);
+
+        var result = KopiQueueCompleterHealthCheck.Check(new ClientHealth(ClientState.Working, [], null, completer), HealthStatus.Unhealthy);
+
+        Assert.Equal(healthy ? HealthStatus.Healthy : HealthStatus.Unhealthy, result.Status);
+        Assert.Same(healthy ? null : error, result.Exception);
+        Assert.Equal((pending, (double)oldestSeconds, 7), (result.Data["pending"], result.Data["oldestPendingSeconds"], result.Data["failedWrites"]));
+    }
+
+    [Fact]
+    public void A_client_that_is_not_working_has_no_outcomes_to_store()
+    {
+        var result = KopiQueueCompleterHealthCheck.Check(new ClientHealth(ClientState.Stopped, [], null), HealthStatus.Unhealthy);
+
+        Assert.Equal(HealthStatus.Healthy, result.Status);
     }
 
     private static IHost Working(IKopiDriver driver) => Host(kq => kq.UseDriver(_ => driver).AddQueue("jobs", 3)

@@ -1641,6 +1641,12 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
 | `kopi.job.queue_latency` | Histogram (s) | queue, kind |
 | `kopi.workers.active` | ObservableUpDownCounter | queue |
 | `kopi.completer.batch_size` | Histogram | |
+| `kopi.completions.pending` | ObservableUpDownCounter | |
+| `kopi.completions.oldest_age` | ObservableGauge (s) | |
+| `kopi.completions.write_failures` | Counter | error.type, error.class |
+| `kopi.completions.batch_splits` | Counter | |
+| `kopi.completions.abandoned` | Counter | reason |
+| `kopi.maintenance.duration` | Histogram (s) | service |
 | `kopi.leader.is_leader` | ObservableGauge | |
 
   - **Inserts** are counted when the statement succeeds, for every insert path and for periodic jobs. Duplicates aren't counted. An insert in a caller's transaction counts even if the caller then rolls back, because KopiQueue doesn't see every transaction end.
@@ -1649,7 +1655,10 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
   - **`kopi.job.duration`** is the event's `RunDuration`. **`kopi.job.queue_latency`** is its `QueueWaitDuration`, recorded when the attempt starts, so retries and snoozes are measured from when they were due.
   - **Histogram buckets** are suggested by the instruments: 5 ms to 1 hour for the two times, because OpenTelemetry's defaults are for milliseconds, and 1 to 2,000 for the batch size. A view can replace them.
   - **`kopi.completer.batch_size`** is the number of outcomes in one write, including those that changed nothing.
-  - **The two observable instruments** cover clients that are working, until they have stopped. Clients that share a meter are combined by database: their active workers are added up for each queue, and `is_leader` is 1 if any of them leads.
+  - **The `kopi.completions.*` instruments** show the completer (§5.3), because the database can answer reads and fetches while it takes no outcomes. `pending` is the outcomes taken and not yet stored, given up or abandoned, including the batch being written and callers waiting for a slot of the async completer. `oldest_age` is how long the oldest of them has waited since its attempt handed it over, and 0 when there is none. In normal work it is about the flush interval plus one write; it grows for as long as writes fail, so it is the one to alert on. `write_failures` counts every failed try, each of which is tried again: `error.type` is the exception's type and `error.class` is `transient`, `data` or `unknown`, as the driver classified it. `batch_splits` counts batches written in halves to find a refused outcome. `abandoned` counts outcomes that won't be stored, so their jobs stay running until the rescuer takes them: `reason` is `refused` (given up, log event 2206) or `stopped` (left by a hard stop, event 2201).
+  - **`kopi.maintenance.duration`** is how long one batch of a leader's maintenance service took, failed batches included: `service` is `scheduler`, `rescuer`, `job_cleaner`, `queue_cleaner` or `periodic_enqueuer`. The rescuer reads every candidate in one batch, so its value is the whole scan's duration.
+  - **A metrics listener that throws** doesn't stop the completer or fail a maintenance batch.
+  - **The four observable instruments** cover clients that are working, until they have stopped. Clients that share a meter are combined by database: their active workers are added up for each queue, their pending outcomes are added up, `oldest_age` is the oldest among them, and `is_leader` is 1 if any of them leads.
   - **The meter** comes from `KopiClientOptions.MeterFactory`, or is one that the process shares. A hosted client uses the application's `IMeterFactory`.
 
 - **Events (plan task 6.3, FR-OBS-01):** `IKopiClient.Subscribe(params KopiEventKind[])`, or `Subscribe(KopiSubscriptionOptions)` for a capacity other than 100, returns a `KopiEventSubscription`: a `ChannelReader<KopiEvent>`, the `Kinds` it delivers and a `Dropped` count. The kinds are River's documented ones, `JobCompleted`, `JobFailed`, `JobCancelled`, `JobSnoozed`, `QueuePaused` and `QueueResumed`, and at least one must be named, so a new kind never surprises a subscriber.
@@ -1683,18 +1692,20 @@ As built in plan task 5.6. Each statement has the semantics of its PostgreSQL co
   - **The trace that starts the client ends there.** Background loops inherit the current activity, so `StartAsync` clears it for them; otherwise every job and periodic insert would join that trace. The caller's own current activity doesn't change.
   - **Without a listener** there are no spans, but the caller's trace context is still saved.
 - **OpenTelemetry (plan task 6.5):** `KopiQueue.OpenTelemetry` adds `AddKopiQueueInstrumentation()` to `TracerProviderBuilder` and `MeterProviderBuilder`. They add the source and the meter above, and nothing else. The package depends only on `OpenTelemetry.Api`, so the application chooses the SDK. It needs no views, because the histograms suggest their own buckets.
-- **Health checks (plan task 6.5, FR-OBS-05, NFR-REL-04, NFR-REL-04a):** `services.AddHealthChecks().AddKopiQueue(tags, timeout)`, in `KopiQueue.Hosting`, adds three checks for the hosted client:
+- **Health checks (plan task 6.5, FR-OBS-05, NFR-REL-04, NFR-REL-04a):** `services.AddHealthChecks().AddKopiQueue(tags, timeout)`, in `KopiQueue.Hosting`, adds four checks for the hosted client:
 
 | Check | Reports a failure when | Status on failure |
 |-------|------------------------|-------------------|
 | `kopiqueue-database` | KopiQueue's tables can't be read | Unhealthy |
 | `kopiqueue-producers` | for any queue, the last fetch failed (unless the queue is paused), one has been running for more than a minute, or the fetch loop has ended; or the client has queues and workers, but hasn't started or has stopped | Unhealthy |
+| `kopiqueue-completer` | the outcome of a finished attempt has waited for more than a minute to be stored | Unhealthy |
 | `kopiqueue-notifier` | the notifier isn't connected, or a configuration error disabled it | Degraded |
 
-  - **There are three** because they call for different responses, and an application can filter them by name. All three get the same `tags` and `timeout`. An application can change a registration's `FailureStatus`, and the checks use it.
+  - **There are four** because they call for different responses, and an application can filter them by name. All four get the same `tags` and `timeout`. An application can change a registration's `FailureStatus`, and the checks use it.
   - **The database check** is the only one that uses the database. It looks up the queue `*`. That's not a valid queue name, so no such row exists and nobody's open transaction can have it locked. This matters on SQL Server without READ_COMMITTED_SNAPSHOT, where reading a real queue's row could wait for a transaction that paused it. It doesn't check the migration version, because a rolling deploy can make that differ.
   - **Timeouts:** there's no limit by default, so when the server doesn't respond, the database check takes as long as the driver's own timeouts. A check that times out reports its failure status, even if the provider reports the cancelled command as another error.
   - **The producers check** uses what each producer records about its fetches. One success clears the earlier failures. A producer with no free slots doesn't fetch, and is healthy. Its data has `{queue}.running`, `.maxWorkers`, `.paused` and `.failedFetches`. While the client is stopping, the check is always `Degraded`, because not fetching is then intended.
+  - **The completer check** covers a database that can be read but takes no outcomes: read-only after a failover, a full disk, a missing permission. It uses the completer's own count and the age of its oldest pending outcome, and no connection. A backlog alone is healthy. A write takes milliseconds and a command times out after 30 s by default, so only writes that fail again and again keep an outcome for more than a minute. Its data has `pending`, `oldestPendingSeconds` and `failedWrites` (since the last write that succeeded), and its exception is the last write's error. A client that isn't working is healthy.
   - **The notifier check** is degraded rather than unhealthy because the client still polls. Its data has `connected`, `reconnects` and, once it has reconnected, `lastReconnectAt`; the first connection isn't a reconnect. A silently dead connection counts as connected until the keep-alive finds it. Clients that only poll (`PollOnly`, or a driver that can't listen, such as SQL Server's) are healthy, and so are those that aren't working.
   - **Insert-only clients:** only the database check can fail.
   - **Exceptions** are in the result's `Exception`, never in its description, because they can name the server. ASP.NET Core's default response shows neither.
