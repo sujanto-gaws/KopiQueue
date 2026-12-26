@@ -18,6 +18,8 @@ KopiQueue is a background job queue for .NET that keeps its jobs in your **Postg
 
 ## Guides
 
+Building an app:
+
 | Page | What it covers |
 |---|---|
 | [Errors, retries and cancellation](Errors-Retries-and-Cancellation) | Retry times, snoozing, cancelling, timeouts and stuck jobs |
@@ -27,11 +29,23 @@ KopiQueue is a background job queue for .NET that keeps its jobs in your **Postg
 | [Managing jobs](Managing-Jobs) | Finding, retrying, cancelling and deleting jobs |
 | [Middleware](Middleware) | Running code around every insert or attempt |
 | [Schema migrations](Schema-Migrations) | The `kopi` tool, EF Core, code and startup |
-| [Upgrading](Upgrading) | Upgrading KopiQueue, rolling deploys, and each schema version |
+| [Testing](Testing) | Assertions, the worker harness and the fake client |
+
+Running it:
+
+| Page | What it covers |
+|---|---|
+| [Running in production](Running-in-Production) | A checklist before you go live, deploying, alerts, capacity and database maintenance |
+| [Observability](Observability) | Logs, metrics, traces, health checks and events |
+| [Troubleshooting](Troubleshooting) | Jobs that don't start, wait, stay running or run twice, and database outages |
+| [Upgrading](Upgrading) | Upgrading KopiQueue, rolling deploys, going back, and each schema version |
+
+Moving to KopiQueue, and reference:
+
+| Page | What it covers |
+|---|---|
 | [Migrating from Hangfire](Migrating-from-Hangfire) | Hangfire's features in KopiQueue, and moving an app over |
 | [Migrating from Quartz.NET](Migrating-from-Quartz) | Quartz.NET's features in KopiQueue, and moving an app over |
-| [Observability](Observability) | Logs, metrics, traces, health checks and events |
-| [Testing](Testing) | Assertions, the worker harness and the fake client |
 | [API reference](API-Reference) | The main types in each package |
 | [Full API reference](https://sujanto-gaws.github.io/KopiQueue/) | Every public type and member |
 
