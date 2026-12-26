@@ -37,6 +37,23 @@ With [`MigrateOnStartup`](Schema-Migrations#when-the-app-starts), an app whose s
 
 **Version 2 and older clients:** a client older than 1.0 still fetches, completes and inserts jobs, but if it's the leader, its rescuer and job cleaner fail. Upgrade every client soon after migrating. To go back to 0.6, migrate down to version 1 first. That adds the JSON checks back, so it fails if another tool has stored invalid JSON in the job or queue tables.
 
+#### Migrating SQL Server to version 2, step by step
+
+Version 2 blocks writes to the job table while it rebuilds two indexes, and older clients can't do all of a leader's work on it. So do the migration and the deploy together, at a quiet time:
+
+1. **Back up the database.**
+2. **Test it on a copy first**, to see how long the rebuild takes with your number of jobs. It reads every running and finished job. Fewer finished jobs make it faster, so you can delete old ones first with [`JobDeleteManyAsync`](Managing-Jobs#delete-jobs).
+3. **Stop inserting if you can.** While the indexes are rebuilt, an insert waits, and fails if it waits for longer than its command timeout. Fetching and saving results wait too. Clients try those again by themselves, but your own inserts get the error.
+4. **Migrate:** `kopi migrate up --provider sqlserver`, with your `--schema` and `--table-prefix`.
+5. **Deploy 1.0 to every instance straight away.** Until then, an instance from 0.6 that leads can't rescue stuck jobs or delete finished ones. It still fetches, completes and inserts.
+6. **Check:** `kopi validate --provider sqlserver`, and that the [health checks](Observability#health-checks) are healthy.
+
+To go back to 0.6:
+
+1. **Stop the 1.0 instances.**
+2. **Migrate down:** `kopi migrate down --provider sqlserver --target 1`. It rebuilds the indexes again, so it blocks writes as before. It also adds the JSON checks back, and fails if another tool has stored invalid JSON in the job or queue tables.
+3. **Deploy 0.6.**
+
 ### PostgreSQL
 
 Every KopiQueue release has had all 8 versions, so **you only need this table if River created your schema at an earlier version**. The versions are River's `main` line, so River and KopiQueue can each continue a schema the other created. See [River compatibility](PostgreSQL#river-compatibility).

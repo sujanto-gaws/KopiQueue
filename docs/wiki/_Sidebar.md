@@ -11,7 +11,6 @@
 - [PostgreSQL](PostgreSQL)
 - [SQL Server and Azure SQL](SQL-Server-and-Azure-SQL)
 - [Schema migrations](Schema-Migrations)
-- [Upgrading](Upgrading)
 
 **Guides**
 
@@ -21,8 +20,14 @@
 - [Queues and configuration](Queues-and-Configuration)
 - [Managing jobs](Managing-Jobs)
 - [Middleware](Middleware)
-- [Observability](Observability)
 - [Testing](Testing)
+
+**Operations**
+
+- [Running in production](Running-in-Production)
+- [Observability](Observability)
+- [Troubleshooting](Troubleshooting)
+- [Upgrading](Upgrading)
 
 **Moving to KopiQueue**
 

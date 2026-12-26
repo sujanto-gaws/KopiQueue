@@ -14,6 +14,7 @@ Milestone M7, so far: hardening and checks for 1.0. Benchmarks and tuning, a str
 
 ### Added
 
+- User guide pages for operators: [Running in production](https://github.com/sujanto-gaws/KopiQueue/wiki/Running-in-Production), with a checklist before going live, deploying and containers, suggested alerts, capacity and database maintenance; and [Troubleshooting](https://github.com/sujanto-gaws/KopiQueue/wiki/Troubleshooting), for jobs that don't start, wait too long, stay running, run twice or are discarded, and for database outages. The upgrade page has step-by-step instructions for SQL Server's schema version 2, and for going back.
 - User guide: the home page no longer says that each job goes to one client at a time. Jobs are delivered at least once and two attempts can overlap, so the idempotency section now lists when that happens and has an example. A new section, "When a job stays running", says what happens to a job whose result wasn't stored, and what to do. Install commands name the release instead of `--prerelease`, features added since the last release are marked, and CI checks that every page names the same version. The README has a code example.
 - Metrics and a health check for storing the outcomes of finished attempts, because a database can answer reads while it takes no writes (FR-OBS-03, FR-OBS-05):
   - **`kopi.completions.pending`** and **`kopi.completions.oldest_age`**: the outcomes not stored yet, and how long the oldest has waited. Alert when the age keeps growing.
