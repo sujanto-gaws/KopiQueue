@@ -47,7 +47,8 @@ internal sealed class RescuerOptions
 /// Each run reads every candidate, a page of <see cref="RescuerOptions.BatchSize"/> at a time, and rescues the stuck ones
 /// of each page before it reads the next. The driver lists candidates by age alone, and a job with a longer timeout, or
 /// none, stays a candidate for as long as it runs. If a run looked only at the oldest page, a page full of such jobs
-/// would hide every stuck job behind it, run after run.
+/// would hide every stuck job behind it, run after run. A page that does not end after the one before, from a driver
+    /// that ignores the cursor, ends the run with an error in the log.
 /// </para>
 /// <para>
 /// A job is stuck when its attempt started, by the database's clock, more than the longer of
@@ -121,7 +122,16 @@ internal sealed partial class Rescuer : IMaintenanceService
                 return handled;
             }
 
-            (afterAttemptedAt, afterId) = (last, page.Jobs[^1].Id);
+            // Each page must end after the one before. A driver that ignores the cursor returns the same full page every
+            // time, and the run would never end: stop it here, and let the next run start over.
+            var lastId = page.Jobs[^1].Id;
+            if (afterAttemptedAt is { } before && (last, lastId).CompareTo((before, afterId)) <= 0)
+            {
+                LogNoProgress(before, afterId, last, lastId);
+                return handled;
+            }
+
+            (afterAttemptedAt, afterId) = (last, lastId);
         }
     }
 
@@ -132,6 +142,8 @@ internal sealed partial class Rescuer : IMaintenanceService
         var rescues = new List<JobRescueParams>();
         foreach (var job in page.Jobs)
         {
+            // Each candidate may build a worker and a DI scope, so a stopping client doesn't wait for the rest of the page.
+            cancellationToken.ThrowIfCancellationRequested();
             if (job.AttemptedAt is not { } attemptedAt)
             {
                 continue;
@@ -323,4 +335,7 @@ internal sealed partial class Rescuer : IMaintenanceService
 
     [LoggerMessage(EventId = 2605, Level = LogLevel.Warning, Message = "Disposing the worker or the scope of stuck job {JobId} ({Kind}) failed; the rescuer goes on")]
     private partial void LogDisposeFailed(Exception exception, long jobId, string kind);
+
+    [LoggerMessage(EventId = 2606, Level = LogLevel.Error, Message = "The driver listed stuck jobs after ({AfterAttemptedAt}, {AfterId}) and its page ended at ({LastAttemptedAt}, {LastId}), which is not after it; the rescuer stopped this run. The driver must support JobListStuckParams.AfterAttemptedAt and AfterId")]
+    private partial void LogNoProgress(DateTimeOffset afterAttemptedAt, long afterId, DateTimeOffset lastAttemptedAt, long lastId);
 }
