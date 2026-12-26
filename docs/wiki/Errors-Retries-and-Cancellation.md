@@ -153,5 +153,6 @@ public sealed class RedactingErrorHandler : IJobErrorHandler
 }
 ```
 
+- **To withhold everything by default, set `RedactErrors`.** With `RedactErrors = true` on the client (or `KopiQueue:RedactErrors` in configuration), KopiQueue stores only the exception's type name for a failed attempt, with no message of its own and no stack trace. Your handler still gets the exception, and whatever it returns in `Error` or `Trace` is stored; what it leaves out stays withheld. So a handler that replaces only the message no longer lets the stack trace through. The same applies to the exception that ends a job cancelled from outside, and to KopiQueue's spans for failed inserts and maintenance work. Use it when exceptions may hold personal or secret data and you'd rather allow text than remember to remove it.
 - **Traces get the same text.** When the handler replaces the message or the trace, the attempt's `kopi.process` span reports what is stored, not the exception's own text. The exception's type is still reported. Spans and logs that your worker or middleware writes are yours to redact.
 - **The handler only sees failures.** It isn't called for snoozes or cancels, so **keep secrets out of the reasons you pass to `JobControl.Cancel`**. The cancel's message, or the exception that ended a job cancelled from outside, is stored as it is, within the same limits.

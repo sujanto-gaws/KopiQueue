@@ -155,6 +155,39 @@ public sealed class TracingTests
     }
 
     [Fact]
+    public async Task With_RedactErrors_a_failed_insert_or_maintenance_batch_reports_only_its_exceptions_type()
+    {
+        using var spans = new SpanRecorder("db.system.name", _system);
+        var driver = new KopiClientTests.RecordingDriver
+        {
+            Capabilities = new DriverCapabilities { ListenNotify = false, BulkCopy = false, DatabaseSystem = _system },
+            FailWith = new TimeoutException("too slow for tenant acme"),
+        };
+        var client = new KopiClient(driver, new KopiClientOptions { ArgsSerializer = new SystemTextJsonArgsSerializer(WebJsonContext.Default), RedactErrors = true });
+        var time = new FakeTimeProvider(); // never advanced: the loop stays in its wait
+        var service = new MaintenanceHostTests.FakeService(time, "cleaner") { Fails = true };
+        await using var host = new MaintenanceHost([service], timeProvider: time, tracing: new KopiTracing(_system, redactErrors: true));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => InsertAsync(client, "many")); // the caller still gets the exception itself
+        await host.OnLeadershipChangedAsync(true, Ct);
+        var limit = DateTime.UtcNow.AddSeconds(10);
+        while (spans.Spans.Count < 2)
+        {
+            Assert.True(DateTime.UtcNow < limit, "No maintenance span ended within 10 s.");
+            await Task.Delay(10, Ct);
+        }
+
+        Assert.Equal(
+            [
+                (ActivityStatusCode.Error, "System.TimeoutException: the message and stack trace were withheld, because RedactErrors is on.", "System.TimeoutException"),
+                (ActivityStatusCode.Error, "System.InvalidOperationException: the message and stack trace were withheld, because RedactErrors is on.", "System.InvalidOperationException"),
+            ],
+            spans.Spans.Select(span => (span.Status, span.StatusDescription, Tag(span, "error.type") as string)));
+        Assert.All(spans.Spans, span => Assert.DoesNotContain(
+            Assert.Single(span.Events).Tags, t => t.Key == "exception.stacktrace" || (t.Value as string)?.Contains("acme", StringComparison.Ordinal) == true));
+    }
+
+    [Fact]
     public async Task Periodic_jobs_link_to_the_leaders_insert_and_keep_their_tick_key()
     {
         var plain = await InsertTickAsync(_system);

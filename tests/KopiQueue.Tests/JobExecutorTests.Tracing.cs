@@ -126,6 +126,89 @@ public sealed partial class JobExecutorTests
         Assert.Contains("System.InvalidOperationException: boom", Tag(e, "exception.stacktrace"), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// <see cref="KopiClientOptions.RedactErrors"/>: with no handler, nothing of the exception but its type is stored or
+    /// leaves with the span.
+    /// </summary>
+    [Fact]
+    public async Task With_RedactErrors_only_the_exceptions_type_is_stored_and_on_the_span()
+    {
+        var system = "db-" + Guid.NewGuid().ToString("N");
+        using var spans = new SpanRecorder("db.system.name", system);
+        var completer = new RecordingCompleter();
+        var executor = Redacting(Throwing(new InvalidOperationException("login failed for password=hunter2")), system, completer);
+
+        await executor.ExecuteAsync(Row("ping"), Ct);
+
+        var withheld = "System.InvalidOperationException: the message and stack trace were withheld, because RedactErrors is on.";
+        var stored = Assert.Single(completer.Completions).Error!;
+        Assert.Equal((withheld, null), (stored.Error, stored.Trace));
+        var span = Assert.Single(spans.Spans);
+        var e = Assert.Single(span.Events);
+        Assert.Equal((ActivityStatusCode.Error, withheld, "System.InvalidOperationException"), (span.Status, span.StatusDescription, span.GetTagItem("error.type")));
+        Assert.Equal(("System.InvalidOperationException", withheld, null), (Tag(e, "exception.type"), Tag(e, "exception.message"), Tag(e, "exception.stacktrace")));
+        Assert.DoesNotContain(Texts(span), t => t.Contains("hunter2", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The handler still sees the exception, and what it returns is recorded. What it leaves out stays withheld: a
+    /// handler that replaces only the message does not let the exception's stack trace through.
+    /// </summary>
+    [Theory]
+    [InlineData("login failed", null, "login failed", null)]
+    [InlineData(null, "at Login()", "System.InvalidOperationException: the message and stack trace were withheld, because RedactErrors is on.", "at Login()")]
+    [InlineData("login failed", "at Login()", "login failed", "at Login()")]
+    public async Task With_RedactErrors_the_handlers_text_is_recorded_and_the_rest_stays_withheld(string? error, string? trace, string storedError, string? storedTrace)
+    {
+        var system = "db-" + Guid.NewGuid().ToString("N");
+        using var spans = new SpanRecorder("db.system.name", system);
+        var completer = new RecordingCompleter();
+        var handler = new RecordingErrorHandler { Result = new JobErrorResult { Error = error, Trace = trace } };
+        var executor = Redacting(Throwing(new InvalidOperationException("login failed for password=hunter2")), system, completer, handler);
+
+        await executor.ExecuteAsync(Row("ping"), Ct);
+
+        var stored = Assert.Single(completer.Completions).Error!;
+        Assert.Equal((storedError, storedTrace), (stored.Error, stored.Trace));
+        var span = Assert.Single(spans.Spans);
+        var e = Assert.Single(span.Events);
+        Assert.Equal((storedError, storedError, storedTrace), (span.StatusDescription, Tag(e, "exception.message"), Tag(e, "exception.stacktrace")));
+        Assert.DoesNotContain(Texts(span), t => t.Contains("hunter2", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task With_RedactErrors_the_exception_that_ends_a_job_cancelled_from_outside_is_withheld_too()
+    {
+        var completer = new RecordingCompleter();
+        var executor = Redacting(
+            new WorkerRegistry().Add(new LambdaWorker<PingArgs>(async (_, ct) =>
+            {
+                await Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => { }, TaskScheduler.Default);
+                throw new InvalidOperationException("the cleanup failed for password=hunter2");
+            })),
+            "db-" + Guid.NewGuid().ToString("N"),
+            completer);
+        using var cancel = new CancellationTokenSource();
+
+        var run = executor.ExecuteAsync(Row("ping"), Ct, cancel.Token);
+        await cancel.CancelAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        var completion = Assert.Single(completer.Completions);
+        Assert.Equal(
+            (JobState.Cancelled, "System.InvalidOperationException: the message and stack trace were withheld, because RedactErrors is on.", null),
+            (completion.State, completion.Error!.Error, completion.Error.Trace));
+    }
+
+    private static JobExecutor Redacting(WorkerRegistry workers, string system, RecordingCompleter completer, IJobErrorHandler? handler = null) =>
+        new(
+            workers,
+            Serializer,
+            completer,
+            options: new JobExecutorOptions { ErrorHandler = handler, RedactErrors = true },
+            timeProvider: new FakeTimeProvider(),
+            tracing: new KopiTracing(system, redactErrors: true));
+
     private static string? Tag(ActivityEvent e, string key) => e.Tags.FirstOrDefault(t => t.Key == key).Value as string;
 
     /// <summary>Every piece of text on a span: its status, its tags and its events' tags.</summary>
