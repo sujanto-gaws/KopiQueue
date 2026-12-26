@@ -6,6 +6,7 @@ using KopiQueue.Serialization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace KopiQueue.Tests;
 
@@ -189,6 +190,57 @@ public sealed class RescuerTests
         Assert.Equal(3, driver.Lists.Count); // the short third page is the last
     }
 
+    /// <summary>
+    /// A driver that ignores <see cref="JobListStuckParams.AfterAttemptedAt"/> returns the same full page every time.
+    /// Without a check, the run would never end.
+    /// </summary>
+    [Fact]
+    public async Task A_page_that_does_not_end_after_the_one_before_ends_the_run_and_is_logged()
+    {
+        var driver = new FakeDriver
+        {
+            IgnoresCursor = true,
+            Candidates = [.. Enumerable.Range(1, 3).Select(i => Running(i, "no_timeout", age: TimeSpan.FromDays(i)))],
+        };
+        var log = new TestLog();
+
+        Assert.Equal(0, await Rescuer(driver, batchSize: 2, logger: log.For<Rescuer>()).RunBatchAsync(Ct));
+
+        Assert.Equal(2, driver.Lists.Count); // the second page ended where the first did
+        Assert.Single(log.Events, e => e.Id == 2606);
+    }
+
+    [Fact]
+    public async Task A_run_that_makes_progress_logs_no_error()
+    {
+        var driver = new FakeDriver { Candidates = [.. Enumerable.Range(1, 5).Select(i => Running(i, "no_timeout", age: 2 * Hour))] };
+        var log = new TestLog();
+
+        await Rescuer(driver, batchSize: 2, logger: log.For<Rescuer>()).RunBatchAsync(Ct);
+
+        Assert.Equal(3, driver.Lists.Count); // the jobs share one attempted_at, so the id alone moves the cursor on
+        Assert.DoesNotContain(log.Events, e => e.Id == 2606);
+    }
+
+    [Fact]
+    public async Task A_cancelled_run_stops_between_candidates()
+    {
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var seen = 0;
+        var policy = new ScriptedPolicy(_ =>
+        {
+            seen++;
+            stopping.Cancel(); // the client stops while the rescuer looks at the first candidate
+            return TimeSpan.FromMinutes(1);
+        });
+        var driver = new FakeDriver { Candidates = [.. Enumerable.Range(1, 3).Select(i => Running(i, "short_timeout", age: 2 * Hour))] };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Rescuer(driver, policy).RunBatchAsync(stopping.Token));
+
+        Assert.Equal(1, seen);
+        Assert.Empty(driver.Rescues);
+    }
+
     [Fact]
     public async Task A_worker_or_scope_that_throws_when_disposed_is_logged_and_the_rescuer_goes_on()
     {
@@ -286,7 +338,10 @@ public sealed class RescuerTests
         Assert.Equal(TimeSpan.FromMinutes(30), client.Options.RescueStuckJobsAfter);
     }
 
-    private static Rescuer Rescuer(FakeDriver driver, IRetryPolicy? policy = null, TimeSpan? jobTimeout = null, int batchSize = 1_000) => new(driver, new RescuerOptions
+    private static Rescuer Rescuer(
+        FakeDriver driver, IRetryPolicy? policy = null, TimeSpan? jobTimeout = null, int batchSize = 1_000, ILogger<Rescuer>? logger = null) => new(
+    driver,
+    new RescuerOptions
     {
         RescueStuckJobsAfter = Hour,
         BatchSize = batchSize,
@@ -299,7 +354,8 @@ public sealed class RescuerTests
             .Add(new NoTimeoutWorker())
             .Add(new OwnRetryWorker()),
         Serializer = Serializer,
-    });
+    },
+    logger);
 
     private static JobRow Running(long id, string kind, TimeSpan age, int attempt = 1, int maxAttempts = 25, string args = "{}") => new()
     {
@@ -404,6 +460,9 @@ public sealed class RescuerTests
     {
         public IReadOnlyList<JobRow> Candidates { get; init; } = [];
 
+        /// <summary>Lists from the oldest attempt every time, as a driver written before the cursor would.</summary>
+        public bool IgnoresCursor { get; init; }
+
         /// <summary>Which of the rescued ids the guarded update changes. Default: all.</summary>
         public Func<long[], long[]> Changed { get; init; } = ids => ids;
 
@@ -431,7 +490,7 @@ public sealed class RescuerTests
         {
             // As a driver does: oldest attempt first, then by id; after the cursor; at most Max.
             Lists.Add(parameters);
-            var after = parameters.AfterAttemptedAt is { } at ? (at, parameters.AfterId) : ((DateTimeOffset, long)?)null;
+            var after = !IgnoresCursor && parameters.AfterAttemptedAt is { } at ?(at, parameters.AfterId) : ((DateTimeOffset, long)?)null;
             IReadOnlyList<JobRow> page =
             [
                 .. Candidates
