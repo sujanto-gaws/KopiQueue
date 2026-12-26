@@ -32,16 +32,21 @@ public abstract class ProducerIntegrationTests<TFixture>(TFixture db)
         await notifier.StartAsync(Ct);
         await Until(() => notifier.IsConnected);
         await producer.StartAsync(Ct);
-        await Task.Delay(300, Ct); // past the first fetch and its cooldown
+        var client = new KopiClient(driver);
 
-        var watch = Stopwatch.StartNew();
-        var id = (await new KopiClient(driver).InsertAsync(new EmailArgs("a@example.com"), new InsertOptions { Queue = "email" }, Ct)).Job.Id;
+        // A first job, so that the producer's first fetch is over and the connections are open before the job that
+        // counts. A fixed wait is not enough: on a busy server, opening a connection alone has taken 2 seconds.
+        await client.InsertAsync(new EmailArgs("first@example.com"), new InsertOptions { Queue = "email" }, Ct);
         await Until(() => !started.IsEmpty);
+        await Task.Delay(300, Ct); // past that fetch's cooldown
 
-        var job = Assert.Single(started);
+        var id = (await client.InsertAsync(new EmailArgs("a@example.com"), new InsertOptions { Queue = "email" }, Ct)).Job.Id;
+        await Until(() => started.Count == 2);
+
+        // Only the notification can have started it: the producer polls once an hour (NoPoll), and Until gave it 10 s.
+        var job = started.Last();
         Assert.Equal((id, JobState.Running, 1), (job.Id, job.State, job.Attempt));
         Assert.Equal(["producer-email"], job.AttemptedBy);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"Picked up after {watch.Elapsed}.");
     }
 
     [Fact]
