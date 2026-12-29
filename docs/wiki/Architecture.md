@@ -77,8 +77,8 @@ The names use the default prefixes. On PostgreSQL the schema is [River's](Postgr
 
 ## How two instances share the work
 
-- **Fetching locks the rows it takes and skips rows that another client has locked.** Two clients never fetch the same job, and they don't wait for each other.
-- **A fetched job is `Running`, and its row says which client took it.** Nothing else touches it until that client saves a result, or the leader rescues it.
+- **Fetching locks the rows it takes and skips rows that another client has locked.** Each available job goes to a single client, and clients don't wait for each other.
+- **A fetched job is `Running`, and its row says which client took it.** Nothing else touches it until that client saves a result, or the leader rescues it. After a rescue, another client can fetch it.
 - **The rescuer only knows when an attempt started.** It can't tell a crashed instance from a slow worker. That's why a job can run twice, and why [workers must be idempotent](Job-Lifecycle-and-Delivery#the-delivery-guarantee).
 
 ## The packages
