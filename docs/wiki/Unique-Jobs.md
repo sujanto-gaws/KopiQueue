@@ -31,6 +31,7 @@ The key is made from the job's kind and the options you set:
 
 By default, `ByArgs` uses every top-level property. To choose which ones count, mark them with `[UniqueKey]`:
 
+<!-- example: separate -->
 ```csharp
 [JobKind("sync_customer")]
 public sealed record SyncCustomerArgs([property: UniqueKey] long CustomerId, string RequestedBy) : IJobArgs;
