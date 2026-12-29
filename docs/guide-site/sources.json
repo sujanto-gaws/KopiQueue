@@ -1,0 +1,6 @@
+{
+  "0.6": {
+    "commit": "570ca5c7b3eaf76e07baf1b4cc079f672ce665af",
+    "why": "At the v0.6.0-beta.1 tag the pages still said that 0.6 wasn't released, and didn't link to the full API reference. This commit has the pages as the wiki published them for 0.6."
+  }
+}
