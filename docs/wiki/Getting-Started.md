@@ -74,6 +74,7 @@ Among the log messages, you should see `Hello, world!`. Press Ctrl+C to stop.
 
 Install `KopiQueue.SqlServer` instead of `KopiQueue.Npgsql`. Remove `using Npgsql;` and the `NpgsqlDataSource` line, then replace `UseNpgsql()`:
 
+<!-- example: variant sqlserver -->
 ```csharp
 builder.Services.AddKopiQueue(kq => kq.UseSqlServer(builder.Configuration["HELLO_DB"]!)
     .AddQueue("default", maxWorkers: 10)

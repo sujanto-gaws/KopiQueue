@@ -16,6 +16,10 @@
     <ProjectReference Include="..\..\src\KopiQueue.EntityFrameworkCore\KopiQueue.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\..\src\KopiQueue.SqlServer\KopiQueue.SqlServer.csproj" />
     <ProjectReference Include="..\KopiQueue.TestInfrastructure\KopiQueue.TestInfrastructure.csproj" />
+    <!-- The program of the user guide's "Getting started" page, started as a separate process by SqlServerGettingStartedTests;
+         built and copied next to the tests. Its types are in no namespace, so they get an alias to stay out of the
+         tests' way. -->
+    <ProjectReference Include="..\..\samples\GettingStarted.SqlServer\GettingStarted.SqlServer.csproj" Aliases="guide" />
   </ItemGroup>
 
   <ItemGroup>

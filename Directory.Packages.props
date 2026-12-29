@@ -38,6 +38,8 @@
          Microsoft.Extensions.Hosting 11.0.0 brings it into the tests and samples; the libraries don't depend on it. -->
     <PackageVersion Include="System.Text.Json" Version="11.0.1" />
     <PackageVersion Include="OpenTelemetry" Version="1.21.0" />
+    <!-- For the user guide's examples, which tools/check-wiki-examples.py builds (#275). -->
+    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageVersion Include="Testcontainers.MsSql" Version="4.17.0" />
   </ItemGroup>

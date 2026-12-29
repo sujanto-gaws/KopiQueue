@@ -45,6 +45,7 @@ A queue can have its own `FetchPollInterval` and `FetchCooldown`. If you don't s
 
 To do this in code, call `Configure` **after** `AddQueue`, because `AddQueue` replaces the queue's settings:
 
+<!-- example: continues kq -->
 ```csharp
 .AddQueue("reports", maxWorkers: 2)
 .Configure(o => o.Queues["reports"].FetchPollInterval = TimeSpan.FromSeconds(30))

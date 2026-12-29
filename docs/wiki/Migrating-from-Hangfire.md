@@ -35,6 +35,7 @@ So moving to KopiQueue means writing an args record and a worker for each kind o
 
 A Hangfire call like this:
 
+<!-- example: skip: Hangfire's API -->
 ```csharp
 BackgroundJob.Enqueue<IEmailSender>(sender => sender.SendWelcome(user.Email));
 ```

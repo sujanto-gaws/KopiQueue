@@ -32,6 +32,7 @@ Quartz.NET is a **scheduler**: you define jobs, and triggers that say when they 
 
 A Quartz.NET job that runs every night:
 
+<!-- example: skip: Quartz.NET's API -->
 ```csharp
 public sealed class RebuildIndexJob(ISearchIndex index) : IJob
 {

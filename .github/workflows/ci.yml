@@ -33,6 +33,8 @@ jobs:
       - run: dotnet pack KopiQueue.slnx -c $CONFIGURATION --no-build -o artifacts/packages
       - name: Links between the user guide's pages resolve
         run: python3 -I -X utf8 tools/check-wiki-links.py docs/wiki
+      - name: The user guide's C# examples compile (#275)
+        run: python3 -I -X utf8 tools/check-wiki-examples.py docs/wiki
       - name: Every package has an SBOM that names it (NFR-SEC-05)
         run: python3 -I -X utf8 tools/check-sbom.py artifacts/packages
       - uses: actions/upload-artifact@v4
