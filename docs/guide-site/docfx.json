@@ -1,0 +1,16 @@
+{
+  "build": {
+    "content": [ { "files": [ "*.md", "toc.yml" ] } ],
+    "resource": [ { "files": [ "*.png", "*.jpg", "*.gif", "*.svg" ] } ],
+    "output": "site",
+    "template": [ "default", "modern", "template" ],
+    "globalMetadata": {
+      "_appName": "KopiQueue {label}",
+      "_appTitle": "KopiQueue {label}",
+      "_appFooter": "KopiQueue {label} user guide",
+      "_enableSearch": true,
+      "_disableContribution": true,
+      "_disableToc": false
+    }
+  }
+}

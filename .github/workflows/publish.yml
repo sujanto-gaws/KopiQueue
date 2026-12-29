@@ -1,7 +1,8 @@
 name: publish
 
 # Pushing a version tag (v1.2.3 or v1.2.3-alpha.1) on main runs the full CI, then publishes the
-# exact packages CI built and tested to nuget.org, creates a GitHub release, and publishes the API reference.
+# exact packages CI built and tested to nuget.org, creates a GitHub release, and publishes the documentation site
+# (the API reference and the user guide).
 # Setup and the release checklist: docs/03-plan.md §6.1.
 on:
   push:
@@ -102,14 +103,12 @@ jobs:
           [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
           gh release create "$GITHUB_REF_NAME" artifacts/packages/*.nupkg artifacts/packages/*.snupkg "${flags[@]}"
 
-  # If this fails, the packages are already published. Run api-reference.yml by hand, from the release's tag.
-  api-reference:
-    name: API reference
+  # If this fails, the packages are already published. Run docs-site.yml by hand, from the release's tag.
+  docs-site:
+    name: documentation site
     needs: publish
     permissions:
       contents: read
       pages: write
       id-token: write
-    uses: ./.github/workflows/api-reference.yml
-    with:
-      tag: ${{ github.ref_name }}
+    uses: ./.github/workflows/docs-site.yml

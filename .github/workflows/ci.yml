@@ -35,6 +35,14 @@ jobs:
         run: python3 -I -X utf8 tools/check-wiki-links.py docs/wiki
       - name: The user guide's C# examples compile (#275)
         run: python3 -I -X utf8 tools/check-wiki-examples.py docs/wiki
+      # Every release's guide from its tag, and docs/wiki as it is here. A broken link in docs/wiki fails this.
+      - name: The user guide's site builds (#277)
+        run: python3 -I -X utf8 tools/guide-site.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guide-site
+          path: artifacts/guide-site/site
+          retention-days: 14
       - name: Every package has an SBOM that names it (NFR-SEC-05)
         run: python3 -I -X utf8 tools/check-sbom.py artifacts/packages
       - uses: actions/upload-artifact@v4

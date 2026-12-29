@@ -4,6 +4,7 @@ Usage (from the repo root, after `dotnet pack KopiQueue.slnx -c Release -o artif
     python -I -X utf8 tools/api-reference.py                        # build the site, then check it
     python -I -X utf8 tools/api-reference.py --check                # only check the site that's already built
     python -I -X utf8 tools/api-reference.py --packages <folder>    # use the packages in another folder
+    python -I -X utf8 tools/api-reference.py --build-only           # build the site, but don't check it
 
 The site is written to artifacts/api-reference/site. That whole artifacts/api-reference folder is replaced by each build.
 
@@ -11,6 +12,11 @@ Building:
 - takes KopiQueue's DLLs and XML docs (net10.0) from the packages themselves, so the reference describes what's released;
 - runs docfx (pinned in .config/dotnet-tools.json) with --warningsAsErrors, because a broken link is only a warning;
 - adds "(experimental)" to the menu for namespaces that have a page in LABELLED.
+
+--build-only is for publishing the latest release's reference from a later commit, as docs-site.yml does when main
+changes. The PublicAPI files there can describe a newer API than the packages have, so nothing is checked, and docfx's
+warnings don't fail the build: a link to a type that the release doesn't have is left as text. The release itself was
+checked when it was built.
 
 Checking reads the site's HTML, so it checks what readers see. It fails unless:
 - the site has exactly the API in the PublicAPI files: nothing missing, and nothing extra. Members are matched by type,
@@ -165,7 +171,7 @@ def replace_in(path, old, new, count=None):
         f.write(text.replace(old, new))
 
 
-def build(names):
+def build(names, strict=True):
     packages, version = find_packages(names)
     print(f"KopiQueue {version}, from {PACKAGES}")
     shutil.rmtree(OUTPUT, ignore_errors=True)
@@ -187,11 +193,16 @@ def build(names):
 
     run("dotnet", "tool", "restore")
     # docfx runs in the output folder. The tool manifest is still found, because that folder is inside the repository.
-    run("dotnet", "docfx", "metadata", "docfx.json", "--disableGitFeatures", "--warningsAsErrors", cwd=OUTPUT)
+    strictness = ["--warningsAsErrors"] if strict else []
+    run("dotnet", "docfx", "metadata", "docfx.json", "--disableGitFeatures", *strictness, cwd=OUTPUT)
+    with open(os.path.join(OUTPUT, "api", "toc.yml"), encoding="utf-8") as f:
+        menu = f.read()
     for namespace in LABELLED:
-        replace_in(os.path.join(OUTPUT, "api", "toc.yml"), f"- uid: {namespace}\n  name: {namespace}\n",
-                   f"- uid: {namespace}\n  name: {namespace}{LABEL}\n", count=1)
-    run("dotnet", "docfx", "build", "docfx.json", "--disableGitFeatures", "--warningsAsErrors", cwd=OUTPUT)
+        # An older release might not have the namespace. That's only allowed with --build-only.
+        if strict or f"- uid: {namespace}\n" in menu:
+            replace_in(os.path.join(OUTPUT, "api", "toc.yml"), f"- uid: {namespace}\n  name: {namespace}\n",
+                       f"- uid: {namespace}\n  name: {namespace}{LABEL}\n", count=1)
+    run("dotnet", "docfx", "build", "docfx.json", "--disableGitFeatures", *strictness, cwd=OUTPUT)
 
 
 # Checking
@@ -332,6 +343,9 @@ def check(api):
 
 if __name__ == "__main__":
     public_api = read_api()
+    if "--build-only" in sys.argv:
+        build(public_api, strict=False)
+        sys.exit(0)
     if "--check" not in sys.argv:
         build(public_api)
     check(public_api)

@@ -1,0 +1,18 @@
+/* Hide docfx's own logo, which would look like KopiQueue's. */
+#logo {
+  display: none;
+}
+
+/* The pages are all in one folder, so docfx uses the menu at the side for the bar at the top too. Hide it there. */
+#navbar > .navbar-nav {
+  display: none;
+}
+
+#version-picker {
+  width: auto;
+  margin-right: 1rem;
+}
+
+#version-notice {
+  margin-top: 1rem;
+}
