@@ -90,6 +90,8 @@ What to do:
 
 **After a PostgreSQL failover,** see [Failover](PostgreSQL#failover). Make sure no client can still reach the old primary.
 
+**After a restore from a backup,** see [Disaster recovery](Disaster-Recovery#after-a-restore).
+
 ## The app doesn't start
 
 KopiQueue checks its settings when the host starts, and throws `KopiQueueConfigurationException` with every problem it found. Common ones:

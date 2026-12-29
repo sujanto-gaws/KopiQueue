@@ -1,18 +1,17 @@
 **[KopiQueue](Home)**
 
-**Start here**
+**Getting started**
 
 - [Getting started](Getting-Started)
 - [Jobs and workers](Jobs-and-Workers)
 - [Inserting jobs](Inserting-Jobs)
 
-**Databases**
+**Core concepts**
 
-- [PostgreSQL](PostgreSQL)
-- [SQL Server and Azure SQL](SQL-Server-and-Azure-SQL)
-- [Schema migrations](Schema-Migrations)
+- [Architecture](Architecture)
+- [Job lifecycle and delivery guarantee](Job-Lifecycle-and-Delivery)
 
-**Guides**
+**Developer guides**
 
 - [Errors, retries and cancellation](Errors-Retries-and-Cancellation)
 - [Unique jobs](Unique-Jobs)
@@ -20,16 +19,25 @@
 - [Queues and configuration](Queues-and-Configuration)
 - [Managing jobs](Managing-Jobs)
 - [Middleware](Middleware)
+- [EF Core](EF-Core)
 - [Testing](Testing)
 
-**Operations**
+**Databases**
+
+- [PostgreSQL](PostgreSQL)
+- [SQL Server and Azure SQL](SQL-Server-and-Azure-SQL)
+- [Schema migrations](Schema-Migrations)
+
+**Production operations**
 
 - [Running in production](Running-in-Production)
 - [Observability](Observability)
+- [Performance tuning](Performance-Tuning)
 - [Troubleshooting](Troubleshooting)
+- [Disaster recovery](Disaster-Recovery)
 - [Upgrading](Upgrading)
 
-**Moving to KopiQueue**
+**Migration guides**
 
 - [From Hangfire](Migrating-from-Hangfire)
 - [From Quartz.NET](Migrating-from-Quartz)
@@ -38,4 +46,5 @@
 
 - [API reference](API-Reference)
 - [Full API reference](https://sujanto-gaws.github.io/KopiQueue/)
+- [FAQ](FAQ)
 - [Changelog](https://github.com/sujanto-gaws/KopiQueue/blob/main/CHANGELOG.md)

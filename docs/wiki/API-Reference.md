@@ -47,7 +47,7 @@ Each package's public API is also listed in the `PublicAPI` files linked below. 
 
 ## `KopiQueue.EntityFrameworkCore`
 
-[Shipped](https://github.com/sujanto-gaws/KopiQueue/blob/main/src/KopiQueue.EntityFrameworkCore/PublicAPI.Shipped.txt) · [Unshipped](https://github.com/sujanto-gaws/KopiQueue/blob/main/src/KopiQueue.EntityFrameworkCore/PublicAPI.Unshipped.txt)
+[Shipped](https://github.com/sujanto-gaws/KopiQueue/blob/main/src/KopiQueue.EntityFrameworkCore/PublicAPI.Shipped.txt) · [Unshipped](https://github.com/sujanto-gaws/KopiQueue/blob/main/src/KopiQueue.EntityFrameworkCore/PublicAPI.Unshipped.txt) · [Guide](EF-Core)
 
 - **[Inserting jobs](Inserting-Jobs#with-ef-core):** `InsertAsync`, `InsertManyAsync` and `InsertManyFastAsync` with a `DbContext`, and `AddKopiQueueCommitInterceptor`
 - **[Migrations](Schema-Migrations#ef-core-migrations):** `AddKopiQueueSchema` and `RemoveKopiQueueSchema`

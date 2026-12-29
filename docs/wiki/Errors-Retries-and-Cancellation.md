@@ -13,6 +13,8 @@
 
 `Completed`, `Cancelled` and `Discarded` jobs are finished. The leader deletes them after a while: by default, after 24 hours, 24 hours and 7 days. You can [change these times](Queues-and-Configuration#settings).
 
+[Job lifecycle and delivery guarantee](Job-Lifecycle-and-Delivery) shows how a job moves between these states, and who moves it.
+
 ## Retries
 
 When a worker throws, its job is retried until it runs out of attempts (25 by default). With the default policy, the wait is about *n*⁴ seconds, where *n* is the number of errors so far. It varies by up to 10% either way, and is never more than 24 hours.

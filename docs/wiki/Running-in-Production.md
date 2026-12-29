@@ -1,4 +1,4 @@
-This page is for whoever deploys and operates an app that uses KopiQueue. It has a checklist to go through before the first production deploy, then notes on deploying, alerting, capacity and the database. When something goes wrong, see [Troubleshooting](Troubleshooting).
+This page is for whoever deploys and operates an app that uses KopiQueue. It has a checklist to go through before the first production deploy, then notes on deploying, alerting, capacity and the database. When something goes wrong, see [Troubleshooting](Troubleshooting). For restores and failovers, see [Disaster recovery](Disaster-Recovery).
 
 ## Before you go live
 
@@ -75,12 +75,12 @@ These are starting points. Change the numbers to suit your jobs.
 - **How big the job table gets** is roughly the jobs you insert during the retention, plus those waiting. At 100 jobs a second, 24 hours of completed jobs is about 8.6 million rows. To keep it smaller, lower `CompletedJobRetention`.
 - **Polling cost on SQL Server** grows with instances times queues. See [How quickly jobs start](SQL-Server-and-Azure-SQL#how-quickly-jobs-start).
 
-The benchmark reports have the measurements: [PostgreSQL](https://github.com/sujanto-gaws/KopiQueue/blob/main/docs/benchmarks/postgres-m7.md) and [SQL Server](https://github.com/sujanto-gaws/KopiQueue/blob/main/docs/benchmarks/sqlserver-m7.md).
+[Performance tuning](Performance-Tuning) says which setting to change for what. The benchmark reports have the measurements: [PostgreSQL](https://github.com/sujanto-gaws/KopiQueue/blob/main/docs/benchmarks/postgres-m7.md) and [SQL Server](https://github.com/sujanto-gaws/KopiQueue/blob/main/docs/benchmarks/sqlserver-m7.md).
 
 ## Database maintenance
 
 - **KopiQueue deletes finished jobs itself.** The leader does it in small batches, once they're older than their retention. You don't need a clean-up job.
 - **It doesn't do the database's own maintenance.** The job table changes constantly: every job is inserted, updated a few times and deleted. On PostgreSQL, make sure autovacuum keeps up with it. On SQL Server, include the table in your usual index and statistics maintenance.
 - **A retention of `null` keeps those jobs forever.** The table then only grows, so delete old jobs yourself with [`JobDeleteManyAsync`](Managing-Jobs#delete-jobs).
-- **Jobs are in your backups**, because they're in your database. If you restore a backup, you also restore its jobs as they were then. Jobs that ran after the backup was taken are waiting again, and run again. That's another reason for idempotent workers.
+- **Jobs are in your backups**, because they're in your database. If you restore a backup, you also restore its jobs as they were then. Jobs that ran after the backup was taken are waiting again, and run again. That's another reason for idempotent workers. [Disaster recovery](Disaster-Recovery#after-a-restore) has the steps to take after a restore.
 - **Schema changes** come with KopiQueue releases. [Upgrading](Upgrading#schema-versions) says what each one locks while it runs.
