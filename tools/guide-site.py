@@ -18,6 +18,10 @@ Where the pages come from:
 - docs/wiki stays the only source. Nothing is copied into the repository for a release.
 - A release's pages are read from its tag, so every build makes every version again, and a deployment can't lose one.
   Each minor version has one copy, from its newest tag. 1.0.0 comes after 1.0.0-rc.1. Tags without docs/wiki have none.
+- docs/guide-site/sources.json can name a commit to read a version's pages from instead of its tag, to correct a
+  release's guide without a new release: {"1.0": {"commit": "<full SHA>", "why": "..."}}. The commit must come after
+  the version's tag. It describes the release only if nothing that changed the product's behaviour was documented in
+  between, so choose the earliest commit that has the correction. An entry is used only while its version has a guide.
 - The unreleased pages are the files on disk, so CI checks the pages of a pull request. A deployment passes
   --unreleased-ref, because it can run from a release's tag, which is older than main.
 
@@ -105,6 +109,29 @@ def releases(only):
         if git("cat-file", "-e", f"{tag}:{PAGES}/Home.md", check=False).returncode == 0:
             newest[precedence(tag)[:2]] = tag
     return [newest[minor] for minor in sorted(newest, reverse=True)]
+
+
+def overrides():
+    """The commits that sources.json names, by version."""
+    path = os.path.join(SOURCE, "sources.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        entries = json.load(f)
+    for name, entry in entries.items():
+        if not re.fullmatch(r"[0-9a-f]{40}", entry.get("commit", "")) or not entry.get("why"):
+            sys.exit(f"FAILED: sources.json, {name}: needs 'commit', a full SHA, and 'why'")
+    return {name: entry["commit"] for name, entry in entries.items()}
+
+
+def source_of(name, tag, commits):
+    """Where a version's pages are read from: its tag, or the commit that sources.json names for it."""
+    commit = commits.get(name)
+    if commit is None:
+        return tag
+    if git("merge-base", "--is-ancestor", tag, commit, check=False).returncode != 0:
+        sys.exit(f"FAILED: sources.json, {name}: {commit} isn't in this clone, or doesn't come after {tag}")
+    return commit
 
 
 # Reading the pages
@@ -266,12 +293,13 @@ def main():
     os.makedirs(SITE)
     run("dotnet", "tool", "restore")
 
-    versions = []
+    versions, commits = [], overrides()
     for tag in tags:
         major, minor = precedence(tag)[:2]
         name = f"{major}.{minor}"
-        print(f"\n{name}: from {tag}", flush=True)
-        pages = build_version(f"v{name}", name, read_ref(tag), strict=False)
+        source = source_of(name, tag, commits)
+        print(f"\n{name}: from {tag}" + (f", with the pages of {source}" if source != tag else ""), flush=True)
+        pages = build_version(f"v{name}", name, read_ref(source), strict=False)
         versions.append({"path": f"v{name}", "name": name, "release": tag[1:], "pages": pages})
     print(f"\nUnreleased: from {unreleased_ref or PAGES + ' on disk'}", flush=True)
     files = read_ref(unreleased_ref) if unreleased_ref else read_disk()
