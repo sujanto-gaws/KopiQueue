@@ -78,7 +78,7 @@ If you register a callback on the token, make sure it doesn't throw. If it throw
 
 ## Make workers idempotent
 
-KopiQueue delivers each job at least once ([the delivery guarantee](Job-Lifecycle-and-Delivery#the-delivery-guarantee) says exactly what that means). Two clients never fetch the same job, but a job can still run more than once, and two attempts can run at the same time:
+KopiQueue delivers each job at least once ([the delivery guarantee](Job-Lifecycle-and-Delivery#the-delivery-guarantee) says exactly what that means). Two clients never fetch the same available job, but a job can still run more than once, and two attempts can run at the same time:
 
 | What happens | Result |
 |---|---|

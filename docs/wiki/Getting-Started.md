@@ -7,7 +7,7 @@ dotnet new console -n HelloKopi
 cd HelloKopi
 dotnet add package KopiQueue.Hosting --version 1.0.0-rc.1
 dotnet add package KopiQueue.Npgsql --version 1.0.0-rc.1
-dotnet add package Microsoft.Extensions.Hosting
+dotnet add package Microsoft.Extensions.Hosting --version 11.0.1
 ```
 
 ## Write the program
