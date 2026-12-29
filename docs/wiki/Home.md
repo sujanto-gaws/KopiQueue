@@ -16,9 +16,14 @@ KopiQueue is a background job queue for .NET that keeps its jobs in your **Postg
 3. [Inserting jobs](Inserting-Jobs): transactions, bulk inserts and EF Core
 4. The page for your database: [PostgreSQL](PostgreSQL) or [SQL Server and Azure SQL](SQL-Server-and-Azure-SQL)
 
-## Guides
+## Core concepts
 
-Building an app:
+| Page | What it covers |
+|---|---|
+| [Architecture](Architecture) | What runs in your app, what's in your database, and what the leader does |
+| [Job lifecycle and delivery guarantee](Job-Lifecycle-and-Delivery) | A job's states, what KopiQueue promises about running it, and idempotency |
+
+## Developer guides
 
 | Page | What it covers |
 |---|---|
@@ -28,19 +33,29 @@ Building an app:
 | [Queues and configuration](Queues-and-Configuration) | Concurrency, pausing, shutdown and every setting |
 | [Managing jobs](Managing-Jobs) | Finding, retrying, cancelling and deleting jobs |
 | [Middleware](Middleware) | Running code around every insert or attempt |
-| [Schema migrations](Schema-Migrations) | The `kopi` tool, EF Core, code and startup |
+| [EF Core](EF-Core) | Inserting in a `DbContext`'s transaction, the commit interceptor and migrations |
 | [Testing](Testing) | Assertions, the worker harness and the fake client |
 
-Running it:
+## Databases
+
+| Page | What it covers |
+|---|---|
+| [PostgreSQL](PostgreSQL) | Options, notifications, permissions, PgBouncer, failover and River compatibility |
+| [SQL Server and Azure SQL](SQL-Server-and-Azure-SQL) | Options, polling, isolation, connections and permissions |
+| [Schema migrations](Schema-Migrations) | The `kopi` tool, EF Core, code and startup |
+
+## Production operations
 
 | Page | What it covers |
 |---|---|
 | [Running in production](Running-in-Production) | A checklist before you go live, deploying, alerts, capacity and database maintenance |
 | [Observability](Observability) | Logs, metrics, traces, health checks and events |
+| [Performance tuning](Performance-Tuning) | What to measure, and which setting changes what |
 | [Troubleshooting](Troubleshooting) | Jobs that don't start, wait, stay running or run twice, and database outages |
+| [Disaster recovery](Disaster-Recovery) | Backups, what a restore does to your jobs, and failover |
 | [Upgrading](Upgrading) | Upgrading KopiQueue, rolling deploys, going back, and each schema version |
 
-Moving to KopiQueue, and reference:
+## Migration guides and reference
 
 | Page | What it covers |
 |---|---|
@@ -48,6 +63,7 @@ Moving to KopiQueue, and reference:
 | [Migrating from Quartz.NET](Migrating-from-Quartz) | Quartz.NET's features in KopiQueue, and moving an app over |
 | [API reference](API-Reference) | The main types in each package |
 | [Full API reference](https://sujanto-gaws.github.io/KopiQueue/) | Every public type and member |
+| [FAQ](FAQ) | Short answers to common questions |
 
 ## Packages
 

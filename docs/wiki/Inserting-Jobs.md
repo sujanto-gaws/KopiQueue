@@ -52,7 +52,7 @@ await transaction.CommitAsync();
 
 ## With EF Core
 
-`KopiQueue.EntityFrameworkCore` inserts jobs in your `DbContext`'s current transaction:
+`KopiQueue.EntityFrameworkCore` inserts jobs in your `DbContext`'s current transaction. [EF Core](EF-Core) covers everything else the package does.
 
 ```csharp
 await using var transaction = await db.Database.BeginTransactionAsync();

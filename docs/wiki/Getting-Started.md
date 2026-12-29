@@ -68,6 +68,8 @@ Among the log messages, you should see `Hello, world!`. Press Ctrl+C to stop.
 4. **`MigrateOnStartup` creates the tables.** It's handy for development. For production, see [Schema migrations](Schema-Migrations).
 5. **`InsertAsync` stores the job.** To insert it along with your own data, pass your [transaction](Inserting-Jobs#in-your-own-transaction).
 
+[Architecture](Architecture) describes the parts behind these calls, and [Job lifecycle and delivery guarantee](Job-Lifecycle-and-Delivery) what happens to a job after its insert.
+
 ## Use SQL Server instead
 
 Install `KopiQueue.SqlServer` instead of `KopiQueue.Npgsql`. Remove `using Npgsql;` and the `NpgsqlDataSource` line, then replace `UseNpgsql()`:
