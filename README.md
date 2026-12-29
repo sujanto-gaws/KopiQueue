@@ -36,7 +36,7 @@ builder.Services.AddKopiQueue(kq => kq.UseNpgsql()
 await client.InsertAsync(new SendWelcomeArgs(user.Email), transaction);
 ```
 
-[Getting started](https://github.com/sujanto-gaws/KopiQueue/wiki/Getting-Started) has a complete program.
+[Getting started](https://sujanto-gaws.github.io/KopiQueue/guide/latest/Getting-Started.html) has a complete program.
 
 ## Packages
 
@@ -53,7 +53,7 @@ await client.InsertAsync(new SendWelcomeArgs(user.Email), transaction);
 
 ## Documentation
 
-- **Using KopiQueue:** the [user guide](https://github.com/sujanto-gaws/KopiQueue/wiki), which describes the latest release, 0.6. Its source in [`docs/wiki`](docs/wiki) is ahead of it: **those pages describe the next release, and can include features that aren't released yet.** To change it, see [docs/README.md](docs/README.md#the-user-guide).
+- **Using KopiQueue:** the [user guide](https://sujanto-gaws.github.io/KopiQueue/guide/). It opens the pages for the latest release, and the menu at the top switches to another version. *Unreleased* there is [`docs/wiki`](docs/wiki) on `main`: **those pages describe the next release, and can include features that aren't released yet.** To change the guide, see [docs/README.md](docs/README.md#the-user-guide).
 - **Every public type and member:** the [API reference](https://sujanto-gaws.github.io/KopiQueue/), for the latest release.
 - **Building KopiQueue:** [Requirements](docs/01-requirements.md) · [Design](docs/02-design.md) · [Plan](docs/03-plan.md)
 

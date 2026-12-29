@@ -1,0 +1,110 @@
+name: docs-site
+
+# Publishes the documentation site to GitHub Pages: the API reference of the latest release, and under guide/ the
+# user guide of every release, plus the pages on main that aren't released (#277).
+#
+# A deployment replaces the whole site, so every run builds all of it again: the reference from the packages attached
+# to the latest GitHub release, and each release's guide from docs/wiki at its tag. Nothing is kept from the last
+# deployment, so no version can be lost by one.
+#
+# It runs after each release (from publish.yml), when main changes the guide or how the site is built, and by hand.
+# Setup and steps: docs/README.md, "The documentation site", and docs/03-plan.md §6.1.
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/wiki/**
+      - docs/guide-site/**
+      - docs/api-reference/**
+      - tools/guide-site.py
+      - tools/api-reference.py
+      - .config/dotnet-tools.json
+      - .github/workflows/docs-site.yml
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site
+  cancel-in-progress: false
+
+jobs:
+  # Runs docfx, so it can only read the repository.
+  build:
+    name: build + check
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the guides are read from the tags, and the unreleased pages from origin/main
+
+      # Only tags with a published release count. A tag is pushed before its packages are, and a run for main in
+      # between must not show a guide for a version that nobody can install yet.
+      - name: Find the releases
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A failed command stops the step here, because its output is assigned before it's used.
+          releases=$(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')
+          releases=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' <<< "$releases" || true)
+          [ -n "$releases" ] || { echo "::error::There is no published release, so there is no API reference to build"; exit 1; }
+          # sort -V puts 1.0.0-rc.1 after 1.0.0, but 1.0.0~rc.1 before it.
+          newest=$(tr - '~' <<< "$releases" | sort -V | tail -n 1 | tr '~' -)
+          echo "all=$(tr '\n' ' ' <<< "$releases")" >> "$GITHUB_OUTPUT"
+          echo "newest=$newest" >> "$GITHUB_OUTPUT"
+          # The reference is checked against the PublicAPI files of the commit this runs from. They describe the
+          # release only if this is the release's commit, as it is when publish.yml runs this.
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse "$newest^{commit}")" ]; then
+            echo "mode=" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=--build-only" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Download the latest release's packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.releases.outputs.newest }}
+        run: gh release download "$TAG" --pattern '*.nupkg' --dir artifacts/packages
+
+      - name: Build the API reference, and at the release's commit check that it covers the public API
+        env:
+          MODE: ${{ steps.releases.outputs.mode }}
+        run: python3 -I -X utf8 tools/api-reference.py $MODE
+
+      - name: Build the user guide of every release, and of main
+        env:
+          RELEASES: ${{ steps.releases.outputs.all }}
+        run: python3 -I -X utf8 tools/guide-site.py --releases "$RELEASES" --unreleased-ref origin/main
+
+      - name: Put the guide under guide/ of the reference's site
+        run: |
+          [ ! -e artifacts/api-reference/site/guide ] || { echo "::error::The API reference has a 'guide' folder of its own"; exit 1; }
+          mv artifacts/guide-site/site artifacts/api-reference/site/guide
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: artifacts/api-reference/site
+
+  deploy:
+    name: GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write # deploy-pages proves which workflow the deployment comes from
+    environment:
+      name: github-pages # must allow main and v* tags
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

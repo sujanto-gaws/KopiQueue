@@ -1,6 +1,6 @@
 # KopiQueue API reference
 
-This is the reference for every public type and member in KopiQueue **{version}**. To learn how to use KopiQueue, start with the [user guide](https://github.com/sujanto-gaws/KopiQueue/wiki).
+This is the reference for every public type and member in KopiQueue **{version}**. To learn how to use KopiQueue, start with the [user guide](https://sujanto-gaws.github.io/KopiQueue/guide/).
 
 | Package | Start with |
 |---|---|

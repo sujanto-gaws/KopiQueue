@@ -3,9 +3,9 @@
 
 Usage: python3 -I tools/check-wiki-links.py docs/wiki
 
-The pages in docs/wiki are the GitHub wiki's source. They link to each other by page name, as in
-[PostgreSQL](PostgreSQL#permissions), and those links only work in the wiki, so nothing else checks them. This finds
-links to pages that don't exist, and to headings that a page doesn't have.
+The pages in docs/wiki are the user guide's source, written as GitHub wiki pages. They link to each other by page
+name, as in [PostgreSQL](PostgreSQL#permissions). This finds links to pages that don't exist, and to headings that a
+page doesn't have. tools/guide-site.py, which builds the guide's site, checks the links again in the built pages.
 
 It also checks the versions in install commands (`--version 1.0.0-rc.1`): every page must name the same one, and it
 must be a release of the version that Home.md says the pages describe.

@@ -9,7 +9,7 @@ KopiQueue is a background job queue for .NET, backed by PostgreSQL or SQL Server
 | 2 | [Design](02-design.md) | How it works: architecture, packages, database schemas, job lifecycle, algorithms, public API, key decisions | Draft v0.5 |
 | 3 | [Plan](03-plan.md) | How we deliver it: milestones, work breakdown, engineering practices, testing, risks, release | Draft v0.5 |
 
-User guide: the [GitHub wiki](https://github.com/sujanto-gaws/KopiQueue/wiki) (task 6.8). Its source is in [`wiki/`](wiki). See [The user guide](#the-user-guide).
+User guide: [https://sujanto-gaws.github.io/KopiQueue/guide/](https://sujanto-gaws.github.io/KopiQueue/guide/), with the pages of each release (task 6.8, [#277](https://github.com/sujanto-gaws/KopiQueue/issues/277)). Its source is in [`wiki/`](wiki). See [The user guide](#the-user-guide) and [The documentation site](#the-documentation-site).
 
 Spike reports (M0): [0.7 Npgsql LISTEN/NOTIFY](spikes/0.7-npgsql-listen-notify.md) · [0.8 River schema and unique keys](spikes/0.8-river-schema-and-unique-keys.md) · [0.9 SQL Server fetch and locking](spikes/0.9-sqlserver-fetch-and-locking.md) · [0.10 SQL Server unique, bulk, polling](spikes/0.10-sqlserver-unique-bulk-poll.md) · raw results: [PostgreSQL](spikes/postgres-raw-results.md), [SQL Server](spikes/sqlserver-raw-results.md)
 
@@ -31,28 +31,57 @@ The design and the plan refer back to those IDs, so every requirement can be tra
 
 ## The user guide
 
-The pages in `docs/wiki/` are the source of the GitHub wiki. Wiki pages can be changed without a review, so change them here in a pull request, and publish them after it's merged.
+The pages in `docs/wiki/` are the only source of the [user guide](https://sujanto-gaws.github.io/KopiQueue/guide/). They're written as GitHub wiki pages, because the guide was a wiki until [#277](https://github.com/sujanto-gaws/KopiQueue/issues/277), and [`tools/guide-site.py`](../tools/guide-site.py) turns them into the site. Change them here in a pull request. [The documentation site](#the-documentation-site) says how they're published.
 
-- **Each file is one page.** Its name is the page's title, with hyphens for spaces. `_Sidebar.md` is the menu on every page. Don't add other files, such as a README, because they would become pages too.
-- **Link to other pages by name, without `.md`**, as in `[PostgreSQL](PostgreSQL#permissions)`. These links only work in the wiki, so CI checks them with `tools/check-wiki-links.py`: every page and heading they name must exist. Link to files in this repository with their full GitHub URL.
-- **The wiki describes one version**, which `Home.md` names. Publish pages for a new version when that version is released. Between releases, `docs/wiki/` on `main` describes the next release, so it can be ahead of the published wiki. `Home.md` and the repository's README say so.
+- **Each file is one page.** Its name is the page's title, with hyphens for spaces. The site adds that title as the page's heading, so a page doesn't start with one. `Home.md` is the first page, and `_Sidebar.md` is the menu on every page: a line in bold starts a group, and each list item is a link. Don't add other files, such as a README, because they would become pages too.
+- **Link to other pages by name, without `.md`**, as in `[PostgreSQL](PostgreSQL#permissions)`. The site's build turns them into links between its pages. CI checks them with `tools/check-wiki-links.py`: every page and heading they name must exist. The site's build then checks them again in the pages it made. Link to files in this repository with their full GitHub URL.
+- **The pages describe one version**, which `Home.md` names. Between releases, `docs/wiki/` on `main` describes the next release. The site shows those pages as *Unreleased*, and shows each release's pages as they were at its tag.
+- **A release's pages can't be changed afterwards,** because they come from its tag. A correction shows under *Unreleased* when it's merged, and in the release's own pages with the next patch release of that version.
 - **Mark what's new.** A feature added after the last release gets "(since 1.0)", with its version, where the page introduces it.
 - **Install commands name the release.** Pages use `--version <the release>`, not `--prerelease`, so a tutorial keeps working when a later prerelease changes something. Every page must name the same version, and it must be a release of the version `Home.md` names; CI checks both with `tools/check-wiki-links.py`. Change them all when you prepare a release.
 - **C# examples are compiled.** CI builds every `csharp` block against the projects in `src/` with [`tools/check-wiki-examples.py`](../tools/check-wiki-examples.py), and an error names the page and the line. To run it yourself: `python -I -X utf8 tools/check-wiki-examples.py docs/wiki`.
   - **A block can use the types that its own page declares.** Anything else it names, such as `SendEmailArgs` or the variables `client` and `builder`, comes from [`tools/wiki-examples/Prelude.cs`](../tools/wiki-examples/Prelude.cs). Add what a new example needs there.
   - **A comment on the line above a block changes how it's built**, and doesn't show in the wiki. `<!-- example: skip: why -->` leaves the block out, for example when it shows another library's API. `<!-- example: separate -->` keeps the block's types to itself, for a page that declares a type twice. `<!-- example: continues kq -->` is for a block that starts in the middle of a call chain. The script's first comment has the details.
   - **Getting started's program is also a sample:** [`samples/GettingStarted`](../samples/GettingStarted), and [`samples/GettingStarted.SqlServer`](../samples/GettingStarted.SqlServer) for the page's SQL Server version. The script fails unless each `Program.cs` is the same as the page's. Change the page, then run the script with `--write-samples`. The PostgreSQL and SQL Server tests run both programs on an empty database and wait for `Hello, world!`.
-- **To publish,** clone `https://github.com/sujanto-gaws/KopiQueue.wiki.git`. Before copying anything, check the wiki for changes that aren't in `docs/wiki/`, so you don't overwrite them. Then copy the files **from the release's tag**, not from `main`, which may already describe later changes. Check that the install commands name that release. Delete any pages that were removed, and push to its `master` branch.
+
+## The documentation site
+
+[https://sujanto-gaws.github.io/KopiQueue/](https://sujanto-gaws.github.io/KopiQueue/) is published with GitHub Pages, which must be set up first: see [plan §6.1](03-plan.md#61-publishing-to-nuget). It has two parts:
+
+| Address | What | Built by |
+|---|---|---|
+| `/` | The API reference of the latest release | `tools/api-reference.py`, see [The API reference](#the-api-reference) |
+| `/guide/v1.0/`, one per minor version | The user guide of that version, from `docs/wiki` at the newest tag of the version. `1.0.0` replaces `1.0.0-rc.1`, and `1.0.1` replaces `1.0.0` | [`tools/guide-site.py`](../tools/guide-site.py) |
+| `/guide/main/` | The user guide on `main`, marked *Unreleased* | the same |
+| `/guide/` and `/guide/latest/<page>.html` | Go to the latest release's guide, and to that page of it. **Link to these from outside,** so the link doesn't name a version | the same |
+| `/guide/versions.json` | The list of versions, which the menu on every page reads | the same |
+
+- **Every page says its version:** in the bar at the top and in the browser's title. The menu beside it switches to the same page of another version, or to that version's first page if it doesn't have the page. A page that isn't from the latest release says so at its top, with a link to the latest.
+- **A deployment replaces the whole site, so every deployment builds all of it again.** [`docs-site.yml`](../.github/workflows/docs-site.yml) builds the reference from the packages attached to the latest GitHub release, and each version's guide from its tag. Nothing is kept from the deployment before, so an old version's pages can't be lost. They're there for as long as the tag is.
+- **Only published releases count.** A tag without a GitHub release has no guide. A version without `docs/wiki` at its tag has none either, so the oldest guide is 0.6.
+- **When it runs:** after each release (`publish.yml` runs it once the packages are published), when a push to `main` changes `docs/wiki`, the site's settings or the two scripts, and by hand. To run it by hand, open *Actions*, *docs-site*, *Run workflow*, and leave *Use workflow from* on `main`.
+- **How a guide is built:** docfx, with the settings in [`guide-site/`](guide-site). The version menu and the notice are in `guide-site/template/public/main.js`. The script's first comment says how wiki pages become docfx's.
+- **In CI:** the `build + pack` job builds the guide of every release, and of the pull request's own `docs/wiki`. A broken link or a docfx warning in `docs/wiki` fails it. In a release's pages they're only printed, because those pages can't be changed. The site is in the run's `guide-site` artifact for 14 days.
+- **To build it yourself,** you need Python 3 and the repository's tags:
+
+  ```
+  python -I -X utf8 tools/guide-site.py
+  python -m http.server --bind 127.0.0.1 --directory artifacts/guide-site/site
+  ```
+
+  Then open http://127.0.0.1:8000.
+- **The GitHub wiki** was the user guide until #277. Its pages are replaced by one that links to the site, so old links to the wiki still lead somewhere. Don't publish pages there again.
 
 ## The API reference
 
-The [API reference](https://sujanto-gaws.github.io/KopiQueue/) covers every public type and member in the latest release (NFR-API-03, [#196](https://github.com/sujanto-gaws/KopiQueue/issues/196)). It's published with GitHub Pages, which must be set up first: see [plan §6.1](03-plan.md#61-publishing-to-nuget).
+The [API reference](https://sujanto-gaws.github.io/KopiQueue/) covers every public type and member in the latest release (NFR-API-03, [#196](https://github.com/sujanto-gaws/KopiQueue/issues/196)). It's the first part of [the documentation site](#the-documentation-site).
 
 - **How it's made:** [`tools/api-reference.py`](../tools/api-reference.py) builds it with docfx, whose version is pinned in `.config/dotnet-tools.json`. It uses the DLLs and XML docs from KopiQueue's packages. The site's settings and home page are in [`api-reference/`](api-reference).
 - **What's checked:** the site must match the `PublicAPI` files exactly, every type and member must have a summary, and experimental APIs must be marked. The comment at the top of the script has the details and the exceptions. The build also fails on docfx warnings, such as broken links.
 - **In CI:** the `build + pack` job builds and checks the site on every run. The site is in the run's `api-reference` artifact for 14 days. Releases run the same job, so **a failure there stops the release**.
-- **It's updated by each release.** After the packages are published, `publish.yml` runs [`api-reference.yml`](../.github/workflows/api-reference.yml), which builds and checks the site again from the packages attached to the GitHub release, then publishes it. It does nothing if there's a newer release. Prereleases count, so `1.1.0-alpha.1` would replace `1.0.0`.
-- **To publish it again,** open *Actions*, *api-reference*, *Run workflow*. Under *Use workflow from*, choose the release's tag, and enter the same tag below. `v0.6.0-beta.1` doesn't have the workflow, so use `main` for that release. This works only while `main` has the same public API as the release.
+- **It's updated by each release.** After the packages are published, `publish.yml` runs [`docs-site.yml`](../.github/workflows/docs-site.yml), which builds and checks the reference again from the packages attached to the latest GitHub release, then publishes the site. Prereleases count, so `1.1.0-alpha.1` would replace `1.0.0`.
+- **Between releases it's built again without the check.** A change to the guide on `main` publishes the whole site, so the latest release's reference is built from a later commit, with `--build-only`. The `PublicAPI` files there can describe a newer API than the release has, so the check is left out, and docfx's warnings don't fail the build. The release was checked when it was made.
+- **To publish it again,** run `docs-site.yml` by hand: see [The documentation site](#the-documentation-site). To run the check as well, choose the latest release's tag under *Use workflow from*. That works for tags that have the workflow, which `v0.6.0-beta.1` doesn't.
 - **To build it yourself,** you need Python 3. Delete any old packages from `artifacts/packages` first, because the script needs exactly one of each. Then run:
 
   ```

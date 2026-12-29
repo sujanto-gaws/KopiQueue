@@ -266,12 +266,12 @@ Releases are published by [`.github/workflows/publish.yml`](../.github/workflows
 3. **Provenance (NFR-SEC-05, task 7.6):** `actions/attest-build-provenance` records, for each `.nupkg` and `.snupkg`, a statement signed with the workflow's GitHub identity through Sigstore: these bytes came from this repository, workflow and commit. No key or certificate is involved. Each package also carries an SPDX 2.2 SBOM at `_manifest/spdx_2.2/manifest.spdx.json`, made at pack time by `Microsoft.Sbom.Targets`; CI checks that every package has one that names it (`tools/check-sbom.py`).
 4. **Push:** to nuget.org, with symbol packages, using `--skip-duplicate`, so a re-run after a partial failure is safe. Then a GitHub release is created, with generated notes and the packages and symbol packages attached. A tag containing `-` is marked as a prerelease.
 5. **Gate:** the `publish` job runs in the GitHub environment `nuget`. Required reviewers on that environment turn every release into a one-click approval.
-6. **API reference:** [`api-reference.yml`](../.github/workflows/api-reference.yml) builds the reference from the release's packages and publishes it to GitHub Pages, if this is the latest release. If that fails, the packages are already published, so run the workflow by hand. See [The API reference](README.md#the-api-reference).
+6. **Documentation site:** [`docs-site.yml`](../.github/workflows/docs-site.yml) builds the API reference from the latest release's packages, and the user guide of every release from its tag, and publishes them to GitHub Pages. If that fails, the packages are already published, so run the workflow by hand. See [The documentation site](README.md#the-documentation-site).
 
-**GitHub Pages, one-time setup.** Until this is done, publishing the API reference fails, but the packages aren't affected:
+**GitHub Pages, one-time setup.** Until this is done, publishing the documentation site fails, but the packages aren't affected:
 
 1. In *Settings*, *Pages*, set *Source* to *GitHub Actions*.
-2. In *Settings*, *Environments*, open `github-pages`, or create it if it isn't there. Limit deployments to selected branches and tags, and allow the branch `main` and the tags `v*`. Releases deploy from their tag, so they need the tag rule.
+2. In *Settings*, *Environments*, open `github-pages`, or create it if it isn't there. Limit deployments to selected branches and tags, and allow the branch `main` and the tags `v*`. Releases deploy from their tag, so they need the tag rule. Changes to the user guide deploy from `main`.
 
 **Credentials.** No long-lived key is needed once trusted publishing works:
 
@@ -290,7 +290,7 @@ nuget.org's documentation does not say whether a trusted publishing policy cover
 4. Check the packages on nuget.org. Validation and indexing take a few minutes.
 5. Check the provenance: download a package from the GitHub release and run `gh attestation verify KopiQueue.<version>.nupkg --repo sujanto-gaws/KopiQueue`. Use the release's file: nuget.org adds its repository signature to each package, which changes its bytes, so a package downloaded from nuget.org won't match.
 6. Check that the [API reference](https://sujanto-gaws.github.io/KopiQueue/) shows the new version. If it doesn't, publish it again (see [The API reference](README.md#the-api-reference)).
-7. Publish the user guide from the release's tag (see [The user guide](README.md#the-user-guide)).
+7. Check that the [user guide](https://sujanto-gaws.github.io/KopiQueue/guide/) opens the new version's pages, and that the version menu lists it. Nothing is copied by hand: the site builds the pages from the tag (see [The documentation site](README.md#the-documentation-site)).
 
 **Versions are permanent.** A published version cannot be deleted, only unlisted, and its number can never be reused. A broken release is fixed by publishing the next version.
 
