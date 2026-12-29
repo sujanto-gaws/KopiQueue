@@ -1,6 +1,44 @@
 {
   "0.6": {
     "commit": "570ca5c7b3eaf76e07baf1b4cc079f672ce665af",
-    "why": "At the v0.6.0-beta.1 tag the pages still said that 0.6 wasn't released, and didn't link to the full API reference. This commit has the pages as the wiki published them for 0.6."
+    "why": "At the v0.6.0-beta.1 tag the pages still said that 0.6 wasn't released, and didn't link to the full API reference. This commit has the pages as the wiki published them for 0.6.",
+    "corrections": [
+      {
+        "page": "Getting-Started.md",
+        "old": "dotnet add package KopiQueue.Hosting --prerelease",
+        "new": "dotnet add package KopiQueue.Hosting --version 0.6.0-beta.1",
+        "why": "--prerelease installs the newest prerelease, which is a later version than these pages describe once there is one."
+      },
+      {
+        "page": "Getting-Started.md",
+        "old": "dotnet add package KopiQueue.Npgsql --prerelease",
+        "new": "dotnet add package KopiQueue.Npgsql --version 0.6.0-beta.1",
+        "why": "--prerelease installs the newest prerelease, which is a later version than these pages describe once there is one."
+      },
+      {
+        "page": "Schema-Migrations.md",
+        "old": "dotnet tool install --global KopiQueue.Cli --prerelease",
+        "new": "dotnet tool install --global KopiQueue.Cli --version 0.6.0-beta.1",
+        "why": "--prerelease installs the newest prerelease, which is a later version than these pages describe once there is one."
+      },
+      {
+        "page": "Testing.md",
+        "old": "dotnet add package KopiQueue.Testing --prerelease",
+        "new": "dotnet add package KopiQueue.Testing --version 0.6.0-beta.1",
+        "why": "--prerelease installs the newest prerelease, which is a later version than these pages describe once there is one."
+      },
+      {
+        "page": "Home.md",
+        "old": "Each job goes to one client at a time, and one elected leader handles scheduling, rescues and clean-up.",
+        "new": "Each available job is claimed by one client. After a retry or a rescue, another client can take the job, even while an earlier attempt is still running. One elected leader handles scheduling, rescues and clean-up.",
+        "why": "'One client at a time' read as a promise that two attempts never overlap. They can, as this version's own pages on stuck jobs say."
+      },
+      {
+        "page": "Home.md",
+        "old": "> **Jobs can run more than once.** KopiQueue delivers each job *at least* once, so [make your workers idempotent](Jobs-and-Workers#make-workers-idempotent).",
+        "new": "> **Jobs can run more than once, and two attempts of one job can overlap.** KopiQueue delivers each job *at least* once. A job that has been running for too long is [rescued](Errors-Retries-and-Cancellation#stuck-jobs) and runs again if it has attempts left, and its earlier attempt might still be running. [Make your workers idempotent](Jobs-and-Workers#make-workers-idempotent).",
+        "why": "The same: the first page didn't say that attempts can overlap."
+      }
+    ]
   }
 }

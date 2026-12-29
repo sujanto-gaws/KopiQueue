@@ -18,10 +18,15 @@ Where the pages come from:
 - docs/wiki stays the only source. Nothing is copied into the repository for a release.
 - A release's pages are read from its tag, so every build makes every version again, and a deployment can't lose one.
   Each minor version has one copy, from its newest tag. 1.0.0 comes after 1.0.0-rc.1. Tags without docs/wiki have none.
-- docs/guide-site/sources.json can name a commit to read a version's pages from instead of its tag, to correct a
-  release's guide without a new release: {"1.0": {"commit": "<full SHA>", "why": "..."}}. The commit must come after
-  the version's tag. It describes the release only if nothing that changed the product's behaviour was documented in
-  between, so choose the earliest commit that has the correction. An entry is used only while its version has a guide.
+- docs/guide-site/sources.json corrects a release's guide without a new release. An entry is used only while its
+  version has a guide. For a version, such as "1.0", it can have either or both of:
+    "commit" and "why": a full SHA to read the version's pages from instead of its tag. It must come after the tag. It
+        describes the release only if nothing that changed the product's behaviour was documented in between, so choose
+        the earliest commit that has the correction.
+    "corrections": a list of {"page", "old", "new", "why"}. In that page, the text `old` becomes `new`. `old` must be
+        there exactly once. Use these for what no commit has: a sentence that was only corrected after the pages had
+        moved on to the next version. A correction must be true of the release, not only of main.
+  A version with an entry is built as strictly as the unreleased pages, because the entry can be fixed.
 - The unreleased pages are the files on disk, so CI checks the pages of a pull request. A deployment passes
   --unreleased-ref, because it can run from a release's tag, which is older than main.
 
@@ -31,7 +36,7 @@ How a page is made:
   those into what docfx needs. tools/check-wiki-links.py and tools/check-wiki-examples.py check the same files.
 - docfx (pinned in .config/dotnet-tools.json) builds each copy with the settings in docs/guide-site.
 - The unreleased pages are built with --warningsAsErrors, because a broken link is only a warning. A release's pages
-  can't be changed, so their warnings are printed and the build goes on.
+  can't be changed, so their warnings are printed and the build goes on, unless the version is in sources.json.
 - docfx doesn't check that a link's heading exists, and it could name a heading differently from GitHub, which
   check-wiki-links.py follows. So the built pages are read: every link between them must name a page and a heading
   that the site has. For the unreleased pages a broken one fails the build, and for a release's it's printed.
@@ -112,26 +117,40 @@ def releases(only):
 
 
 def overrides():
-    """The commits that sources.json names, by version."""
+    """The entries of sources.json, by version."""
     path = os.path.join(SOURCE, "sources.json")
     if not os.path.exists(path):
         return {}
     with open(path, encoding="utf-8") as f:
         entries = json.load(f)
     for name, entry in entries.items():
-        if not re.fullmatch(r"[0-9a-f]{40}", entry.get("commit", "")) or not entry.get("why"):
-            sys.exit(f"FAILED: sources.json, {name}: needs 'commit', a full SHA, and 'why'")
-    return {name: entry["commit"] for name, entry in entries.items()}
+        if "commit" in entry and (not re.fullmatch(r"[0-9a-f]{40}", entry["commit"]) or not entry.get("why")):
+            sys.exit(f"FAILED: sources.json, {name}: 'commit' must be a full SHA, and needs a 'why'")
+        for correction in entry.get("corrections", []):
+            if not all(isinstance(correction.get(key), str) and correction[key] for key in ("page", "old", "new", "why")):
+                sys.exit(f"FAILED: sources.json, {name}: every correction needs 'page', 'old', 'new' and 'why'")
+    return entries
 
 
-def source_of(name, tag, commits):
+def source_of(name, tag, entries):
     """Where a version's pages are read from: its tag, or the commit that sources.json names for it."""
-    commit = commits.get(name)
+    commit = entries.get(name, {}).get("commit")
     if commit is None:
         return tag
     if git("merge-base", "--is-ancestor", tag, commit, check=False).returncode != 0:
         sys.exit(f"FAILED: sources.json, {name}: {commit} isn't in this clone, or doesn't come after {tag}")
     return commit
+
+
+def correct(name, files, entries):
+    """Applies the version's corrections from sources.json to its pages."""
+    for correction in entries.get(name, {}).get("corrections", []):
+        page, old = correction["page"], correction["old"]
+        text = files.get(page, b"").decode("utf-8-sig")
+        if text.count(old) != 1:
+            sys.exit(f"FAILED: sources.json, {name}: {page} has {old!r} {text.count(old)} time(s), not once")
+        files[page] = text.replace(old, correction["new"]).encode("utf-8")
+    return files
 
 
 # Reading the pages
@@ -293,13 +312,16 @@ def main():
     os.makedirs(SITE)
     run("dotnet", "tool", "restore")
 
-    versions, commits = [], overrides()
+    versions, entries = [], overrides()
     for tag in tags:
         major, minor = precedence(tag)[:2]
         name = f"{major}.{minor}"
-        source = source_of(name, tag, commits)
-        print(f"\n{name}: from {tag}" + (f", with the pages of {source}" if source != tag else ""), flush=True)
-        pages = build_version(f"v{name}", name, read_ref(source), strict=False)
+        source = source_of(name, tag, entries)
+        corrections = len(entries.get(name, {}).get("corrections", []))
+        print(f"\n{name}: from {tag}" + (f", with the pages of {source}" if source != tag else "")
+              + (f", with {corrections} correction(s)" if corrections else ""), flush=True)
+        files = correct(name, read_ref(source), entries)
+        pages = build_version(f"v{name}", name, files, strict=name in entries)
         versions.append({"path": f"v{name}", "name": name, "release": tag[1:], "pages": pages})
     print(f"\nUnreleased: from {unreleased_ref or PAGES + ' on disk'}", flush=True)
     files = read_ref(unreleased_ref) if unreleased_ref else read_disk()
